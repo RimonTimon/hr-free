@@ -29,16 +29,62 @@ declare global {
 let certCache: CertCache | null = null;
 let cachedProjectId: string | null = null;
 
-function getFirebaseProjectId(): string {
-  if (cachedProjectId) return cachedProjectId;
+let cachedFirebaseMeta: { projectId: string; databaseId: string } | null = null;
+const suspendedStatusCache = new Map<string, { suspended: boolean; expiresAt: number }>();
+
+function getFirebaseMeta(): { projectId: string; databaseId: string } {
+  if (cachedFirebaseMeta) return cachedFirebaseMeta;
   const configPath = path.resolve(process.cwd(), 'firebase-applet-config.json');
   const raw = fs.readFileSync(configPath, 'utf8');
-  const parsed = JSON.parse(raw) as { projectId?: string };
+  const parsed = JSON.parse(raw) as { projectId?: string; firestoreDatabaseId?: string };
   if (!parsed.projectId) {
     throw new Error('Missing projectId in firebase-applet-config.json');
   }
   cachedProjectId = parsed.projectId;
-  return cachedProjectId;
+  cachedFirebaseMeta = {
+    projectId: parsed.projectId,
+    databaseId: parsed.firestoreDatabaseId || '(default)',
+  };
+  return cachedFirebaseMeta;
+}
+
+function getFirebaseProjectId(): string {
+  if (cachedProjectId) return cachedProjectId;
+  return getFirebaseMeta().projectId;
+}
+
+async function isAccountSuspended(uid: string, bearerToken: string): Promise<boolean> {
+  const now = Date.now();
+  const cached = suspendedStatusCache.get(uid);
+  if (cached && now < cached.expiresAt) {
+    return cached.suspended;
+  }
+  if (suspendedStatusCache.size > 500) {
+    for (const [k, v] of suspendedStatusCache.entries()) {
+      if (now >= v.expiresAt) suspendedStatusCache.delete(k);
+    }
+  }
+
+  try {
+    const fb = getFirebaseMeta();
+    const controller = new AbortController();
+    const timer = setTimeout(() => controller.abort(), 1500);
+    const url = `https://firestore.googleapis.com/v1/projects/${fb.projectId}/databases/${fb.databaseId}/documents/users/${encodeURIComponent(uid)}`;
+    const resp = await fetch(url, {
+      headers: { Authorization: `Bearer ${bearerToken}` },
+      signal: controller.signal,
+    }).finally(() => clearTimeout(timer));
+
+    if (!resp.ok) {
+      return false;
+    }
+    const docData = (await resp.json()) as { fields?: Record<string, { stringValue?: string }> };
+    const suspended = docData.fields?.status?.stringValue === 'suspended';
+    suspendedStatusCache.set(uid, { suspended, expiresAt: now + 30_000 });
+    return suspended;
+  } catch {
+    return false;
+  }
 }
 
 async function getGoogleCerts(): Promise<Record<string, string>> {
@@ -73,6 +119,9 @@ function decodeBase64UrlJson<T>(segment: string): T {
 }
 
 export async function verifyFirebaseIdToken(idToken: string): Promise<VerifiedFirebaseUser> {
+  if (!idToken || idToken.length > 8192) {
+    throw new Error('Malformed or oversized Firebase ID token');
+  }
   const parts = idToken.split('.');
   if (parts.length !== 3) {
     throw new Error('Malformed Firebase ID token');
@@ -105,8 +154,8 @@ export async function verifyFirebaseIdToken(idToken: string): Promise<VerifiedFi
   if (payload.iss !== expectedIssuer) {
     throw new Error('Token issuer mismatch');
   }
-  if (!payload.sub || typeof payload.sub !== 'string') {
-    throw new Error('Token missing subject');
+  if (!payload.sub || typeof payload.sub !== 'string' || !/^[a-zA-Z0-9_-]{1,128}$/.test(payload.sub)) {
+    throw new Error('Token missing valid subject');
   }
   if (!payload.exp || payload.exp <= nowSec) {
     throw new Error('Token expired');
@@ -151,8 +200,8 @@ export async function requireFirebaseAuth(
   next: NextFunction
 ): Promise<void> {
   try {
-    const authHeader = req.headers.authorization || '';
-    if (!authHeader.startsWith('Bearer ')) {
+    const authHeader = req.headers.authorization;
+    if (typeof authHeader !== 'string' || !authHeader.startsWith('Bearer ')) {
       res.status(401).json({ error: 'Authentication required. Please sign in.' });
       return;
     }
@@ -160,6 +209,10 @@ export async function requireFirebaseAuth(
     const user = await verifyFirebaseIdToken(token);
     if (!user.emailVerified) {
       res.status(403).json({ error: 'Verified email account required.' });
+      return;
+    }
+    if (!user.isSuperAdmin && (await isAccountSuspended(user.uid, token))) {
+      res.status(403).json({ error: 'Your company workspace has been suspended by the platform administrator.' });
       return;
     }
     req.firebaseUser = user;

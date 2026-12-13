@@ -29,12 +29,28 @@ COMMON_SKILLS = [
 ]
 
 
+MAX_DOCX_XML_BYTES = 2 * 1024 * 1024  # 2 MB uncompressed XML limit to block Zip Bombs
+MAX_UPLOAD_BYTES = 5 * 1024 * 1024
+
+
 def _extract_docx_text(raw_bytes: bytes) -> str:
+    if len(raw_bytes) > MAX_UPLOAD_BYTES:
+        return ""
     paragraphs: list[str] = []
     with zipfile.ZipFile(io.BytesIO(raw_bytes)) as archive:
         if "word/document.xml" not in archive.namelist():
             return ""
-        xml_content = archive.read("word/document.xml")
+        info = archive.getinfo("word/document.xml")
+        if info.file_size > MAX_DOCX_XML_BYTES:
+            return ""
+        with archive.open(info, "r") as zf:
+            xml_content = zf.read(MAX_DOCX_XML_BYTES + 1)
+        if len(xml_content) > MAX_DOCX_XML_BYTES:
+            return ""
+    # Block DOCTYPE / ENTITY declarations to prevent XML entity expansion attacks
+    head_sample = xml_content[:4096].upper()
+    if b"<!DOCTYPE" in head_sample or b"<!ENTITY" in head_sample:
+        return ""
     root = ET.fromstring(xml_content)
     ns = {"w": "http://schemas.openxmlformats.org/wordprocessingml/2006/main"}
     for para in root.findall(".//w:p", ns):
@@ -42,10 +58,14 @@ def _extract_docx_text(raw_bytes: bytes) -> str:
         line = "".join(texts).strip()
         if line:
             paragraphs.append(line)
+            if len(paragraphs) >= 1500:
+                break
     return "\n".join(paragraphs)
 
 
 def _clean_text(text: str) -> str:
+    # Remove NUL and non-printable control characters except newline/tab
+    text = re.sub(r"[\x00-\x08\x0b\x0c\x0e-\x1f\x7f]", "", text)
     text = text.replace("\r\n", "\n").replace("\r", "\n")
     text = re.sub(r"[ \t]+", " ", text)
     text = re.sub(r"\n{3,}", "\n\n", text)
@@ -63,7 +83,7 @@ def parse_document(payload: dict[str, Any]) -> dict[str, Any]:
 
     if file_base64:
         try:
-            raw_bytes = base64.b64decode(file_base64)
+            raw_bytes = base64.b64decode(file_base64, validate=True)[:MAX_UPLOAD_BYTES]
         except Exception:
             raw_bytes = b""
 
@@ -80,7 +100,7 @@ def parse_document(payload: dict[str, Any]) -> dict[str, Any]:
         elif lower_name.endswith(".pdf") or "pdf" in mime_type:
             source_format = "pdf_needs_multimodal"
             # Attempt lightweight text fallback if plain PDF strings exist; server uses Gemini PDF OCR
-            ascii_chunks = re.findall(rb"[A-Za-z0-9@.,:;+\-/() \n]{6,}", raw_bytes)
+            ascii_chunks = re.findall(rb"[A-Za-z0-9@.,:;+\-/() \n]{6,}", raw_bytes[: 2 * 1024 * 1024])
             fallback = " ".join(chunk.decode("ascii", errors="ignore") for chunk in ascii_chunks[:400])
             extracted = raw_text or fallback[:4000]
 

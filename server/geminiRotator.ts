@@ -211,13 +211,14 @@ class FreeApiKeyRotator {
           slot.cooldownUntil = Date.now() + 15_000;
           continue;
         }
-        throw err;
+        throw new Error(msg.replace(/AIza[0-9A-Za-z_-]{20,}/g, '[REDACTED_KEY]').replace(/([?&]key=)[^&\s]+/gi, '$1[REDACTED]'));
       }
     }
 
-    throw lastError instanceof Error
-      ? lastError
-      : new Error('All rotated Gemini API key slots failed or are temporarily rate-limited.');
+    const rawMsg = lastError instanceof Error ? lastError.message : 'All rotated Gemini API key slots failed or are temporarily rate-limited.';
+    throw new Error(
+      rawMsg.replace(/AIza[0-9A-Za-z_-]{20,}/g, '[REDACTED_KEY]').replace(/([?&]key=)[^&\s]+/gi, '$1[REDACTED]')
+    );
   }
 }
 

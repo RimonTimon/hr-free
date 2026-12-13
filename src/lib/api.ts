@@ -149,6 +149,7 @@ export async function apiGenerateInterview(payload: {
 }
 
 export async function apiFollowupQuestion(payload: {
+  interviewId: string;
   jobTitle: string;
   requiredSkills: string[];
   responsibilities: string[];

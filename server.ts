@@ -14,7 +14,14 @@ const PORT = 3000;
 const MODEL_PRIMARY = (process.env.GEMINI_MODEL || 'gemini-2.5-flash').trim();
 
 const app = express();
+app.disable('x-powered-by');
 app.set('trust proxy', 1);
+app.use((_req, res, next) => {
+  res.setHeader('X-Content-Type-Options', 'nosniff');
+  res.setHeader('Referrer-Policy', 'strict-origin-when-cross-origin');
+  res.setHeader('Permissions-Policy', 'camera=(), microphone=(), geolocation=()');
+  next();
+});
 app.use(express.json({ limit: '4mb' }));
 
 // Lightweight in-memory rate limiter for public CV extraction endpoint
@@ -47,7 +54,11 @@ function checkPublicRateLimit(ip: string, maxRequests = 25, windowMs = 15 * 60_0
 
 const upload = multer({
   storage: multer.memoryStorage(),
-  limits: { fileSize: 5 * 1024 * 1024 },
+  limits: {
+    fileSize: 5 * 1024 * 1024,
+    fieldSize: 256 * 1024,
+    files: 1,
+  },
   fileFilter: (_req, file, cb) => {
     const allowedExt = ['.pdf', '.docx', '.txt', '.md'];
     const ext = path.extname(file.originalname || '').toLowerCase();
@@ -58,6 +69,138 @@ const upload = multer({
     }
   },
 });
+
+function sanitizeServerError(err: unknown, fallback: string): string {
+  const raw = err instanceof Error ? err.message : fallback;
+  return (
+    raw
+      .replace(/AIza[0-9A-Za-z_-]{20,}/g, '[REDACTED_KEY]')
+      .replace(/([?&]key=)[^&\s]+/gi, '$1[REDACTED]')
+      .slice(0, 260) || fallback
+  );
+}
+
+function sanitizeFileName(originalName: string): string {
+  const base = path.basename(originalName || 'resume');
+  const cleaned = base.replace(/[^a-zA-Z0-9._-]/g, '_').slice(0, 120);
+  return cleaned || 'resume.txt';
+}
+
+function validateUploadedResumeBuffer(file: Express.Multer.File): string | null {
+  const buf = file.buffer;
+  if (!buf || buf.length === 0) {
+    return 'Uploaded resume file is empty.';
+  }
+
+  const ext = path.extname(file.originalname || '').toLowerCase();
+  if (ext === '.pdf') {
+    const head = buf.subarray(0, 32).toString('latin1').trimStart();
+    if (!head.startsWith('%PDF-')) {
+      return 'Invalid PDF signature. Please upload a genuine PDF resume.';
+    }
+    return null;
+  }
+
+  if (ext === '.docx') {
+    if (buf.length < 4 || buf[0] !== 0x50 || buf[1] !== 0x4b || buf[2] !== 0x03 || buf[3] !== 0x04) {
+      return 'Invalid DOCX archive signature. Please upload a genuine DOCX file.';
+    }
+    return null;
+  }
+
+  if (ext === '.txt' || ext === '.md') {
+    if (buf.includes(0x00)) {
+      return 'Binary content is not allowed inside plain-text resumes.';
+    }
+    const isExe = buf.length >= 2 && buf[0] === 0x4d && buf[1] === 0x5a; // MZ
+    const isElf = buf.length >= 4 && buf[0] === 0x7f && buf[1] === 0x45 && buf[2] === 0x4c && buf[3] === 0x46; // ELF
+    const isMachO =
+      buf.length >= 4 &&
+      ((buf[0] === 0xca && buf[1] === 0xfe && buf[2] === 0xba && buf[3] === 0xbe) ||
+        (buf[0] === 0xcf && buf[1] === 0xfa && buf[2] === 0xed && buf[3] === 0xfe));
+    if (isExe || isElf || isMachO) {
+      return 'Executable binary files are blocked.';
+    }
+
+    const headText = buf.subarray(0, 512).toString('utf8').trimStart().toLowerCase();
+    if (
+      headText.startsWith('<?php') ||
+      headText.startsWith('<?=') ||
+      headText.startsWith('#!/') ||
+      headText.startsWith('<script') ||
+      headText.startsWith('<!doctype html') ||
+      headText.startsWith('<html')
+    ) {
+      return 'Active script or HTML files are not accepted as resumes.';
+    }
+    return null;
+  }
+
+  return 'Only PDF, DOCX, and TXT resume files are supported.';
+}
+
+function sanitizeEmailHeaderValue(value: unknown, maxLen = 180): string {
+  return String(value ?? '')
+    .replace(/[\r\n\0]+/g, ' ')
+    .replace(/\s+/g, ' ')
+    .trim()
+    .slice(0, maxLen);
+}
+
+function isStrictSingleEmail(email: string): boolean {
+  if (!email || /[\r\n\0]/.test(email)) return false;
+  return /^[^\s@,;<>()[\]\\]{1,64}@[^\s@,;<>()[\]\\]{1,190}\.[^\s@,;<>()[\]\\]{2,24}$/.test(email);
+}
+
+function getFirebaseConfigMeta(): { projectId: string; databaseId: string } | null {
+  try {
+    const raw = fs.readFileSync(path.resolve(process.cwd(), 'firebase-applet-config.json'), 'utf8');
+    const parsed = JSON.parse(raw) as { projectId?: string; firestoreDatabaseId?: string };
+    if (!parsed.projectId || !parsed.firestoreDatabaseId) return null;
+    return { projectId: parsed.projectId, databaseId: parsed.firestoreDatabaseId };
+  } catch {
+    return null;
+  }
+}
+
+const activeInterviewCache = new Map<string, { valid: boolean; expiresAt: number }>();
+
+async function verifyActiveTokenInterview(interviewId: string): Promise<boolean> {
+  if (!/^[a-zA-Z0-9_-]{8,128}$/.test(interviewId)) return false;
+  const now = Date.now();
+  const cached = activeInterviewCache.get(interviewId);
+  if (cached && now < cached.expiresAt) {
+    return cached.valid;
+  }
+  if (activeInterviewCache.size > 500) {
+    for (const [k, v] of activeInterviewCache.entries()) {
+      if (now >= v.expiresAt) activeInterviewCache.delete(k);
+    }
+  }
+
+  const fb = getFirebaseConfigMeta();
+  if (!fb) return false;
+
+  try {
+    const controller = new AbortController();
+    const timer = setTimeout(() => controller.abort(), 1500);
+    const url = `https://firestore.googleapis.com/v1/projects/${fb.projectId}/databases/${fb.databaseId}/documents/interviews/${encodeURIComponent(interviewId)}`;
+    const resp = await fetch(url, { signal: controller.signal }).finally(() => clearTimeout(timer));
+    if (!resp.ok) {
+      activeInterviewCache.set(interviewId, { valid: false, expiresAt: now + 15_000 });
+      return false;
+    }
+    const docData = (await resp.json()) as { fields?: Record<string, { stringValue?: string }> };
+    const fields = docData.fields;
+    const accessMode = fields?.accessMode?.stringValue;
+    const status = fields?.status?.stringValue;
+    const valid = accessMode === 'token_link' && (status === 'pending' || status === 'in_progress');
+    activeInterviewCache.set(interviewId, { valid, expiresAt: now + (valid ? 120_000 : 15_000) });
+    return valid;
+  } catch {
+    return false;
+  }
+}
 
 function parseGeminiJson<T>(rawText: string | undefined, fallback: T): T {
   if (!rawText) return fallback;
@@ -148,8 +291,7 @@ app.post('/api/agents/generate-job', requireFirebaseAuth, async (req, res) => {
       },
     });
   } catch (err) {
-    const msg = err instanceof Error ? err.message : 'Failed to generate job post';
-    res.status(500).json({ error: msg });
+    res.status(500).json({ error: sanitizeServerError(err, 'Failed to generate job post') });
   }
 });
 
@@ -172,8 +314,16 @@ app.post('/api/agents/extract-cv', upload.single('cvFile'), async (req, res) => 
       return;
     }
 
+    if (file) {
+      const signatureError = validateUploadedResumeBuffer(file);
+      if (signatureError) {
+        res.status(400).json({ error: signatureError });
+        return;
+      }
+    }
+
     const fileBase64 = file ? file.buffer.toString('base64') : '';
-    const fileName = file ? file.originalname : 'pasted-resume.txt';
+    const fileName = file ? sanitizeFileName(file.originalname) : 'pasted-resume.txt';
     const mimeType = file ? file.mimetype : 'text/plain';
 
     // Step 1: Python Document Parser handles DOCX/TXT parsing & contact heuristics
@@ -291,8 +441,7 @@ app.post('/api/agents/extract-cv', upload.single('cvFile'), async (req, res) => 
       },
     });
   } catch (err) {
-    const msg = err instanceof Error ? err.message : 'Failed to extract CV data';
-    res.status(500).json({ error: msg });
+    res.status(500).json({ error: sanitizeServerError(err, 'Failed to extract CV data') });
   }
 });
 
@@ -409,8 +558,7 @@ app.post('/api/agents/screen-candidates', requireFirebaseAuth, async (req, res) 
       },
     });
   } catch (err) {
-    const msg = err instanceof Error ? err.message : 'Failed to screen candidates';
-    res.status(500).json({ error: msg });
+    res.status(500).json({ error: sanitizeServerError(err, 'Failed to screen candidates') });
   }
 });
 
@@ -525,8 +673,7 @@ Mix practical technical/role-specific questions, real-world scenario problem-sol
       },
     });
   } catch (err) {
-    const msg = err instanceof Error ? err.message : 'Failed to generate mock interview questions';
-    res.status(500).json({ error: msg });
+    res.status(500).json({ error: sanitizeServerError(err, 'Failed to generate mock interview questions') });
   }
 });
 
@@ -542,6 +689,7 @@ app.post('/api/agents/followup-question', async (req, res) => {
     }
 
     const {
+      interviewId = '',
       jobTitle = 'Role',
       requiredSkills = [],
       responsibilities = [],
@@ -551,6 +699,18 @@ app.post('/api/agents/followup-question', async (req, res) => {
       turnIndex = 1,
       language = 'en',
     } = req.body || {};
+
+    const cleanInterviewId = String(interviewId || '').trim();
+    if (!/^[a-zA-Z0-9_-]{8,128}$/.test(cleanInterviewId)) {
+      res.status(400).json({ error: 'A valid interview session ID is required.' });
+      return;
+    }
+
+    const sessionValid = await verifyActiveTokenInterview(cleanInterviewId);
+    if (!sessionValid) {
+      res.status(403).json({ error: 'Active mock interview session not found or already submitted.' });
+      return;
+    }
 
     if (!String(candidateAnswer || '').trim()) {
       res.status(400).json({ error: 'Candidate answer is required to continue the interview.' });
@@ -641,8 +801,7 @@ Decide the next interviewer message:
       },
     });
   } catch (err) {
-    const msg = err instanceof Error ? err.message : 'Failed to generate follow-up question';
-    res.status(500).json({ error: msg });
+    res.status(500).json({ error: sanitizeServerError(err, 'Failed to generate follow-up question') });
   }
 });
 
@@ -790,8 +949,7 @@ app.post('/api/agents/evaluate-interview', requireFirebaseAuth, async (req, res)
       },
     });
   } catch (err) {
-    const msg = err instanceof Error ? err.message : 'Failed to evaluate mock interview';
-    res.status(500).json({ error: msg });
+    res.status(500).json({ error: sanitizeServerError(err, 'Failed to evaluate mock interview') });
   }
 });
 
@@ -837,29 +995,35 @@ app.post('/api/agents/send-invites', requireFirebaseAuth, async (req, res) => {
       error?: string;
     }> = [];
 
+    const safeCompany = sanitizeEmailHeaderValue(companyName || 'HireMe', 100) || 'HireMe';
+    const safeRole = sanitizeEmailHeaderValue(jobTitle || 'Open Role', 120) || 'Open Role';
+    const safeDate = sanitizeEmailHeaderValue(interviewDate || 'To be confirmed', 60);
+    const safeTime = sanitizeEmailHeaderValue(interviewTime || 'To be confirmed', 60);
+    const safeLink = sanitizeEmailHeaderValue(meetingLink || '', 300);
+
     for (const r of boundedRecipients) {
-      const fullName = String(r.fullName || 'Candidate').slice(0, 100);
-      const email = String(r.email || '').trim().slice(0, 140);
-      const subject = `Main Interview Invitation — ${String(jobTitle || 'Open Role')} at ${String(companyName || 'HireMe')}`;
+      const fullName = sanitizeEmailHeaderValue(r.fullName || 'Candidate', 100) || 'Candidate';
+      const email = sanitizeEmailHeaderValue(r.email || '', 140);
+      const subject = sanitizeEmailHeaderValue(`Main Interview Invitation — ${safeRole} at ${safeCompany}`, 200);
       const textBody = [
         `Dear ${fullName},`,
         '',
-        `Congratulations! Following our AI-assisted screening and evaluation for the ${jobTitle} position at ${companyName}, you have been selected among our top candidates for the main interview.`,
+        `Congratulations! Following our AI-assisted screening and evaluation for the ${safeRole} position at ${safeCompany}, you have been selected among our top candidates for the main interview.`,
         '',
-        `Date: ${interviewDate || 'To be confirmed'}`,
-        `Time: ${interviewTime || 'To be confirmed'}`,
-        meetingLink ? `Meeting Link / Location: ${meetingLink}` : '',
-        customMessage ? `\nNote from the hiring team:\n${customMessage}` : '',
+        `Date: ${safeDate}`,
+        `Time: ${safeTime}`,
+        safeLink ? `Meeting Link / Location: ${safeLink}` : '',
+        customMessage ? `\nNote from the hiring team:\n${String(customMessage).slice(0, 1500)}` : '',
         '',
         'Please reply to confirm your availability.',
         '',
         `Best regards,`,
-        `${companyName} Hiring Team (via HireMe)`,
+        `${safeCompany} Hiring Team (via HireMe)`,
       ]
         .filter(Boolean)
         .join('\n');
 
-      if (!email || !email.includes('@')) {
+      if (!isStrictSingleEmail(email)) {
         results.push({
           candidateId: String(r.id || ''),
           fullName,
@@ -917,8 +1081,7 @@ app.post('/api/agents/send-invites', requireFirebaseAuth, async (req, res) => {
       results,
     });
   } catch (err) {
-    const msg = err instanceof Error ? err.message : 'Failed to dispatch interview invitations';
-    res.status(500).json({ error: msg });
+    res.status(500).json({ error: sanitizeServerError(err, 'Failed to dispatch interview invitations') });
   }
 });
 
@@ -945,19 +1108,23 @@ app.post('/api/agents/send-mock-invites', requireFirebaseAuth, async (req, res) 
       error?: string;
     }> = [];
 
+    const safeCompany = sanitizeEmailHeaderValue(companyName || 'HireMe', 100) || 'HireMe';
+    const safeRole = sanitizeEmailHeaderValue(jobTitle || 'Open Role', 120) || 'Open Role';
+    const safeSchedule = sanitizeEmailHeaderValue(scheduledAtText || '', 120);
+
     for (const r of boundedRecipients) {
-      const fullName = String(r.fullName || 'Candidate').slice(0, 100);
-      const email = String(r.email || '').trim().slice(0, 140);
-      const interviewUrl = String(r.interviewUrl || '').trim();
-      const subject = `AI Mock Interview Link — ${String(jobTitle || 'Open Role')} at ${String(companyName || 'HireMe')}`;
-      const scheduleLine = scheduledAtText
-        ? `Scheduled Window: Available starting ${scheduledAtText}`
+      const fullName = sanitizeEmailHeaderValue(r.fullName || 'Candidate', 100) || 'Candidate';
+      const email = sanitizeEmailHeaderValue(r.email || '', 140);
+      const interviewUrl = sanitizeEmailHeaderValue(r.interviewUrl || '', 300);
+      const subject = sanitizeEmailHeaderValue(`AI Mock Interview Link — ${safeRole} at ${safeCompany}`, 200);
+      const scheduleLine = safeSchedule
+        ? `Scheduled Window: Available starting ${safeSchedule}`
         : 'Availability: Open immediately (complete in a single sitting)';
 
       const textBody = [
         `Dear ${fullName},`,
         '',
-        `You have been shortlisted for the ${jobTitle} role at ${companyName}!`,
+        `You have been shortlisted for the ${safeRole} role at ${safeCompany}!`,
         `As the next step, please complete your short AI conversational mock interview using the private link below:`,
         '',
         `Exam Link: ${interviewUrl}`,
@@ -966,15 +1133,15 @@ app.post('/api/agents/send-mock-invites', requireFirebaseAuth, async (req, res) 
         'Important Proctoring Notes:',
         '- Complete the interview in one sitting without reloading or switching browser tabs.',
         '- Clipboard paste is disabled during the assessment.',
-        customMessage ? `\nNote from ${companyName}:\n${customMessage}` : '',
+        customMessage ? `\nNote from ${safeCompany}:\n${String(customMessage).slice(0, 1500)}` : '',
         '',
         `Best of luck,`,
-        `${companyName} Hiring Team (via HireMe)`,
+        `${safeCompany} Hiring Team (via HireMe)`,
       ]
         .filter(Boolean)
         .join('\n');
 
-      if (!email || !email.includes('@')) {
+      if (!isStrictSingleEmail(email)) {
         results.push({
           candidateId: String(r.id || ''),
           fullName,
@@ -1032,8 +1199,7 @@ app.post('/api/agents/send-mock-invites', requireFirebaseAuth, async (req, res) 
       results,
     });
   } catch (err) {
-    const msg = err instanceof Error ? err.message : 'Failed to dispatch mock exam links';
-    res.status(500).json({ error: msg });
+    res.status(500).json({ error: sanitizeServerError(err, 'Failed to dispatch mock exam links') });
   }
 });
 
@@ -1060,17 +1226,20 @@ app.post('/api/agents/send-feedback', requireFirebaseAuth, async (req, res) => {
       error?: string;
     }> = [];
 
+    const safeCompany = sanitizeEmailHeaderValue(companyName || 'HireMe', 100) || 'HireMe';
+    const safeRole = sanitizeEmailHeaderValue(jobTitle || 'Open Role', 120) || 'Open Role';
+
     for (const r of boundedRecipients) {
-      const fullName = String(r.fullName || 'Candidate').slice(0, 100);
-      const email = String(r.email || '').trim().slice(0, 140);
+      const fullName = sanitizeEmailHeaderValue(r.fullName || 'Candidate', 100) || 'Candidate';
+      const email = sanitizeEmailHeaderValue(r.email || '', 140);
       const aiScore = Number(r.aiScore || 0);
       const mockScore = Number(r.mockScore || 0);
       const missingSkills = Array.isArray(r.missingSkills)
-        ? r.missingSkills.map((s: unknown) => String(s).trim()).filter(Boolean).slice(0, 5)
+        ? r.missingSkills.map((s: unknown) => sanitizeEmailHeaderValue(s, 60)).filter(Boolean).slice(0, 5)
         : [];
-      const reasoning = String(r.aiReasoning || '').trim();
+      const reasoning = sanitizeEmailHeaderValue(r.aiReasoning || '', 500);
 
-      const subject = `Application Update & Feedback — ${String(jobTitle || 'Open Role')} at ${String(companyName || 'HireMe')}`;
+      const subject = sanitizeEmailHeaderValue(`Application Update & Feedback — ${safeRole} at ${safeCompany}`, 200);
       const feedbackLines: string[] = [];
       if (aiScore > 0) feedbackLines.push(`- CV & Skill Match Score: ${aiScore}/100`);
       if (mockScore > 0) feedbackLines.push(`- Mock Interview Score: ${mockScore}/100`);
@@ -1089,21 +1258,21 @@ app.post('/api/agents/send-feedback', requireFirebaseAuth, async (req, res) => {
       const textBody = [
         `Dear ${fullName},`,
         '',
-        `Thank you for applying for the ${jobTitle} position at ${companyName} and sharing your profile with us.`,
+        `Thank you for applying for the ${safeRole} position at ${safeCompany} and sharing your profile with us.`,
         `While we are moving forward with other finalists for this round, we want to share transparent feedback from our evaluation so it helps your next application:`,
         '',
         ...feedbackLines,
-        customMessage ? `\nAdditional note from ${companyName}:\n${customMessage}` : '',
+        customMessage ? `\nAdditional note from ${safeCompany}:\n${String(customMessage).slice(0, 1500)}` : '',
         '',
         'We appreciate your time and encourage you to apply again as new roles open.',
         '',
         `Warm regards,`,
-        `${companyName} Hiring Team (via HireMe)`,
+        `${safeCompany} Hiring Team (via HireMe)`,
       ]
         .filter(Boolean)
         .join('\n');
 
-      if (!email || !email.includes('@')) {
+      if (!isStrictSingleEmail(email)) {
         results.push({
           candidateId: String(r.id || ''),
           fullName,
@@ -1161,8 +1330,7 @@ app.post('/api/agents/send-feedback', requireFirebaseAuth, async (req, res) => {
       results,
     });
   } catch (err) {
-    const msg = err instanceof Error ? err.message : 'Failed to dispatch candidate feedback';
-    res.status(500).json({ error: msg });
+    res.status(500).json({ error: sanitizeServerError(err, 'Failed to dispatch candidate feedback') });
   }
 });
 
@@ -1174,8 +1342,7 @@ app.post('/api/agents/plan-retention', requireFirebaseAuth, async (req, res) => 
     const plan = await runPythonAgent<Record<string, unknown>>('build_retention_plan', req.body || {});
     res.json(plan);
   } catch (err) {
-    const msg = err instanceof Error ? err.message : 'Failed to plan retention cleanup';
-    res.status(500).json({ error: msg });
+    res.status(500).json({ error: sanitizeServerError(err, 'Failed to plan retention cleanup') });
   }
 });
 
@@ -1194,8 +1361,7 @@ app.get('/api/admin/agent-status', requireSuperAdmin, async (_req, res) => {
       smtpConfigured: Boolean(process.env.SMTP_HOST && process.env.SMTP_USER && process.env.SMTP_PASS),
     });
   } catch (err) {
-    const msg = err instanceof Error ? err.message : 'Failed to read agent status';
-    res.status(500).json({ error: msg });
+    res.status(500).json({ error: sanitizeServerError(err, 'Failed to read agent status') });
   }
 });
 
@@ -1229,15 +1395,14 @@ app.post('/api/admin/test-rotation', requireSuperAdmin, async (_req, res) => {
       keyRotation: geminiRotator.getPublicStatus(),
     });
   } catch (err) {
-    const msg = err instanceof Error ? err.message : 'Rotation ping failed';
-    res.status(500).json({ error: msg });
+    res.status(500).json({ error: sanitizeServerError(err, 'Rotation ping failed') });
   }
 });
 
 // Global error handler for Multer / JSON errors
 app.use((err: unknown, _req: express.Request, res: express.Response, next: express.NextFunction) => {
   if (err instanceof Error) {
-    res.status(400).json({ error: err.message });
+    res.status(400).json({ error: sanitizeServerError(err, 'Invalid request payload') });
     return;
   }
   next(err);
@@ -1247,19 +1412,9 @@ function escapeHtmlAttr(value: string): string {
   return value
     .replace(/&/g, '&amp;')
     .replace(/"/g, '&quot;')
+    .replace(/'/g, '&#39;')
     .replace(/</g, '&lt;')
     .replace(/>/g, '&gt;');
-}
-
-function getFirebaseConfigMeta(): { projectId: string; databaseId: string } | null {
-  try {
-    const raw = fs.readFileSync(path.resolve(process.cwd(), 'firebase-applet-config.json'), 'utf8');
-    const parsed = JSON.parse(raw) as { projectId?: string; firestoreDatabaseId?: string };
-    if (!parsed.projectId || !parsed.firestoreDatabaseId) return null;
-    return { projectId: parsed.projectId, databaseId: parsed.firestoreDatabaseId };
-  } catch {
-    return null;
-  }
 }
 
 async function injectJobOgMeta(html: string, jobId: string): Promise<string> {

@@ -387,6 +387,7 @@ export const MockInterviewExamPage: React.FC<MockInterviewExamPageProps> = ({
     setSendingTurn(true);
     try {
       const followup = await apiFollowupQuestion({
+        interviewId: session.id,
         jobTitle: session.jobTitle,
         requiredSkills: session.securityTelemetry?.requiredSkills || [],
         responsibilities: session.securityTelemetry?.responsibilities || [],
