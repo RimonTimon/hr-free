@@ -144,7 +144,38 @@ export async function apiGenerateInterview(payload: {
       rubric: string;
       timeLimitSec: number;
     }>;
-    meta: { model: string; rotatedSlot: string };
+    meta: { model: string; rotatedSlot: string; fallbackUsed?: boolean };
+  }>(res);
+}
+
+export async function apiFollowupQuestion(payload: {
+  jobTitle: string;
+  requiredSkills: string[];
+  responsibilities: string[];
+  previousQuestion: string;
+  candidateAnswer: string;
+  nextPlannedQuestion?: {
+    id: string;
+    category: string;
+    question: string;
+    rubric: string;
+    timeLimitSec: number;
+  } | null;
+  turnIndex: number;
+  language?: 'en' | 'bn';
+}) {
+  const res = await fetch('/api/agents/followup-question', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify(payload),
+  });
+  return parseResponse<{
+    isFollowUp: boolean;
+    category: string;
+    question: string;
+    rubric: string;
+    timeLimitSec: number;
+    meta: { model: string; rotatedSlot: string; fallbackUsed?: boolean };
   }>(res);
 }
 
@@ -153,6 +184,8 @@ export async function apiEvaluateInterview(payload: {
   questions: Array<Record<string, unknown>>;
   answers: Array<Record<string, unknown>>;
   securityTelemetry: Record<string, unknown>;
+  requiredSkills?: string[];
+  responsibilities?: string[];
 }) {
   const headers = await getAuthHeaders();
   const res = await fetch('/api/agents/evaluate-interview', {
@@ -174,8 +207,18 @@ export async function apiEvaluateInterview(payload: {
       concerns: string[];
       questionBreakdown: Array<{ questionId: string; score: number; feedback: string }>;
     };
-    meta: { model: string; rotatedSlot: string };
+    meta: { model: string; rotatedSlot: string; fallbackUsed?: boolean };
   }>(res);
+}
+
+export interface EmailDispatchItemResult {
+  candidateId: string;
+  fullName: string;
+  email: string;
+  status: 'sent_smtp' | 'queued_ready' | 'failed';
+  subject: string;
+  bodyPreview: string;
+  error?: string;
 }
 
 export async function apiSendTopInvites(payload: {
@@ -196,15 +239,54 @@ export async function apiSendTopInvites(payload: {
   return parseResponse<{
     smtpConfigured: boolean;
     dispatchedCount: number;
-    results: Array<{
-      candidateId: string;
-      fullName: string;
-      email: string;
-      status: 'sent_smtp' | 'queued_ready' | 'failed';
-      subject: string;
-      bodyPreview: string;
-      error?: string;
-    }>;
+    results: EmailDispatchItemResult[];
+  }>(res);
+}
+
+export async function apiSendMockInvites(payload: {
+  companyName: string;
+  jobTitle: string;
+  scheduledAtText?: string;
+  customMessage?: string;
+  recipients: Array<{ id: string; fullName: string; email: string; interviewUrl: string }>;
+}) {
+  const headers = await getAuthHeaders();
+  const res = await fetch('/api/agents/send-mock-invites', {
+    method: 'POST',
+    headers,
+    body: JSON.stringify(payload),
+  });
+  return parseResponse<{
+    smtpConfigured: boolean;
+    dispatchedCount: number;
+    results: EmailDispatchItemResult[];
+  }>(res);
+}
+
+export async function apiSendCandidateFeedback(payload: {
+  companyName: string;
+  jobTitle: string;
+  customMessage?: string;
+  recipients: Array<{
+    id: string;
+    fullName: string;
+    email: string;
+    aiScore: number;
+    mockScore: number;
+    missingSkills: string[];
+    aiReasoning: string;
+  }>;
+}) {
+  const headers = await getAuthHeaders();
+  const res = await fetch('/api/agents/send-feedback', {
+    method: 'POST',
+    headers,
+    body: JSON.stringify(payload),
+  });
+  return parseResponse<{
+    smtpConfigured: boolean;
+    dispatchedCount: number;
+    results: EmailDispatchItemResult[];
   }>(res);
 }
 

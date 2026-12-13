@@ -74,6 +74,9 @@ export interface InterviewQuestion {
 
 export interface InterviewAnswer {
   questionId: string;
+  questionText?: string;
+  category?: string;
+  isFollowUp?: boolean;
   answerText: string;
   secondsSpent: number;
 }
@@ -83,8 +86,12 @@ export interface SecurityTelemetry {
   focusLosses: number;
   pasteAttempts: number;
   fullscreenExits: number;
+  pageReloads?: number;
   totalDurationSec: number;
   userAgentSummary?: string;
+  scheduledAtIso?: string | null;
+  requiredSkills?: string[];
+  responsibilities?: string[];
 }
 
 export interface InterviewAIReport {

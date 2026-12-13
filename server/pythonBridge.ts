@@ -10,6 +10,9 @@ const ALLOWED_ACTIONS = new Set([
   'merge_and_rank',
   'evaluate_security',
   'synthesize_report',
+  'generate_followup',
+  'fallback_generate_questions',
+  'fallback_evaluate_answers',
   'build_retention_plan',
 ]);
 
@@ -31,7 +34,15 @@ function mapActionToAgent(action: string): string | null {
   if (action === 'parse_document') return 'document_parser';
   if (action === 'build_job_prompt' || action === 'finalize_job_post') return 'job_post_agent';
   if (action === 'compute_baseline_match' || action === 'merge_and_rank') return 'cv_screening_agent';
-  if (action === 'evaluate_security' || action === 'synthesize_report') return 'mock_interview_agent';
+  if (
+    action === 'evaluate_security' ||
+    action === 'synthesize_report' ||
+    action === 'generate_followup' ||
+    action === 'fallback_generate_questions' ||
+    action === 'fallback_evaluate_answers'
+  ) {
+    return 'mock_interview_agent';
+  }
   if (action === 'build_retention_plan') return 'retention_cleanup_agent';
   return null;
 }

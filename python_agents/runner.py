@@ -13,7 +13,13 @@ from typing import Any, Callable
 from document_parser import parse_document
 from job_post_agent import build_job_prompt, finalize_job_post
 from cv_screening_agent import compute_baseline_match, merge_and_rank
-from mock_interview_agent import evaluate_security, synthesize_report
+from mock_interview_agent import (
+    evaluate_security,
+    fallback_evaluate_answers,
+    fallback_generate_questions,
+    generate_followup_question,
+    synthesize_report,
+)
 from retention_cleanup_agent import build_retention_plan
 
 ACTIONS: dict[str, Callable[[dict[str, Any]], dict[str, Any]]] = {
@@ -35,6 +41,9 @@ ACTIONS: dict[str, Callable[[dict[str, Any]], dict[str, Any]]] = {
     "merge_and_rank": merge_and_rank,
     "evaluate_security": evaluate_security,
     "synthesize_report": synthesize_report,
+    "generate_followup": generate_followup_question,
+    "fallback_generate_questions": fallback_generate_questions,
+    "fallback_evaluate_answers": fallback_evaluate_answers,
     "build_retention_plan": build_retention_plan,
 }
 

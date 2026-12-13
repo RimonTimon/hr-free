@@ -1,12 +1,49 @@
 import React, { useEffect, useRef, useState } from 'react';
 import { doc, getDoc, serverTimestamp, updateDoc } from 'firebase/firestore';
-import { ShieldAlert, ShieldCheck, Clock, CheckCircle2, Maximize2, Loader2 } from 'lucide-react';
+import {
+  ShieldAlert,
+  ShieldCheck,
+  Clock,
+  CheckCircle2,
+  Maximize2,
+  Loader2,
+  Send,
+  CalendarClock,
+  MessageSquare,
+} from 'lucide-react';
 import { db, handleFirestoreError, OperationType } from '../lib/firebase';
+import { apiFollowupQuestion } from '../lib/api';
 import type { InterviewAnswer, MockInterviewSession, SecurityTelemetry } from '../types';
 
 interface MockInterviewExamPageProps {
   interviewId: string;
   onNavigate: (path: string) => void;
+}
+
+interface ChatMessage {
+  id: string;
+  role: 'interviewer' | 'candidate';
+  text: string;
+  category?: string;
+  isFollowUp?: boolean;
+  questionId: string;
+}
+
+interface ActivePrompt {
+  id: string;
+  category: string;
+  question: string;
+  rubric: string;
+  timeLimitSec: number;
+  isFollowUp: boolean;
+}
+
+function formatCountdown(targetMs: number, nowMs: number): string {
+  const diff = Math.max(0, Math.floor((targetMs - nowMs) / 1000));
+  const h = Math.floor(diff / 3600);
+  const m = Math.floor((diff % 3600) / 60);
+  const s = diff % 60;
+  return `${String(h).padStart(2, '0')}:${String(m).padStart(2, '0')}:${String(s).padStart(2, '0')}`;
 }
 
 export const MockInterviewExamPage: React.FC<MockInterviewExamPageProps> = ({
@@ -16,11 +53,18 @@ export const MockInterviewExamPage: React.FC<MockInterviewExamPageProps> = ({
   const [session, setSession] = useState<MockInterviewSession | null>(null);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState('');
+  const [nowTick, setNowTick] = useState(() => Date.now());
 
   const [started, setStarted] = useState(false);
-  const [currentIndex, setCurrentIndex] = useState(0);
-  const [answersMap, setAnswersMap] = useState<Record<string, string>>({});
-  const [timeSpentMap, setTimeSpentMap] = useState<Record<string, number>>({});
+  const [chatMessages, setChatMessages] = useState<ChatMessage[]>([]);
+  const [answersList, setAnswersList] = useState<InterviewAnswer[]>([]);
+  const [plannedCursor, setPlannedCursor] = useState(1);
+  const [activeQuestion, setActiveQuestion] = useState<ActivePrompt | null>(null);
+  const [draftText, setDraftText] = useState('');
+  const [sendingTurn, setSendingTurn] = useState(false);
+  const [chatComplete, setChatComplete] = useState(false);
+
+  const [currentElapsedSec, setCurrentElapsedSec] = useState(0);
   const [remainingSec, setRemainingSec] = useState(180);
   const [submitting, setSubmitting] = useState(false);
   const [submittedDone, setSubmittedDone] = useState(false);
@@ -31,13 +75,20 @@ export const MockInterviewExamPage: React.FC<MockInterviewExamPageProps> = ({
     focusLosses: 0,
     pasteAttempts: 0,
     fullscreenExits: 0,
+    pageReloads: 0,
     totalDurationSec: 0,
     userAgentSummary: typeof navigator !== 'undefined' ? navigator.userAgent.slice(0, 120) : '',
   });
   const [securityNotice, setSecurityNotice] = useState('');
   const examStartEpochRef = useRef<number>(Date.now());
   const wasFullscreenRef = useRef(false);
+  const chatEndRef = useRef<HTMLDivElement | null>(null);
   const draftKey = `hireme_exam_draft_${interviewId}`;
+
+  useEffect(() => {
+    const id = window.setInterval(() => setNowTick(Date.now()), 1000);
+    return () => window.clearInterval(id);
+  }, []);
 
   useEffect(() => {
     let active = true;
@@ -53,6 +104,13 @@ export const MockInterviewExamPage: React.FC<MockInterviewExamPageProps> = ({
         }
         const data = { id: snap.id, ...(snap.data() as Omit<MockInterviewSession, 'id'>) };
         setSession(data);
+        setTelemetry((prev) => ({
+          ...prev,
+          scheduledAtIso: data.securityTelemetry?.scheduledAtIso ?? null,
+          requiredSkills: data.securityTelemetry?.requiredSkills || [],
+          responsibilities: data.securityTelemetry?.responsibilities || [],
+        }));
+
         if (data.status === 'submitted' || data.status === 'evaluated') {
           setSubmittedDone(true);
           try {
@@ -67,35 +125,41 @@ export const MockInterviewExamPage: React.FC<MockInterviewExamPageProps> = ({
             if (rawDraft) {
               const draft = JSON.parse(rawDraft) as {
                 started?: boolean;
-                currentIndex?: number;
-                answersMap?: Record<string, string>;
-                timeSpentMap?: Record<string, number>;
+                chatMessages?: ChatMessage[];
+                answersList?: InterviewAnswer[];
+                plannedCursor?: number;
+                activeQuestion?: ActivePrompt | null;
+                draftText?: string;
+                currentElapsedSec?: number;
                 telemetry?: Partial<SecurityTelemetry>;
                 examStartEpoch?: number;
+                chatComplete?: boolean;
               };
-              if (draft.answersMap) setAnswersMap(draft.answersMap);
-              if (draft.timeSpentMap) setTimeSpentMap(draft.timeSpentMap);
-              if (typeof draft.currentIndex === 'number' && draft.currentIndex >= 0 && draft.currentIndex < data.questions.length) {
-                setCurrentIndex(draft.currentIndex);
+              if (Array.isArray(draft.chatMessages)) setChatMessages(draft.chatMessages);
+              if (Array.isArray(draft.answersList)) setAnswersList(draft.answersList);
+              if (typeof draft.plannedCursor === 'number') setPlannedCursor(draft.plannedCursor);
+              if (draft.activeQuestion !== undefined) setActiveQuestion(draft.activeQuestion);
+              if (typeof draft.draftText === 'string') setDraftText(draft.draftText);
+              if (typeof draft.currentElapsedSec === 'number') setCurrentElapsedSec(draft.currentElapsedSec);
+              if (typeof draft.chatComplete === 'boolean') setChatComplete(draft.chatComplete);
+              if (typeof draft.examStartEpoch === 'number') {
+                examStartEpochRef.current = draft.examStartEpoch;
               }
-              if (draft.telemetry) {
+              if (draft.started) {
+                const reloadCount = (draft.telemetry?.pageReloads || 0) + 1;
                 setTelemetry((prev) => ({
                   ...prev,
                   tabSwitches: Math.max(prev.tabSwitches, draft.telemetry?.tabSwitches || 0),
                   focusLosses: Math.max(prev.focusLosses, draft.telemetry?.focusLosses || 0),
                   pasteAttempts: Math.max(prev.pasteAttempts, draft.telemetry?.pasteAttempts || 0),
                   fullscreenExits: Math.max(prev.fullscreenExits, draft.telemetry?.fullscreenExits || 0),
+                  pageReloads: reloadCount,
                 }));
-              }
-              if (typeof draft.examStartEpoch === 'number') {
-                examStartEpochRef.current = draft.examStartEpoch;
-              }
-              if (draft.started) {
+                setSecurityNotice('Page reload detected during active exam and logged for integrity review.');
                 setStarted(true);
                 restored = true;
-                const q = data.questions[draft.currentIndex || 0];
-                const spent = draft.timeSpentMap?.[q?.id || ''] || 0;
-                setRemainingSec(Math.max(0, (q?.timeLimitSec || 180) - spent));
+                const qLimit = draft.activeQuestion?.timeLimitSec || 180;
+                setRemainingSec(Math.max(0, qLimit - (draft.currentElapsedSec || 0)));
               }
             }
           } catch {
@@ -118,7 +182,7 @@ export const MockInterviewExamPage: React.FC<MockInterviewExamPageProps> = ({
     };
   }, [interviewId, draftKey]);
 
-  // Persist exam draft & proctoring telemetry locally while exam is active
+  // Persist conversational exam state & proctoring telemetry locally while active
   useEffect(() => {
     if (!started || submittedDone || !session) return;
     try {
@@ -126,9 +190,13 @@ export const MockInterviewExamPage: React.FC<MockInterviewExamPageProps> = ({
         draftKey,
         JSON.stringify({
           started,
-          currentIndex,
-          answersMap,
-          timeSpentMap,
+          chatMessages,
+          answersList,
+          plannedCursor,
+          activeQuestion,
+          draftText,
+          currentElapsedSec,
+          chatComplete,
           telemetry,
           examStartEpoch: examStartEpochRef.current,
         })
@@ -136,9 +204,22 @@ export const MockInterviewExamPage: React.FC<MockInterviewExamPageProps> = ({
     } catch {
       // Ignore storage quota errors
     }
-  }, [draftKey, started, submittedDone, session, currentIndex, answersMap, timeSpentMap, telemetry]);
+  }, [
+    draftKey,
+    started,
+    submittedDone,
+    session,
+    chatMessages,
+    answersList,
+    plannedCursor,
+    activeQuestion,
+    draftText,
+    currentElapsedSec,
+    chatComplete,
+    telemetry,
+  ]);
 
-  // Real proctoring monitors active while exam is running
+  // Real proctoring monitors & reload warning while exam is running
   useEffect(() => {
     if (!started || submittedDone) return;
 
@@ -162,36 +243,47 @@ export const MockInterviewExamPage: React.FC<MockInterviewExamPageProps> = ({
       wasFullscreenRef.current = isFs;
     };
 
+    const handleBeforeUnload = (e: BeforeUnloadEvent) => {
+      e.preventDefault();
+      e.returnValue = '';
+    };
+
     document.addEventListener('visibilitychange', handleVisibility);
     window.addEventListener('blur', handleBlur);
     document.addEventListener('fullscreenchange', handleFullscreenChange);
+    window.addEventListener('beforeunload', handleBeforeUnload);
 
     return () => {
       document.removeEventListener('visibilitychange', handleVisibility);
       window.removeEventListener('blur', handleBlur);
       document.removeEventListener('fullscreenchange', handleFullscreenChange);
+      window.removeEventListener('beforeunload', handleBeforeUnload);
     };
   }, [started, submittedDone]);
 
-  // Live countdown & per-question elapsed time
+  // Live countdown & current turn elapsed seconds
   useEffect(() => {
-    if (!started || submittedDone || !session) return;
-    const currentQ = session.questions[currentIndex];
-    if (!currentQ) return;
-
+    if (!started || submittedDone || chatComplete || !activeQuestion) return;
     const timer = window.setInterval(() => {
-      setTimeSpentMap((prev) => ({
-        ...prev,
-        [currentQ.id]: (prev[currentQ.id] || 0) + 1,
-      }));
+      setCurrentElapsedSec((prev) => prev + 1);
       setRemainingSec((prev) => (prev > 0 ? prev - 1 : 0));
     }, 1000);
-
     return () => window.clearInterval(timer);
-  }, [started, submittedDone, session, currentIndex]);
+  }, [started, submittedDone, chatComplete, activeQuestion]);
+
+  // Auto-scroll chat feed when new messages appear
+  useEffect(() => {
+    chatEndRef.current?.scrollIntoView({ behavior: 'smooth' });
+  }, [chatMessages.length, sendingTurn]);
+
+  const scheduledIso = session?.securityTelemetry?.scheduledAtIso || null;
+  const scheduledMs = scheduledIso ? new Date(scheduledIso).getTime() : 0;
+  const isLockedUntilSchedule = Boolean(scheduledMs && !Number.isNaN(scheduledMs) && nowTick < scheduledMs);
+
+  const maxTurns = session ? Math.min(8, Math.max(session.questions.length, 3) + 1) : 5;
 
   const handleStartExam = async () => {
-    if (!session) return;
+    if (!session || isLockedUntilSchedule || session.questions.length === 0) return;
     examStartEpochRef.current = Date.now();
     try {
       if (document.documentElement.requestFullscreen) {
@@ -212,22 +304,163 @@ export const MockInterviewExamPage: React.FC<MockInterviewExamPageProps> = ({
       // Proceed even if already in_progress
     }
 
-    setStarted(true);
-    setRemainingSec(session.questions[0]?.timeLimitSec || 180);
-  };
+    const firstQ = session.questions[0];
+    const initialPrompt: ActivePrompt = {
+      id: firstQ.id,
+      category: firstQ.category,
+      question: firstQ.question,
+      rubric: firstQ.rubric,
+      timeLimitSec: firstQ.timeLimitSec || 180,
+      isFollowUp: false,
+    };
 
-  const handleSelectQuestion = (nextIdx: number) => {
-    if (!session || nextIdx < 0 || nextIdx >= session.questions.length) return;
-    setCurrentIndex(nextIdx);
-    const q = session.questions[nextIdx];
-    const spent = timeSpentMap[q.id] || 0;
-    setRemainingSec(Math.max(0, (q.timeLimitSec || 180) - spent));
+    setActiveQuestion(initialPrompt);
+    setChatMessages([
+      {
+        id: `msg-${firstQ.id}`,
+        role: 'interviewer',
+        text: firstQ.question,
+        category: firstQ.category,
+        isFollowUp: false,
+        questionId: firstQ.id,
+      },
+    ]);
+    setPlannedCursor(1);
+    setCurrentElapsedSec(0);
+    setRemainingSec(initialPrompt.timeLimitSec);
+    setStarted(true);
   };
 
   const handlePasteAttempt = (e: React.ClipboardEvent<HTMLTextAreaElement>) => {
     e.preventDefault();
     setTelemetry((prev) => ({ ...prev, pasteAttempts: prev.pasteAttempts + 1 }));
     setSecurityNotice('Clipboard paste is disabled and logged for exam integrity.');
+  };
+
+  const handleSendAnswer = async () => {
+    if (!session || !activeQuestion || sendingTurn || chatComplete) return;
+    const cleanAnswer = draftText.trim();
+    if (!cleanAnswer) return;
+
+    const newAnswer: InterviewAnswer = {
+      questionId: activeQuestion.id,
+      questionText: activeQuestion.question.slice(0, 400),
+      category: activeQuestion.category.slice(0, 40),
+      isFollowUp: activeQuestion.isFollowUp,
+      answerText: cleanAnswer.slice(0, 2500),
+      secondsSpent: currentElapsedSec,
+    };
+
+    const nextAnswersList = [...answersList, newAnswer];
+    const candidateBubble: ChatMessage = {
+      id: `cand-${Date.now()}`,
+      role: 'candidate',
+      text: cleanAnswer,
+      questionId: activeQuestion.id,
+    };
+
+    setAnswersList(nextAnswersList);
+    setChatMessages((prev) => [...prev, candidateBubble]);
+    setDraftText('');
+
+    const nextPlanned = session.questions[plannedCursor] || null;
+    const shouldWrapUp =
+      nextAnswersList.length >= maxTurns ||
+      (!nextPlanned && nextAnswersList.length >= session.questions.length + 1);
+
+    if (shouldWrapUp) {
+      setActiveQuestion(null);
+      setChatComplete(true);
+      setChatMessages((prev) => [
+        ...prev,
+        {
+          id: `wrap-${Date.now()}`,
+          role: 'interviewer',
+          text: `Thank you, ${session.candidateFirstName}! All interview prompts are complete. Click "Submit Final Interview" below to lock and deliver your session.`,
+          category: 'Completed',
+          questionId: 'complete',
+        },
+      ]);
+      return;
+    }
+
+    setSendingTurn(true);
+    try {
+      const followup = await apiFollowupQuestion({
+        jobTitle: session.jobTitle,
+        requiredSkills: session.securityTelemetry?.requiredSkills || [],
+        responsibilities: session.securityTelemetry?.responsibilities || [],
+        previousQuestion: activeQuestion.question,
+        candidateAnswer: cleanAnswer,
+        nextPlannedQuestion: nextPlanned,
+        turnIndex: nextAnswersList.length,
+      });
+
+      const usedPlanned = !followup.isFollowUp && Boolean(nextPlanned);
+      const nextQId = usedPlanned && nextPlanned
+        ? nextPlanned.id
+        : `followup-${nextAnswersList.length + 1}`;
+
+      if (usedPlanned) {
+        setPlannedCursor((c) => c + 1);
+      }
+
+      const nextPrompt: ActivePrompt = {
+        id: nextQId,
+        category: followup.category,
+        question: followup.question,
+        rubric: followup.rubric,
+        timeLimitSec: followup.timeLimitSec || 150,
+        isFollowUp: followup.isFollowUp,
+      };
+
+      setActiveQuestion(nextPrompt);
+      setCurrentElapsedSec(0);
+      setRemainingSec(nextPrompt.timeLimitSec);
+      setChatMessages((prev) => [
+        ...prev,
+        {
+          id: `int-${Date.now()}-${nextAnswersList.length}`,
+          role: 'interviewer',
+          text: nextPrompt.question,
+          category: nextPrompt.category,
+          isFollowUp: nextPrompt.isFollowUp,
+          questionId: nextPrompt.id,
+        },
+      ]);
+    } catch {
+      // Graceful local fallback to next planned question if network fails mid-turn
+      if (nextPlanned) {
+        const nextPrompt: ActivePrompt = {
+          id: nextPlanned.id,
+          category: nextPlanned.category,
+          question: nextPlanned.question,
+          rubric: nextPlanned.rubric,
+          timeLimitSec: nextPlanned.timeLimitSec || 180,
+          isFollowUp: false,
+        };
+        setPlannedCursor((c) => c + 1);
+        setActiveQuestion(nextPrompt);
+        setCurrentElapsedSec(0);
+        setRemainingSec(nextPrompt.timeLimitSec);
+        setChatMessages((prev) => [
+          ...prev,
+          {
+            id: `int-fallback-${Date.now()}`,
+            role: 'interviewer',
+            text: nextPrompt.question,
+            category: nextPrompt.category,
+            isFollowUp: false,
+            questionId: nextPrompt.id,
+          },
+        ]);
+      } else {
+        setActiveQuestion(null);
+        setChatComplete(true);
+      }
+    } finally {
+      setSendingTurn(false);
+    }
   };
 
   const handleSubmitExam = async () => {
@@ -241,21 +474,30 @@ export const MockInterviewExamPage: React.FC<MockInterviewExamPageProps> = ({
       totalDurationSec,
     };
 
-    const answers: InterviewAnswer[] = session.questions.map((q) => ({
-      questionId: q.id,
-      answerText: (answersMap[q.id] || '').trim().slice(0, 2500),
-      secondsSpent: timeSpentMap[q.id] || 0,
-    }));
+    // Include any typed unsubmitted draft text if candidate clicks Submit early
+    let finalAnswers = [...answersList];
+    if (activeQuestion && draftText.trim()) {
+      finalAnswers.push({
+        questionId: activeQuestion.id,
+        questionText: activeQuestion.question.slice(0, 400),
+        category: activeQuestion.category.slice(0, 40),
+        isFollowUp: activeQuestion.isFollowUp,
+        answerText: draftText.trim().slice(0, 2500),
+        secondsSpent: currentElapsedSec,
+      });
+    }
+    finalAnswers = finalAnswers.slice(0, 10);
 
     const path = `interviews/${session.id}`;
     try {
       await updateDoc(doc(db, 'interviews', session.id), {
-        answers,
+        answers: finalAnswers,
         securityTelemetry: finalTelemetry,
         status: 'submitted',
         submittedAt: serverTimestamp(),
         updatedAt: serverTimestamp(),
       });
+      setAnswersList(finalAnswers);
       try {
         localStorage.removeItem(draftKey);
       } catch {
@@ -311,14 +553,12 @@ export const MockInterviewExamPage: React.FC<MockInterviewExamPageProps> = ({
     );
   }
 
-  const currentQuestion = session.questions[currentIndex];
-
   return (
-    <div className="min-h-screen bg-slate-50 text-slate-900">
+    <div className="min-h-screen bg-slate-50 text-slate-900 flex flex-col">
       <header className="sticky top-0 z-20 bg-white border-b border-slate-200">
         <div className="max-w-4xl mx-auto px-4 sm:px-6 h-16 flex items-center justify-between gap-6">
           <span className="font-display text-lg font-bold text-slate-950 whitespace-nowrap shrink-0">
-            HireMe Exam Room
+            HireMe Chat Exam Room
           </span>
           <div className="hidden sm:flex items-center gap-2 text-xs text-slate-500 truncate">
             <span>{session.companyName}</span>
@@ -326,9 +566,16 @@ export const MockInterviewExamPage: React.FC<MockInterviewExamPageProps> = ({
             <span>{session.jobTitle}</span>
           </div>
           {started && !submittedDone ? (
-            <div className="flex items-center gap-2 font-mono text-sm font-semibold tabular-nums text-slate-900 shrink-0">
-              <Clock className="w-4 h-4 text-blue-700" />
-              <span>{formatTimer(remainingSec)}</span>
+            <div className="flex items-center gap-3 font-mono text-xs sm:text-sm font-semibold tabular-nums text-slate-900 shrink-0">
+              <span className="text-slate-500">
+                Turn {Math.min(answersList.length + (chatComplete ? 0 : 1), maxTurns)}/{maxTurns}
+              </span>
+              {!chatComplete && (
+                <div className="flex items-center gap-1.5">
+                  <Clock className="w-4 h-4 text-blue-700" />
+                  <span>{formatTimer(remainingSec)}</span>
+                </div>
+              )}
             </div>
           ) : (
             <span className="text-xs font-medium text-slate-500 whitespace-nowrap shrink-0">
@@ -338,54 +585,68 @@ export const MockInterviewExamPage: React.FC<MockInterviewExamPageProps> = ({
         </div>
       </header>
 
-      <main className="max-w-4xl mx-auto px-4 sm:px-6 py-10">
+      <main className="flex-1 max-w-4xl w-full mx-auto px-4 sm:px-6 py-8">
         {submittedDone ? (
           <div className="bg-white border border-slate-200 rounded-xl p-8 sm:p-10 text-center max-w-xl mx-auto">
             <CheckCircle2 className="w-12 h-12 text-emerald-700 mx-auto mb-4" />
-            <h1 className="font-display text-2xl font-bold text-slate-950">
-              Mock Interview Submitted
-            </h1>
+            <h1 className="font-display text-2xl font-bold text-slate-950">Mock Interview Submitted</h1>
             <p className="mt-2 text-sm text-slate-600 leading-relaxed">
-              Thank you, <span className="font-semibold text-slate-900">{session.candidateFirstName}</span>. Your answers and proctoring integrity log have been locked and delivered to{' '}
+              Thank you, <span className="font-semibold text-slate-900">{session.candidateFirstName}</span>. Your conversation and proctoring integrity log have been locked and delivered to{' '}
               <span className="font-semibold text-slate-900">{session.companyName}</span> for AI evaluation. Top-performing candidates will receive a main interview email directly.
             </p>
             <div className="mt-6 pt-5 border-t border-slate-200 flex flex-wrap justify-center gap-4 text-xs text-slate-500 font-mono tabular-nums">
-              <span>Questions: {session.questions.length}</span>
+              <span>Answered: {answersList.length || session.answers?.length || session.questions.length}</span>
               <span>·</span>
               <span>Tab Switches: {telemetry.tabSwitches || session.securityTelemetry?.tabSwitches || 0}</span>
               <span>·</span>
-              <span>Paste Attempts: {telemetry.pasteAttempts || session.securityTelemetry?.pasteAttempts || 0}</span>
+              <span>Reloads: {telemetry.pageReloads || session.securityTelemetry?.pageReloads || 0}</span>
             </div>
           </div>
         ) : !started ? (
           <div className="bg-white border border-slate-200 rounded-xl p-8 sm:p-10 max-w-2xl mx-auto">
-            <p className="text-xs font-medium text-blue-700">AI Mock Interview Briefing</p>
+            <p className="text-xs font-medium text-blue-700">AI Conversational Mock Interview</p>
             <h1 className="mt-1 font-display text-2xl font-bold text-slate-950">
               Welcome, {session.candidateFirstName}
             </h1>
             <p className="mt-2 text-sm text-slate-600">
               Role: <span className="font-semibold text-slate-900">{session.jobTitle}</span> at{' '}
-              <span className="font-semibold text-slate-900">{session.companyName}</span> ·{' '}
-              <span className="font-mono tabular-nums">{session.questions.length}</span> questions
+              <span className="font-semibold text-slate-900">{session.companyName}</span> · up to{' '}
+              <span className="font-mono tabular-nums">{maxTurns}</span> interactive chat turns
             </p>
+
+            {isLockedUntilSchedule && (
+              <div className="mt-6 rounded-xl bg-amber-50 border border-amber-200 p-5 flex items-start gap-3">
+                <CalendarClock className="w-5 h-5 text-amber-700 shrink-0 mt-0.5" />
+                <div>
+                  <p className="text-sm font-semibold text-amber-950">Scheduled Interview Waiting Room</p>
+                  <p className="text-xs text-amber-800 mt-1">
+                    This interview opens on{' '}
+                    <span className="font-semibold">{new Date(scheduledMs).toLocaleString()}</span>.
+                  </p>
+                  <p className="mt-2 font-mono text-lg font-bold text-amber-950 tabular-nums">
+                    Unlocks in {formatCountdown(scheduledMs, nowTick)}
+                  </p>
+                </div>
+              </div>
+            )}
 
             <div className="mt-6 pt-6 border-t border-slate-200 space-y-3 text-sm text-slate-700">
               <div className="flex items-start gap-3">
+                <MessageSquare className="w-5 h-5 text-blue-700 shrink-0 mt-0.5" />
+                <p>
+                  <span className="font-semibold text-slate-900">Dynamic Follow-Up Chat:</span> The AI interviewer reads each reply and may ask targeted follow-up questions based on what you write.
+                </p>
+              </div>
+              <div className="flex items-start gap-3">
                 <ShieldCheck className="w-5 h-5 text-blue-700 shrink-0 mt-0.5" />
                 <p>
-                  <span className="font-semibold text-slate-900">Active Proctoring:</span> Browser tab switches, window focus loss, fullscreen exits, and clipboard paste attempts are automatically recorded and included in your report.
+                  <span className="font-semibold text-slate-900">Active Proctoring:</span> Tab switches, page reloads, fullscreen exits, and clipboard paste attempts are automatically recorded in your integrity report.
                 </p>
               </div>
               <div className="flex items-start gap-3">
                 <Maximize2 className="w-5 h-5 text-blue-700 shrink-0 mt-0.5" />
                 <p>
-                  <span className="font-semibold text-slate-900">Single Attempt Lock:</span> Once submitted, responses are permanently locked and sent to the hiring team for AI scoring.
-                </p>
-              </div>
-              <div className="flex items-start gap-3">
-                <Clock className="w-5 h-5 text-blue-700 shrink-0 mt-0.5" />
-                <p>
-                  <span className="font-semibold text-slate-900">Structured Timing:</span> Each question displays a recommended timer. Write clear, original responses in your own words.
+                  <span className="font-semibold text-slate-900">Single Sitting Lock:</span> Complete the interview in one sitting without reloading the browser tab.
                 </p>
               </div>
             </div>
@@ -393,27 +654,30 @@ export const MockInterviewExamPage: React.FC<MockInterviewExamPageProps> = ({
             <div className="mt-8 flex items-center justify-end">
               <button
                 type="button"
+                disabled={isLockedUntilSchedule}
                 onClick={() => void handleStartExam()}
-                className="px-6 py-2.5 text-sm font-semibold text-white bg-blue-700 rounded-lg hover:bg-blue-800 transition-colors"
+                className="px-6 py-2.5 text-sm font-semibold text-white bg-blue-700 rounded-lg hover:bg-blue-800 disabled:opacity-45 transition-colors"
               >
-                Begin Proctored Interview
+                {isLockedUntilSchedule ? 'Locked Until Scheduled Time' : 'Begin Chat Interview'}
               </button>
             </div>
           </div>
         ) : (
-          <div className="space-y-6">
+          <div className="space-y-4">
             {/* Security Telemetry Bar */}
-            <div className="bg-white border border-slate-200 rounded-xl px-5 py-3.5 flex flex-wrap items-center justify-between gap-4 text-xs">
+            <div className="bg-white border border-slate-200 rounded-xl px-5 py-3 flex flex-wrap items-center justify-between gap-4 text-xs">
               <div className="flex items-center gap-2 text-slate-700 font-medium">
                 <ShieldCheck className="w-4 h-4 text-blue-700" />
                 <span>Proctoring Active</span>
               </div>
-              <div className="flex flex-wrap items-center gap-4 text-slate-600 font-mono tabular-nums">
-                <span>Tab Switches: {telemetry.tabSwitches}</span>
+              <div className="flex flex-wrap items-center gap-3 text-slate-600 font-mono tabular-nums">
+                <span>Tabs: {telemetry.tabSwitches}</span>
                 <span>·</span>
                 <span>Paste Blocked: {telemetry.pasteAttempts}</span>
                 <span>·</span>
-                <span>Fullscreen Exits: {telemetry.fullscreenExits}</span>
+                <span>FS Exits: {telemetry.fullscreenExits}</span>
+                <span>·</span>
+                <span>Reloads: {telemetry.pageReloads || 0}</span>
               </div>
             </div>
 
@@ -424,101 +688,102 @@ export const MockInterviewExamPage: React.FC<MockInterviewExamPageProps> = ({
               </div>
             )}
 
-            {/* Question Stepper Tabs */}
-            <div className="flex flex-wrap items-center gap-2">
-              {session.questions.map((q, idx) => {
-                const answered = Boolean((answersMap[q.id] || '').trim());
-                const active = idx === currentIndex;
-                return (
-                  <button
-                    key={q.id}
-                    type="button"
-                    onClick={() => handleSelectQuestion(idx)}
-                    className={`px-3 py-1.5 text-xs font-semibold rounded-lg border transition-colors font-mono tabular-nums whitespace-nowrap shrink-0 ${
-                      active
-                        ? 'bg-slate-900 text-white border-slate-900'
-                        : answered
-                          ? 'bg-emerald-50 text-emerald-800 border-emerald-200 hover:bg-emerald-100'
-                          : 'bg-white text-slate-600 border-slate-200 hover:bg-slate-100'
-                    }`}
+            {/* Messenger-Style Interview Chat Feed */}
+            <div className="bg-white border border-slate-200 rounded-xl flex flex-col overflow-hidden">
+              <div className="p-5 sm:p-6 space-y-4 max-h-[52vh] min-h-[300px] overflow-y-auto bg-slate-50/50">
+                {chatMessages.map((msg) => (
+                  <div
+                    key={msg.id}
+                    className={`flex ${msg.role === 'candidate' ? 'justify-end' : 'justify-start'}`}
                   >
-                    Q{idx + 1}
-                  </button>
-                );
-              })}
-            </div>
-
-            {/* Active Question Panel */}
-            {currentQuestion && (
-              <div className="bg-white border border-slate-200 rounded-xl p-6 sm:p-8">
-                <div className="flex items-center justify-between gap-4 text-xs text-slate-500 mb-3">
-                  <span>
-                    Question {currentIndex + 1} of {session.questions.length} · {currentQuestion.category}
-                  </span>
-                  <span className="font-mono tabular-nums">
-                    Recommended: {Math.round(currentQuestion.timeLimitSec / 60)} min
-                  </span>
-                </div>
-
-                <h2 className="font-display text-lg sm:text-xl font-semibold text-slate-950 leading-snug">
-                  {currentQuestion.question}
-                </h2>
-
-                <div className="mt-6">
-                  <label className="block text-xs font-medium text-slate-700 mb-2">
-                    Your Answer (clipboard paste disabled)
-                  </label>
-                  <textarea
-                    rows={8}
-                    maxLength={2500}
-                    value={answersMap[currentQuestion.id] || ''}
-                    onChange={(e) =>
-                      setAnswersMap((prev) => ({
-                        ...prev,
-                        [currentQuestion.id]: e.target.value,
-                      }))
-                    }
-                    onPaste={handlePasteAttempt}
-                    placeholder="Type your detailed, original answer here..."
-                    className="w-full rounded-lg border border-slate-300 p-4 text-sm text-slate-900 leading-relaxed focus:outline-none focus:ring-2 focus:ring-blue-600"
-                  />
-                  <div className="mt-2 flex items-center justify-between text-xs text-slate-500 font-mono tabular-nums">
-                    <span>{(answersMap[currentQuestion.id] || '').length} / 2500 chars</span>
-                    <span>Elapsed: {formatTimer(timeSpentMap[currentQuestion.id] || 0)}</span>
-                  </div>
-                </div>
-
-                <div className="mt-6 pt-6 border-t border-slate-200 flex items-center justify-between gap-4">
-                  <button
-                    type="button"
-                    disabled={currentIndex === 0}
-                    onClick={() => handleSelectQuestion(currentIndex - 1)}
-                    className="px-4 py-2 text-sm font-medium text-slate-700 bg-white border border-slate-300 rounded-lg hover:bg-slate-50 disabled:opacity-40 whitespace-nowrap shrink-0"
-                  >
-                    Previous
-                  </button>
-
-                  {currentIndex < session.questions.length - 1 ? (
-                    <button
-                      type="button"
-                      onClick={() => handleSelectQuestion(currentIndex + 1)}
-                      className="px-5 py-2 text-sm font-semibold text-white bg-slate-900 rounded-lg hover:bg-slate-800 whitespace-nowrap shrink-0"
+                    <div
+                      className={`max-w-[85%] sm:max-w-[75%] rounded-2xl px-4 py-3 text-sm leading-relaxed ${
+                        msg.role === 'candidate'
+                          ? 'bg-blue-700 text-white rounded-br-sm'
+                          : 'bg-white border border-slate-200 text-slate-900 rounded-bl-sm shadow-2xs'
+                      }`}
                     >
-                      Next Question
-                    </button>
-                  ) : (
+                      {msg.role === 'interviewer' && (
+                        <p className="text-[11px] font-semibold uppercase tracking-wide text-blue-700 mb-1">
+                          AI Interviewer · {msg.isFollowUp ? 'Contextual Follow-up' : msg.category || 'Question'}
+                        </p>
+                      )}
+                      <p className="whitespace-pre-wrap">{msg.text}</p>
+                    </div>
+                  </div>
+                ))}
+
+                {sendingTurn && (
+                  <div className="flex justify-start">
+                    <div className="bg-white border border-slate-200 rounded-2xl rounded-bl-sm px-4 py-3 text-xs text-slate-500 flex items-center gap-2">
+                      <Loader2 className="w-3.5 h-3.5 animate-spin text-blue-700" />
+                      <span>Reviewing your answer and preparing next question...</span>
+                    </div>
+                  </div>
+                )}
+                <div ref={chatEndRef} />
+              </div>
+
+              {/* Composer or Final Submit Bar */}
+              <div className="border-t border-slate-200 bg-white p-4 sm:p-5">
+                {chatComplete ? (
+                  <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4">
+                    <p className="text-xs text-slate-600">
+                      {answersList.length} response(s) recorded. Submit now to lock your session for recruiter grading.
+                    </p>
                     <button
                       type="button"
                       disabled={submitting}
                       onClick={() => void handleSubmitExam()}
-                      className="px-6 py-2 text-sm font-semibold text-white bg-blue-700 rounded-lg hover:bg-blue-800 disabled:opacity-60 whitespace-nowrap shrink-0"
+                      className="px-6 py-2.5 text-sm font-semibold text-white bg-blue-700 rounded-lg hover:bg-blue-800 disabled:opacity-60 whitespace-nowrap shrink-0"
                     >
-                      {submitting ? 'Submitting Exam...' : 'Submit Final Answers'}
+                      {submitting ? 'Submitting Exam...' : 'Submit Final Interview'}
                     </button>
-                  )}
-                </div>
+                  </div>
+                ) : (
+                  <div className="space-y-3">
+                    <textarea
+                      rows={4}
+                      maxLength={2500}
+                      disabled={sendingTurn || submitting}
+                      value={draftText}
+                      onChange={(e) => setDraftText(e.target.value)}
+                      onPaste={handlePasteAttempt}
+                      placeholder="Type your reply in your own words (clipboard paste disabled)..."
+                      className="w-full rounded-lg border border-slate-300 p-3.5 text-sm text-slate-900 leading-relaxed focus:outline-none focus:ring-2 focus:ring-blue-600 disabled:bg-slate-50"
+                    />
+                    <div className="flex flex-wrap items-center justify-between gap-3">
+                      <div className="flex items-center gap-3 text-xs text-slate-500 font-mono tabular-nums">
+                        <span>{draftText.length} / 2500</span>
+                        <span>·</span>
+                        <span>Elapsed: {formatTimer(currentElapsedSec)}</span>
+                      </div>
+                      <div className="flex items-center gap-2.5">
+                        {answersList.length >= Math.min(2, session.questions.length) && (
+                          <button
+                            type="button"
+                            disabled={submitting || sendingTurn}
+                            onClick={() => void handleSubmitExam()}
+                            className="px-3.5 py-2 text-xs font-semibold text-slate-700 bg-slate-100 border border-slate-300 rounded-lg hover:bg-slate-200 disabled:opacity-50"
+                          >
+                            Finish & Submit Early
+                          </button>
+                        )}
+                        <button
+                          type="button"
+                          disabled={sendingTurn || !draftText.trim()}
+                          onClick={() => void handleSendAnswer()}
+                          className="inline-flex items-center gap-1.5 px-5 py-2 text-sm font-semibold text-white bg-blue-700 rounded-lg hover:bg-blue-800 disabled:opacity-45"
+                        >
+                          <Send className="w-3.5 h-3.5" />
+                          <span>{sendingTurn ? 'Sending...' : 'Send Answer'}</span>
+                        </button>
+                      </div>
+                    </div>
+                  </div>
+                )}
               </div>
-            )}
+            </div>
           </div>
         )}
       </main>

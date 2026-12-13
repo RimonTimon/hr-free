@@ -40,7 +40,10 @@ import {
   apiGenerateJobPost,
   apiPlanRetention,
   apiScreenCandidates,
+  apiSendCandidateFeedback,
+  apiSendMockInvites,
   apiSendTopInvites,
+  type EmailDispatchItemResult,
 } from '../lib/api';
 import { t } from '../lib/i18n';
 import {
@@ -130,12 +133,16 @@ export const CompanyDashboard: React.FC<CompanyDashboardProps> = ({
   const [inspectedApp, setInspectedApp] = useState<CandidateApplication | null>(null);
   const [seedingSample, setSeedingSample] = useState(false);
 
-  // Mock interview generation & evaluation
+  // Mock interview generation, scheduling & evaluation
   const [creatingInterviewFor, setCreatingInterviewFor] = useState<string>('');
+  const [bulkCreatingMocks, setBulkCreatingMocks] = useState(false);
+  const [mockScheduleMode, setMockScheduleMode] = useState<'now' | '2h' | 'custom'>('now');
+  const [mockCustomTime, setMockCustomTime] = useState('');
+  const [mockInviteResults, setMockInviteResults] = useState<EmailDispatchItemResult[]>([]);
   const [evaluatingInterviewId, setEvaluatingInterviewId] = useState<string>('');
   const [selectedInterviewReport, setSelectedInterviewReport] = useState<MockInterviewSession | null>(null);
 
-  // Top-N Mailer
+  // Top-N Mailer & Non-Selected Feedback
   const [topN, setTopN] = useState(5);
   const [interviewDate, setInterviewDate] = useState('2026-12-20');
   const [interviewTime, setInterviewTime] = useState('11:00 AM (BST)');
@@ -144,16 +151,10 @@ export const CompanyDashboard: React.FC<CompanyDashboardProps> = ({
     'Please bring a valid photo ID and be ready for a 30-minute technical & culture conversation.'
   );
   const [dispatchingEmails, setDispatchingEmails] = useState(false);
-  const [lastDispatchResults, setLastDispatchResults] = useState<
-    Array<{
-      candidateId: string;
-      fullName: string;
-      email: string;
-      status: string;
-      subject: string;
-      bodyPreview: string;
-    }>
-  >([]);
+  const [lastDispatchResults, setLastDispatchResults] = useState<EmailDispatchItemResult[]>([]);
+  const [feedbackCustomMessage, setFeedbackCustomMessage] = useState('');
+  const [feedbackDispatching, setFeedbackDispatching] = useState(false);
+  const [feedbackResults, setFeedbackResults] = useState<EmailDispatchItemResult[]>([]);
 
   // Retention / 24h cleanup
   const [retentionBusyJobId, setRetentionBusyJobId] = useState('');
@@ -306,12 +307,43 @@ export const CompanyDashboard: React.FC<CompanyDashboardProps> = ({
       .slice(0, Math.max(1, topN));
   }, [applications, topN]);
 
+  const nonSelectedForFeedback = useMemo(() => {
+    const selectedIds = new Set(rankedForMailer.map((c) => c.id));
+    return applications.filter((a) => !selectedIds.has(a.id));
+  }, [applications, rankedForMailer]);
+
+  const shortlistedPendingMock = useMemo(() => {
+    return applications.filter(
+      (a) => !a.interviewId && (a.status === 'shortlisted' || (a.status === 'submitted' && a.aiScore >= 70))
+    );
+  }, [applications]);
+
   const getApplyUrl = (jobId: string) => `${window.location.origin}/apply/${jobId}`;
   const getInterviewUrl = (interviewId: string) => `${window.location.origin}/interview/${interviewId}`;
   const getFacebookShareHref = (job: JobPost) => {
     const url = encodeURIComponent(getApplyUrl(job.id));
     const quote = encodeURIComponent(job.facebookPost || `We're hiring: ${job.title} at ${job.companyName}!`);
     return `https://www.facebook.com/sharer/sharer.php?u=${url}&quote=${quote}`;
+  };
+  const getLinkedInShareHref = (job: JobPost) =>
+    `https://www.linkedin.com/sharing/share-offsite/?url=${encodeURIComponent(getApplyUrl(job.id))}`;
+  const getXShareHref = (job: JobPost) => {
+    const text = encodeURIComponent(`We're hiring: ${job.title} at ${job.companyName}! Drop your CV directly:`);
+    const url = encodeURIComponent(getApplyUrl(job.id));
+    return `https://twitter.com/intent/tweet?text=${text}&url=${url}`;
+  };
+
+  const resolveScheduledIso = (): string | null => {
+    if (mockScheduleMode === '2h') {
+      return new Date(Date.now() + 2 * 3600_000).toISOString();
+    }
+    if (mockScheduleMode === 'custom' && mockCustomTime) {
+      const parsed = new Date(mockCustomTime);
+      if (!Number.isNaN(parsed.getTime())) {
+        return parsed.toISOString();
+      }
+    }
+    return null;
   };
 
   // Auto-purge any completed jobs past their 24h retention timestamp
@@ -699,7 +731,7 @@ export const CompanyDashboard: React.FC<CompanyDashboardProps> = ({
     }
   };
 
-  // Generate Dedicated AI Mock Interview Link for a candidate
+  // Generate Dedicated AI Mock Interview Link for a single candidate
   const handleCreateMockInterview = async (app: CandidateApplication) => {
     if (!selectedJob) return;
     setCreatingInterviewFor(app.id);
@@ -714,6 +746,7 @@ export const CompanyDashboard: React.FC<CompanyDashboardProps> = ({
         language: selectedJob.language,
       });
 
+      const scheduledAtIso = resolveScheduledIso();
       const interviewId = generateSafeId('int');
       await setDoc(doc(db, 'interviews', interviewId), {
         jobId: selectedJob.id,
@@ -731,7 +764,11 @@ export const CompanyDashboard: React.FC<CompanyDashboardProps> = ({
           focusLosses: 0,
           pasteAttempts: 0,
           fullscreenExits: 0,
+          pageReloads: 0,
           totalDurationSec: 0,
+          scheduledAtIso,
+          requiredSkills: selectedJob.requiredSkills.slice(0, 15),
+          responsibilities: selectedJob.responsibilities.slice(0, 12),
         },
         aiReport: null,
         startedAt: null,
@@ -746,13 +783,118 @@ export const CompanyDashboard: React.FC<CompanyDashboardProps> = ({
         updatedAt: serverTimestamp(),
       });
 
+      const inviteRes = await apiSendMockInvites({
+        companyName: selectedJob.companyName,
+        jobTitle: selectedJob.title,
+        scheduledAtText: scheduledAtIso ? new Date(scheduledAtIso).toLocaleString() : '',
+        recipients: [
+          {
+            id: app.id,
+            fullName: app.fullName,
+            email: app.email,
+            interviewUrl: getInterviewUrl(interviewId),
+          },
+        ],
+      }).catch(() => null);
+      if (inviteRes?.results) {
+        setMockInviteResults(inviteRes.results);
+      }
+
       await Promise.all([loadWorkspaceData(), loadApplicationsForJob(selectedJob.id)]);
       setActiveTab('interviews');
-      showBanner(`Dedicated AI Mock Interview room created for ${app.fullName}. Copy or open the exam URL.`);
+      showBanner(`Dedicated AI Mock Interview room created for ${app.fullName}.`);
     } catch (err) {
       showBanner(err instanceof Error ? err.message : 'Unable to create mock interview.', 'error');
     } finally {
       setCreatingInterviewFor('');
+    }
+  };
+
+  // 1-Click Bulk Mock Interview Creator + Email Dispatch for all shortlisted candidates
+  const handleBulkCreateMockInterviews = async () => {
+    if (!selectedJob || shortlistedPendingMock.length === 0) return;
+    setBulkCreatingMocks(true);
+    setBannerMsg(null);
+    try {
+      const generated = await apiGenerateInterview({
+        jobTitle: selectedJob.title,
+        responsibilities: selectedJob.responsibilities,
+        requiredSkills: selectedJob.requiredSkills,
+        candidateSummary: `Shortlisted candidates for ${selectedJob.title}`,
+        questionCount: 4,
+        language: selectedJob.language,
+      });
+
+      const scheduledAtIso = resolveScheduledIso();
+      const batch = writeBatch(db);
+      const recipients: Array<{ id: string; fullName: string; email: string; interviewUrl: string }> = [];
+
+      for (const app of shortlistedPendingMock.slice(0, 40)) {
+        const interviewId = generateSafeId('int');
+        batch.set(doc(db, 'interviews', interviewId), {
+          jobId: selectedJob.id,
+          companyId: user.uid,
+          applicationId: app.id,
+          candidateFirstName: app.fullName.split(' ')[0].slice(0, 80) || app.fullName.slice(0, 80),
+          jobTitle: selectedJob.title,
+          companyName: selectedJob.companyName,
+          accessMode: 'token_link',
+          status: 'pending',
+          questions: generated.questions,
+          answers: [],
+          securityTelemetry: {
+            tabSwitches: 0,
+            focusLosses: 0,
+            pasteAttempts: 0,
+            fullscreenExits: 0,
+            pageReloads: 0,
+            totalDurationSec: 0,
+            scheduledAtIso,
+            requiredSkills: selectedJob.requiredSkills.slice(0, 15),
+            responsibilities: selectedJob.responsibilities.slice(0, 12),
+          },
+          aiReport: null,
+          startedAt: null,
+          submittedAt: null,
+          createdAt: serverTimestamp(),
+          updatedAt: serverTimestamp(),
+        });
+
+        batch.update(doc(db, 'jobs', selectedJob.id, 'applications', app.id), {
+          interviewId,
+          status: 'interview_sent',
+          updatedAt: serverTimestamp(),
+        });
+
+        recipients.push({
+          id: app.id,
+          fullName: app.fullName,
+          email: app.email,
+          interviewUrl: getInterviewUrl(interviewId),
+        });
+      }
+
+      await batch.commit();
+
+      const inviteRes = await apiSendMockInvites({
+        companyName: selectedJob.companyName,
+        jobTitle: selectedJob.title,
+        scheduledAtText: scheduledAtIso ? new Date(scheduledAtIso).toLocaleString() : '',
+        recipients,
+      });
+      setMockInviteResults(inviteRes.results);
+
+      await Promise.all([loadWorkspaceData(), loadApplicationsForJob(selectedJob.id)]);
+      setActiveTab('interviews');
+      showBanner(
+        inviteRes.smtpConfigured
+          ? `Created & emailed ${recipients.length} mock interview room(s) via SMTP.`
+          : `Created ${recipients.length} mock interview room(s). Email previews are ready in the Mock Interviews tab.`
+      );
+    } catch (err) {
+      showBanner(err instanceof Error ? err.message : 'Unable to send bulk mock interviews.', 'error');
+    } finally {
+      setBulkCreatingMocks(false);
     }
   };
 
@@ -766,6 +908,8 @@ export const CompanyDashboard: React.FC<CompanyDashboardProps> = ({
         questions: session.questions as unknown as Array<Record<string, unknown>>,
         answers: session.answers as unknown as Array<Record<string, unknown>>,
         securityTelemetry: session.securityTelemetry as unknown as Record<string, unknown>,
+        requiredSkills: session.securityTelemetry?.requiredSkills || selectedJob?.requiredSkills || [],
+        responsibilities: session.securityTelemetry?.responsibilities || selectedJob?.responsibilities || [],
       });
 
       await updateDoc(doc(db, 'interviews', session.id), {
@@ -788,6 +932,52 @@ export const CompanyDashboard: React.FC<CompanyDashboardProps> = ({
       showBanner(err instanceof Error ? err.message : 'Unable to evaluate interview.', 'error');
     } finally {
       setEvaluatingInterviewId('');
+    }
+  };
+
+  // Send transparent feedback emails to non-selected candidates
+  const handleDispatchFeedback = async () => {
+    if (!selectedJob || nonSelectedForFeedback.length === 0) return;
+    setFeedbackDispatching(true);
+    setBannerMsg(null);
+    try {
+      const res = await apiSendCandidateFeedback({
+        companyName: selectedJob.companyName,
+        jobTitle: selectedJob.title,
+        customMessage: feedbackCustomMessage,
+        recipients: nonSelectedForFeedback.slice(0, 50).map((c) => ({
+          id: c.id,
+          fullName: c.fullName,
+          email: c.email,
+          aiScore: c.aiScore,
+          mockScore: c.mockScore,
+          missingSkills: c.missingSkills || [],
+          aiReasoning: c.aiReasoning || '',
+        })),
+      });
+      setFeedbackResults(res.results);
+
+      const batch = writeBatch(db);
+      for (const item of res.results) {
+        if (item.status !== 'failed' && item.candidateId) {
+          batch.update(doc(db, 'jobs', selectedJob.id, 'applications', item.candidateId), {
+            status: 'rejected',
+            updatedAt: serverTimestamp(),
+          });
+        }
+      }
+      await batch.commit();
+      await loadApplicationsForJob(selectedJob.id);
+
+      showBanner(
+        res.smtpConfigured
+          ? `Sent transparent feedback emails to ${res.dispatchedCount} non-selected candidate(s).`
+          : `Prepared ${res.dispatchedCount} feedback email(s). Open or send directly from the Mailer previews below.`
+      );
+    } catch (err) {
+      showBanner(err instanceof Error ? err.message : 'Failed to prepare feedback emails.', 'error');
+    } finally {
+      setFeedbackDispatching(false);
     }
   };
 
@@ -1322,7 +1512,7 @@ export const CompanyDashboard: React.FC<CompanyDashboardProps> = ({
                                 </td>
                                 <td className="py-3.5 px-4">
                                   {job.status === 'published' ? (
-                                    <div className="flex flex-wrap items-center gap-3 text-xs">
+                                    <div className="flex flex-wrap items-center gap-2.5 text-xs">
                                       <a
                                         href={getFacebookShareHref(job)}
                                         target="_blank"
@@ -1330,8 +1520,41 @@ export const CompanyDashboard: React.FC<CompanyDashboardProps> = ({
                                         className="inline-flex items-center gap-1 font-semibold text-blue-700 hover:underline whitespace-nowrap"
                                       >
                                         <Share2 className="w-3.5 h-3.5" />
-                                        <span>{t(lang, 'shareFacebook')}</span>
+                                        <span>Facebook</span>
                                       </a>
+                                      <a
+                                        href={getLinkedInShareHref(job)}
+                                        target="_blank"
+                                        rel="noopener noreferrer"
+                                        className="inline-flex items-center gap-1 font-semibold text-sky-700 hover:underline whitespace-nowrap"
+                                      >
+                                        <span>LinkedIn</span>
+                                      </a>
+                                      <a
+                                        href={getXShareHref(job)}
+                                        target="_blank"
+                                        rel="noopener noreferrer"
+                                        className="inline-flex items-center gap-1 font-semibold text-slate-800 hover:underline whitespace-nowrap"
+                                      >
+                                        <span>X</span>
+                                      </a>
+                                      <button
+                                        type="button"
+                                        onClick={() =>
+                                          void copyToClipboard(
+                                            job.facebookPost || `${job.title} at ${job.companyName}\n${getApplyUrl(job.id)}`,
+                                            `post-${job.id}`
+                                          )
+                                        }
+                                        className="inline-flex items-center gap-1 font-medium text-slate-700 hover:text-slate-950 whitespace-nowrap"
+                                      >
+                                        {copiedId === `post-${job.id}` ? (
+                                          <Check className="w-3.5 h-3.5 text-emerald-700" />
+                                        ) : (
+                                          <Copy className="w-3.5 h-3.5" />
+                                        )}
+                                        <span>{copiedId === `post-${job.id}` ? 'Post Copied' : 'Copy Post'}</span>
+                                      </button>
                                       <button
                                         type="button"
                                         onClick={() => void copyToClipboard(getApplyUrl(job.id), `url-${job.id}`)}
@@ -1635,22 +1858,38 @@ export const CompanyDashboard: React.FC<CompanyDashboardProps> = ({
                           </div>
                         </div>
 
-                        <div className="flex flex-wrap items-center gap-2.5 shrink-0">
+                        <div className="flex flex-wrap items-center gap-2 shrink-0">
                           {selectedJob.status === 'published' && (
                             <>
                               <a
                                 href={getFacebookShareHref(selectedJob)}
                                 target="_blank"
                                 rel="noopener noreferrer"
-                                className="inline-flex items-center gap-1.5 px-3 py-2 text-xs font-semibold text-blue-700 bg-blue-50 border border-blue-200 rounded-lg hover:bg-blue-100 whitespace-nowrap"
+                                className="inline-flex items-center gap-1 px-2.5 py-2 text-xs font-semibold text-blue-700 bg-blue-50 border border-blue-200 rounded-lg hover:bg-blue-100 whitespace-nowrap"
                               >
                                 <Share2 className="w-3.5 h-3.5" />
-                                <span>{t(lang, 'shareFacebook')}</span>
+                                <span>Facebook</span>
+                              </a>
+                              <a
+                                href={getLinkedInShareHref(selectedJob)}
+                                target="_blank"
+                                rel="noopener noreferrer"
+                                className="inline-flex items-center gap-1 px-2.5 py-2 text-xs font-semibold text-sky-700 bg-sky-50 border border-sky-200 rounded-lg hover:bg-sky-100 whitespace-nowrap"
+                              >
+                                <span>LinkedIn</span>
+                              </a>
+                              <a
+                                href={getXShareHref(selectedJob)}
+                                target="_blank"
+                                rel="noopener noreferrer"
+                                className="inline-flex items-center gap-1 px-2.5 py-2 text-xs font-semibold text-slate-800 bg-slate-100 border border-slate-300 rounded-lg hover:bg-slate-200 whitespace-nowrap"
+                              >
+                                <span>X</span>
                               </a>
                               <button
                                 type="button"
                                 onClick={() => onNavigate(`/apply/${selectedJob.id}`)}
-                                className="inline-flex items-center gap-1.5 px-3 py-2 text-xs font-semibold text-slate-700 bg-white border border-slate-300 rounded-lg hover:bg-slate-50 whitespace-nowrap"
+                                className="inline-flex items-center gap-1 px-2.5 py-2 text-xs font-semibold text-slate-700 bg-white border border-slate-300 rounded-lg hover:bg-slate-50 whitespace-nowrap"
                               >
                                 <ExternalLink className="w-3.5 h-3.5" />
                                 <span>{t(lang, 'previewPortal')}</span>
@@ -1667,6 +1906,50 @@ export const CompanyDashboard: React.FC<CompanyDashboardProps> = ({
                           </button>
                         </div>
                       </div>
+
+                      {/* 1-Click Bulk Mock Interview Scheduler & Dispatch Bar */}
+                      {applications.length > 0 && (
+                        <div className="bg-white border border-slate-200 rounded-xl p-4 flex flex-col md:flex-row md:items-center justify-between gap-3">
+                          <div className="text-xs">
+                            <p className="font-semibold text-slate-900">
+                              1-Click Bulk Mock Exam & Invite ({shortlistedPendingMock.length} shortlisted ready)
+                            </p>
+                            <p className="text-slate-500 mt-0.5">
+                              Create chat-based mock interviews for all shortlisted candidates and prepare/send exam links.
+                            </p>
+                          </div>
+                          <div className="flex flex-wrap items-center gap-2 shrink-0">
+                            <select
+                              value={mockScheduleMode}
+                              onChange={(e) => setMockScheduleMode(e.target.value as 'now' | '2h' | 'custom')}
+                              aria-label="Mock interview start schedule"
+                              className="rounded-lg border border-slate-300 bg-white px-2.5 py-1.5 text-xs font-medium text-slate-800"
+                            >
+                              <option value="now">Start Immediately</option>
+                              <option value="2h">Lock for +2 Hours</option>
+                              <option value="custom">Custom Start Time</option>
+                            </select>
+                            {mockScheduleMode === 'custom' && (
+                              <input
+                                type="datetime-local"
+                                value={mockCustomTime}
+                                onChange={(e) => setMockCustomTime(e.target.value)}
+                                className="rounded-lg border border-slate-300 px-2.5 py-1.5 text-xs"
+                              />
+                            )}
+                            <button
+                              type="button"
+                              disabled={bulkCreatingMocks || shortlistedPendingMock.length === 0}
+                              onClick={() => void handleBulkCreateMockInterviews()}
+                              className="px-3.5 py-1.5 text-xs font-semibold text-white bg-slate-900 rounded-lg hover:bg-slate-800 disabled:opacity-40 whitespace-nowrap"
+                            >
+                              {bulkCreatingMocks
+                                ? 'Creating Exams...'
+                                : `Send Mock Exams (${shortlistedPendingMock.length})`}
+                            </button>
+                          </div>
+                        </div>
+                      )}
 
                       {/* Search & Status Filters */}
                       <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
@@ -1811,13 +2094,42 @@ export const CompanyDashboard: React.FC<CompanyDashboardProps> = ({
                                             {creatingInterviewFor === app.id ? 'Creating...' : 'Send Mock Exam'}
                                           </button>
                                         ) : (
-                                          <button
-                                            type="button"
-                                            onClick={() => onNavigate(`/interview/${app.interviewId}`)}
-                                            className="font-semibold text-emerald-700 hover:underline"
-                                          >
-                                            Open Exam
-                                          </button>
+                                          (() => {
+                                            const linkedInt = interviews.find((i) => i.id === app.interviewId);
+                                            return (
+                                              <>
+                                                {linkedInt?.aiReport && (
+                                                  <button
+                                                    type="button"
+                                                    onClick={() => {
+                                                      setSelectedInterviewReport(linkedInt);
+                                                      setActiveTab('interviews');
+                                                    }}
+                                                    className="font-semibold text-blue-700 hover:underline"
+                                                  >
+                                                    View Report
+                                                  </button>
+                                                )}
+                                                {linkedInt?.status === 'submitted' && !linkedInt.aiReport && (
+                                                  <button
+                                                    type="button"
+                                                    disabled={evaluatingInterviewId === linkedInt.id}
+                                                    onClick={() => void handleEvaluateInterview(linkedInt)}
+                                                    className="font-semibold text-blue-700 hover:underline disabled:opacity-50"
+                                                  >
+                                                    {evaluatingInterviewId === linkedInt.id ? 'Grading...' : 'Grade Exam'}
+                                                  </button>
+                                                )}
+                                                <button
+                                                  type="button"
+                                                  onClick={() => onNavigate(`/interview/${app.interviewId}`)}
+                                                  className="font-semibold text-emerald-700 hover:underline"
+                                                >
+                                                  Open Exam
+                                                </button>
+                                              </>
+                                            );
+                                          })()
                                         )}
                                       </div>
                                     </td>
@@ -1996,7 +2308,8 @@ export const CompanyDashboard: React.FC<CompanyDashboardProps> = ({
                                 <td className="py-3.5 px-4 text-xs text-slate-600 font-mono tabular-nums">
                                   Tabs: {item.securityTelemetry?.tabSwitches || 0} · Paste:{' '}
                                   {item.securityTelemetry?.pasteAttempts || 0} · FS Exit:{' '}
-                                  {item.securityTelemetry?.fullscreenExits || 0}
+                                  {item.securityTelemetry?.fullscreenExits || 0} · Reloads:{' '}
+                                  {item.securityTelemetry?.pageReloads || 0}
                                 </td>
                                 <td className="py-3.5 px-5 text-right whitespace-nowrap">
                                   <div className="inline-flex items-center gap-3 text-xs">
@@ -2127,21 +2440,73 @@ export const CompanyDashboard: React.FC<CompanyDashboardProps> = ({
                         <p className="text-xs font-semibold text-slate-700">Question-by-Question Grading</p>
                         {selectedInterviewReport.aiReport.questionBreakdown.map((qb, i) => {
                           const qObj = selectedInterviewReport.questions.find((q) => q.id === qb.questionId);
+                          const aObj = selectedInterviewReport.answers.find((a) => a.questionId === qb.questionId);
                           return (
                             <div key={qb.questionId || i} className="pt-3 border-t border-slate-100 first:border-t-0 first:pt-0">
                               <div className="flex items-center justify-between gap-4">
                                 <p className="text-sm font-semibold text-slate-900">
-                                  Q{i + 1}. {qObj?.question || qb.questionId}
+                                  Q{i + 1}{aObj?.isFollowUp ? ' (Follow-up)' : ''}. {aObj?.questionText || qObj?.question || qb.questionId}
                                 </p>
                                 <span className="font-mono text-xs font-bold text-slate-900 tabular-nums shrink-0">
                                   {qb.score}/100
                                 </span>
                               </div>
+                              {aObj?.answerText && (
+                                <p className="mt-1 text-xs text-slate-500 bg-slate-50 rounded px-2.5 py-1.5">
+                                  Answer: {aObj.answerText.slice(0, 260)}
+                                  {aObj.answerText.length > 260 ? '...' : ''}
+                                </p>
+                              )}
                               <p className="mt-1 text-xs text-slate-600">{qb.feedback}</p>
                             </div>
                           );
                         })}
                       </div>
+                    </div>
+                  )}
+
+                  {/* Mock Interview Email Invite Previews */}
+                  {mockInviteResults.length > 0 && (
+                    <div className="bg-white border border-slate-200 rounded-xl p-5 space-y-3">
+                      <h3 className="font-display text-sm font-semibold text-slate-950">
+                        Mock Exam Invite Dispatch ({mockInviteResults.length})
+                      </h3>
+                      {mockInviteResults.map((res) => (
+                        <div
+                          key={res.candidateId || res.email}
+                          className="pt-3 border-t border-slate-200 first:border-t-0 first:pt-0 flex items-center justify-between gap-4 text-xs"
+                        >
+                          <div className="min-w-0">
+                            <p className="font-semibold text-slate-900 truncate">
+                              {res.fullName} ({res.email})
+                            </p>
+                            <p className="text-slate-500 truncate">{res.subject}</p>
+                          </div>
+                          <div className="flex items-center gap-3 shrink-0">
+                            <span
+                              className={`font-semibold ${
+                                res.status === 'sent_smtp'
+                                  ? 'text-emerald-700'
+                                  : res.status === 'queued_ready'
+                                    ? 'text-blue-700'
+                                    : 'text-red-700'
+                              }`}
+                            >
+                              {res.status === 'sent_smtp'
+                                ? 'Sent via SMTP'
+                                : res.status === 'queued_ready'
+                                  ? 'Ready to Mail'
+                                  : 'Failed'}
+                            </span>
+                            <a
+                              href={`mailto:${encodeURIComponent(res.email)}?subject=${encodeURIComponent(res.subject)}&body=${encodeURIComponent(res.bodyPreview)}`}
+                              className="font-semibold text-slate-900 underline"
+                            >
+                              Open Mail
+                            </a>
+                          </div>
+                        </div>
+                      ))}
                     </div>
                   )}
                 </div>
@@ -2330,6 +2695,96 @@ export const CompanyDashboard: React.FC<CompanyDashboardProps> = ({
                         ))}
                       </div>
                     )}
+
+                    {/* Non-Selected Candidate Feedback Mailer */}
+                    <div className="bg-white border border-slate-200 rounded-xl p-5 space-y-4">
+                      <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+                        <div>
+                          <h3 className="font-display text-sm font-semibold text-slate-950">
+                            Non-Selected Candidate Feedback ({nonSelectedForFeedback.length})
+                          </h3>
+                          <p className="text-xs text-slate-500 mt-0.5">
+                            Send polite score & missing-skill feedback so rejected candidates know why they were not selected.
+                          </p>
+                        </div>
+                        <button
+                          type="button"
+                          disabled={feedbackDispatching || nonSelectedForFeedback.length === 0 || !selectedJob}
+                          onClick={() => void handleDispatchFeedback()}
+                          className="px-4 py-2 text-xs font-semibold text-white bg-slate-900 rounded-lg hover:bg-slate-800 disabled:opacity-40 whitespace-nowrap shrink-0"
+                        >
+                          {feedbackDispatching
+                            ? 'Preparing Feedback...'
+                            : `Send Feedback (${nonSelectedForFeedback.length})`}
+                        </button>
+                      </div>
+
+                      {nonSelectedForFeedback.length > 0 && (
+                        <>
+                          <input
+                            type="text"
+                            value={feedbackCustomMessage}
+                            onChange={(e) => setFeedbackCustomMessage(e.target.value)}
+                            placeholder="Optional closing encouragement message for non-selected candidates..."
+                            className="w-full rounded-lg border border-slate-300 px-3 py-2 text-xs"
+                          />
+                          <div className="divide-y divide-slate-200 border border-slate-200 rounded-lg max-h-48 overflow-y-auto">
+                            {nonSelectedForFeedback.map((cand) => (
+                              <div key={cand.id} className="px-4 py-2.5 flex items-center justify-between gap-3 text-xs">
+                                <div className="min-w-0">
+                                  <p className="font-semibold text-slate-900 truncate">{cand.fullName}</p>
+                                  <p className="text-slate-500 truncate">
+                                    Missing: {cand.missingSkills?.slice(0, 3).join(', ') || 'Role alignment gap'}
+                                  </p>
+                                </div>
+                                <span className="font-mono text-slate-600 shrink-0 tabular-nums">
+                                  CV {cand.aiScore}%{cand.mockScore > 0 ? ` · Exam ${cand.mockScore}%` : ''}
+                                </span>
+                              </div>
+                            ))}
+                          </div>
+                        </>
+                      )}
+
+                      {feedbackResults.length > 0 && (
+                        <div className="pt-3 border-t border-slate-200 space-y-2">
+                          <p className="text-xs font-semibold text-slate-700">Feedback Email Batch</p>
+                          {feedbackResults.map((res) => (
+                            <div
+                              key={res.candidateId || res.email}
+                              className="flex items-center justify-between gap-4 text-xs py-1"
+                            >
+                              <span className="text-slate-800 truncate">
+                                {res.fullName} ({res.email})
+                              </span>
+                              <div className="flex items-center gap-3 shrink-0">
+                                <span
+                                  className={`font-semibold ${
+                                    res.status === 'sent_smtp'
+                                      ? 'text-emerald-700'
+                                      : res.status === 'queued_ready'
+                                        ? 'text-blue-700'
+                                        : 'text-red-700'
+                                  }`}
+                                >
+                                  {res.status === 'sent_smtp'
+                                    ? 'Sent via SMTP'
+                                    : res.status === 'queued_ready'
+                                      ? 'Ready to Mail'
+                                      : 'Failed'}
+                                </span>
+                                <a
+                                  href={`mailto:${encodeURIComponent(res.email)}?subject=${encodeURIComponent(res.subject)}&body=${encodeURIComponent(res.bodyPreview)}`}
+                                  className="font-semibold text-slate-900 underline"
+                                >
+                                  Open Mail
+                                </a>
+                              </div>
+                            </div>
+                          ))}
+                        </div>
+                      )}
+                    </div>
 
                     {/* Audit History */}
                     {dispatches.length > 0 && (
