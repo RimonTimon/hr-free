@@ -32,6 +32,7 @@ import {
   Trash2,
   SlidersHorizontal,
   Search,
+  Command,
 } from 'lucide-react';
 import { db, generateSafeId } from '../lib/firebase';
 import {
@@ -87,6 +88,10 @@ export const CompanyDashboard: React.FC<CompanyDashboardProps> = ({
   const [lang, setLang] = useState<LanguageCode>('en');
   const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
 
+  // Command palette (Cmd+K / Ctrl+K)
+  const [commandOpen, setCommandOpen] = useState(false);
+  const [commandQuery, setCommandQuery] = useState('');
+
   const [jobs, setJobs] = useState<JobPost[]>([]);
   const [selectedJobId, setSelectedJobId] = useState<string>('');
   const [applications, setApplications] = useState<CandidateApplication[]>([]);
@@ -126,14 +131,14 @@ export const CompanyDashboard: React.FC<CompanyDashboardProps> = ({
   const [generatingJob, setGeneratingJob] = useState(false);
   const [publishingJob, setPublishingJob] = useState(false);
 
-  // Candidate filtering & inspector
+  // Candidate filtering & inspector drawer
   const [searchQuery, setSearchQuery] = useState('');
   const [statusFilter, setStatusFilter] = useState<'all' | CandidateApplication['status']>('all');
   const [screeningLoading, setScreeningLoading] = useState(false);
   const [inspectedApp, setInspectedApp] = useState<CandidateApplication | null>(null);
   const [seedingSample, setSeedingSample] = useState(false);
 
-  // Mock interview generation, scheduling & evaluation
+  // Mock interview generation, scheduling & evaluation drawer
   const [creatingInterviewFor, setCreatingInterviewFor] = useState<string>('');
   const [bulkCreatingMocks, setBulkCreatingMocks] = useState(false);
   const [mockScheduleMode, setMockScheduleMode] = useState<'now' | '2h' | 'custom'>('now');
@@ -174,6 +179,29 @@ export const CompanyDashboard: React.FC<CompanyDashboardProps> = ({
     const id = window.setInterval(() => setNowTick(Date.now()), 1000);
     return () => window.clearInterval(id);
   }, []);
+
+  // Global Cmd+K / Ctrl+K shortcut + Escape dismissal for command palette & drawers
+  useEffect(() => {
+    const onKeyDown = (e: KeyboardEvent) => {
+      if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === 'k') {
+        e.preventDefault();
+        setCommandOpen((prev) => !prev);
+        setCommandQuery('');
+        return;
+      }
+      if (e.key === 'Escape') {
+        if (commandOpen) {
+          setCommandOpen(false);
+        } else if (inspectedApp) {
+          setInspectedApp(null);
+        } else if (selectedInterviewReport) {
+          setSelectedInterviewReport(null);
+        }
+      }
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, [commandOpen, inspectedApp, selectedInterviewReport]);
 
   const showBanner = (text: string, type: 'info' | 'error' = 'info') => {
     setBannerMsg({ type, text });
@@ -354,7 +382,6 @@ export const CompanyDashboard: React.FC<CompanyDashboardProps> = ({
         let deletedApps = 0;
         let deletedInterviews = 0;
 
-        // Loop in batches of 100 so jobs with >100 applications purge completely
         while (true) {
           const appSnap = await getDocs(
             query(collection(db, 'jobs', job.id, 'applications'), where('companyId', '==', user.uid), limit(100))
@@ -539,7 +566,7 @@ export const CompanyDashboard: React.FC<CompanyDashboardProps> = ({
     }
   };
 
-  // Explicit one-click sample pipeline seeder so user can test entire workflow immediately
+  // Explicit one-click sample pipeline seeder
   const handleLoadSamplePipeline = async () => {
     setSeedingSample(true);
     setBannerMsg(null);
@@ -801,6 +828,7 @@ export const CompanyDashboard: React.FC<CompanyDashboardProps> = ({
       }
 
       await Promise.all([loadWorkspaceData(), loadApplicationsForJob(selectedJob.id)]);
+      setInspectedApp(null);
       setActiveTab('interviews');
       showBanner(`Dedicated AI Mock Interview room created for ${app.fullName}.`);
     } catch (err) {
@@ -918,7 +946,6 @@ export const CompanyDashboard: React.FC<CompanyDashboardProps> = ({
         updatedAt: serverTimestamp(),
       });
 
-      // Sync mockScore & integrityScore onto the candidate application
       await updateDoc(doc(db, 'jobs', session.jobId, 'applications', session.applicationId), {
         mockScore: report.overallScore,
         integrityScore: report.integrityScore,
@@ -1131,24 +1158,46 @@ export const CompanyDashboard: React.FC<CompanyDashboardProps> = ({
     ['shortlisted', 'interview_sent', 'invited_main'].includes(a.status)
   ).length;
 
+  // Filtered entries for Cmd+K Command Palette
+  const cmdMatches = useMemo(() => {
+    const q = commandQuery.trim().toLowerCase();
+    const views = navItems.filter((item) => !q || item.label.toLowerCase().includes(q));
+    const jobMatches = jobs
+      .filter((j) => !q || j.title.toLowerCase().includes(q) || j.department.toLowerCase().includes(q))
+      .slice(0, 5);
+    const appMatches = applications
+      .filter(
+        (a) =>
+          !q ||
+          a.fullName.toLowerCase().includes(q) ||
+          a.skills.some((s) => s.toLowerCase().includes(q))
+      )
+      .slice(0, 5);
+    return { views, jobMatches, appMatches };
+  }, [commandQuery, navItems, jobs, applications]);
+
   return (
-    <div className="min-h-screen bg-slate-50 text-slate-900 flex">
-      {/* Desktop Sidebar (256px) */}
-      <aside className="hidden lg:flex lg:flex-col lg:w-64 bg-white border-r border-slate-200 shrink-0">
-        <div className="h-16 px-6 flex items-center justify-between border-b border-slate-200">
+    <div className="min-h-screen bg-[#FAFAFA] text-neutral-900 flex">
+      {/* Desktop Sidebar (248px Linear-grade rail) */}
+      <aside className="hidden lg:flex lg:flex-col lg:w-[248px] bg-[#F7F7F8] border-r border-black/[0.06] shrink-0">
+        <div className="h-14 px-4 flex items-center justify-between border-b border-black/[0.06]">
           <button
             type="button"
             onClick={() => onNavigate('/')}
-            className="font-display text-lg font-bold tracking-tight text-slate-950 whitespace-nowrap"
+            className="flex items-center gap-2 font-display text-sm font-bold tracking-tight text-neutral-950 whitespace-nowrap"
           >
-            HireMe
+            <span className="inline-flex h-5 w-5 items-center justify-center rounded bg-neutral-950 text-[11px] font-bold text-white">
+              H
+            </span>
+            <span>HireMe</span>
           </button>
-          <div className="flex items-center p-0.5 bg-slate-100 rounded-md">
+
+          <div className="flex items-center p-0.5 bg-black/[0.05] rounded-md">
             <button
               type="button"
               onClick={() => setLang('en')}
-              className={`px-2 py-0.5 text-xs font-semibold rounded transition-colors ${
-                lang === 'en' ? 'bg-white text-slate-950 shadow-xs' : 'text-slate-600'
+              className={`px-2 py-0.5 text-[11px] font-medium rounded transition-colors ${
+                lang === 'en' ? 'bg-white text-neutral-950 shadow-2xs' : 'text-neutral-500 hover:text-neutral-900'
               }`}
             >
               EN
@@ -1156,8 +1205,8 @@ export const CompanyDashboard: React.FC<CompanyDashboardProps> = ({
             <button
               type="button"
               onClick={() => setLang('bn')}
-              className={`px-2 py-0.5 text-xs font-semibold rounded transition-colors ${
-                lang === 'bn' ? 'bg-white text-slate-950 shadow-xs' : 'text-slate-600'
+              className={`px-2 py-0.5 text-[11px] font-medium rounded transition-colors ${
+                lang === 'bn' ? 'bg-white text-neutral-950 shadow-2xs' : 'text-neutral-500 hover:text-neutral-900'
               }`}
             >
               বাং
@@ -1165,7 +1214,27 @@ export const CompanyDashboard: React.FC<CompanyDashboardProps> = ({
           </div>
         </div>
 
-        <nav className="flex-1 p-4 space-y-1">
+        {/* Cmd+K Quick Jump Trigger */}
+        <div className="px-3 pt-3">
+          <button
+            type="button"
+            onClick={() => {
+              setCommandQuery('');
+              setCommandOpen(true);
+            }}
+            className="w-full flex items-center justify-between px-2.5 py-1.5 text-xs text-neutral-500 bg-white border border-black/[0.08] rounded-lg hover:border-black/[0.16] hover:text-neutral-800 transition-colors"
+          >
+            <span className="flex items-center gap-2">
+              <Search className="w-3.5 h-3.5 text-neutral-400" />
+              <span>Quick jump...</span>
+            </span>
+            <kbd className="inline-flex items-center gap-0.5 px-1.5 py-0.5 text-[10px] font-mono text-neutral-400 bg-neutral-100 rounded border border-black/[0.06]">
+              <Command className="w-2.5 h-2.5" />K
+            </kbd>
+          </button>
+        </div>
+
+        <nav className="flex-1 px-3 py-3 space-y-0.5 overflow-y-auto">
           {navItems.map((item) => {
             const Icon = item.icon;
             const active = activeTab === item.key;
@@ -1174,67 +1243,68 @@ export const CompanyDashboard: React.FC<CompanyDashboardProps> = ({
                 key={item.key}
                 type="button"
                 onClick={() => setActiveTab(item.key)}
-                className={`w-full flex items-center gap-3 px-3 py-2.5 text-sm font-medium rounded-lg transition-colors whitespace-nowrap ${
+                className={`w-full flex items-center gap-2.5 px-2.5 py-2 text-[13px] rounded-lg transition-colors whitespace-nowrap ${
                   active
-                    ? 'bg-slate-900 text-white'
-                    : 'text-slate-600 hover:text-slate-950 hover:bg-slate-100'
+                    ? 'bg-black/[0.06] text-neutral-950 font-medium'
+                    : 'text-neutral-600 hover:text-neutral-950 hover:bg-black/[0.03]'
                 }`}
               >
-                <Icon className="w-4 h-4 shrink-0" />
+                <Icon className={`w-4 h-4 shrink-0 ${active ? 'text-neutral-950' : 'text-neutral-400'}`} />
                 <span className="truncate">{item.label}</span>
               </button>
             );
           })}
 
           {isSuperAdmin && (
-            <div className="pt-4 mt-4 border-t border-slate-200">
+            <div className="pt-3 mt-3 border-t border-black/[0.06]">
               <button
                 type="button"
                 onClick={() => onNavigate('/admin')}
-                className="w-full flex items-center gap-3 px-3 py-2.5 text-sm font-semibold text-blue-700 hover:bg-blue-50 rounded-lg transition-colors whitespace-nowrap"
+                className="w-full flex items-center gap-2.5 px-2.5 py-2 text-[13px] font-medium text-neutral-700 hover:text-neutral-950 hover:bg-black/[0.04] rounded-lg transition-colors whitespace-nowrap"
               >
-                <SlidersHorizontal className="w-4 h-4 shrink-0" />
+                <SlidersHorizontal className="w-4 h-4 shrink-0 text-blue-600" />
                 <span>{t(lang, 'superAdmin')}</span>
               </button>
             </div>
           )}
         </nav>
 
-        <div className="p-4 border-t border-slate-200 space-y-3">
-          <div className="min-w-0">
-            <p className="text-xs font-semibold text-slate-900 truncate">{profile?.companyName || companyNameInput}</p>
-            <p className="text-xs text-slate-500 truncate">{user.email}</p>
+        <div className="p-3 border-t border-black/[0.06] space-y-2.5">
+          <div className="px-1 min-w-0">
+            <p className="text-xs font-medium text-neutral-900 truncate">{profile?.companyName || companyNameInput}</p>
+            <p className="text-[11px] text-neutral-500 truncate">{user.email}</p>
           </div>
           <button
             type="button"
             onClick={() => void onSignOut()}
-            className="w-full flex items-center justify-center gap-2 px-3 py-2 text-xs font-semibold text-slate-700 bg-slate-100 hover:bg-slate-200 rounded-lg transition-colors"
+            className="w-full flex items-center justify-center gap-2 px-3 py-1.5 text-xs font-medium text-neutral-700 bg-white border border-black/[0.08] hover:bg-neutral-100 rounded-lg transition-colors"
           >
-            <LogOut className="w-3.5 h-3.5" />
+            <LogOut className="w-3.5 h-3.5 text-neutral-500" />
             <span>{t(lang, 'signOut')}</span>
           </button>
         </div>
       </aside>
 
-      {/* Mobile Drawer */}
+      {/* Mobile Navigation Drawer */}
       {mobileMenuOpen && (
         <div className="fixed inset-0 z-50 lg:hidden flex">
-          <div className="fixed inset-0 bg-slate-950/40" onClick={() => setMobileMenuOpen(false)} />
-          <div className="relative w-72 max-w-[85vw] bg-white h-full flex flex-col z-10 border-r border-slate-200">
-            <div className="h-16 px-5 flex items-center justify-between border-b border-slate-200">
-              <span className="font-display text-lg font-bold text-slate-950">HireMe</span>
+          <div className="fixed inset-0 bg-black/25 backdrop-blur-[1px]" onClick={() => setMobileMenuOpen(false)} />
+          <div className="relative w-72 max-w-[85vw] bg-[#F7F7F8] h-full flex flex-col z-10 border-r border-black/[0.08]">
+            <div className="h-14 px-4 flex items-center justify-between border-b border-black/[0.06]">
+              <span className="font-display text-sm font-bold text-neutral-950">HireMe</span>
               <button
                 type="button"
                 onClick={() => setMobileMenuOpen(false)}
-                className="p-2 text-slate-600 hover:text-slate-950"
+                className="p-1.5 text-neutral-500 hover:text-neutral-950"
                 aria-label="Close navigation menu"
               >
-                <X className="w-5 h-5" />
+                <X className="w-4 h-4" />
               </button>
             </div>
-            <nav className="flex-1 p-4 space-y-1 overflow-y-auto">
+            <nav className="flex-1 p-3 space-y-0.5 overflow-y-auto">
               {navItems.map((item) => {
                 const Icon = item.icon;
+                const active = activeTab === item.key;
                 return (
                   <button
                     key={item.key}
@@ -1243,8 +1313,8 @@ export const CompanyDashboard: React.FC<CompanyDashboardProps> = ({
                       setActiveTab(item.key);
                       setMobileMenuOpen(false);
                     }}
-                    className={`w-full flex items-center gap-3 px-3 py-2.5 text-sm font-medium rounded-lg ${
-                      activeTab === item.key ? 'bg-slate-900 text-white' : 'text-slate-700 hover:bg-slate-100'
+                    className={`w-full flex items-center gap-2.5 px-3 py-2 text-sm rounded-lg ${
+                      active ? 'bg-black/[0.06] text-neutral-950 font-medium' : 'text-neutral-600 hover:bg-black/[0.03]'
                     }`}
                   >
                     <Icon className="w-4 h-4 shrink-0" />
@@ -1259,34 +1329,34 @@ export const CompanyDashboard: React.FC<CompanyDashboardProps> = ({
                     setMobileMenuOpen(false);
                     onNavigate('/admin');
                   }}
-                  className="w-full flex items-center gap-3 px-3 py-2.5 text-sm font-semibold text-blue-700 hover:bg-blue-50 rounded-lg mt-2"
+                  className="w-full flex items-center gap-2.5 px-3 py-2 text-sm font-medium text-neutral-800 hover:bg-black/[0.04] rounded-lg mt-2"
                 >
-                  <SlidersHorizontal className="w-4 h-4 shrink-0" />
+                  <SlidersHorizontal className="w-4 h-4 shrink-0 text-blue-600" />
                   <span>{t(lang, 'superAdmin')}</span>
                 </button>
               )}
             </nav>
-            <div className="p-4 border-t border-slate-200 flex items-center justify-between gap-2">
-              <div className="flex items-center p-0.5 bg-slate-100 rounded-md">
+            <div className="p-4 border-t border-black/[0.06] flex items-center justify-between gap-2">
+              <div className="flex items-center p-0.5 bg-black/[0.05] rounded-md">
                 <button
                   type="button"
                   onClick={() => setLang('en')}
-                  className={`px-2 py-1 text-xs font-semibold rounded ${lang === 'en' ? 'bg-white text-slate-900' : 'text-slate-600'}`}
+                  className={`px-2 py-1 text-xs font-medium rounded ${lang === 'en' ? 'bg-white text-neutral-950' : 'text-neutral-500'}`}
                 >
                   EN
                 </button>
                 <button
                   type="button"
                   onClick={() => setLang('bn')}
-                  className={`px-2 py-1 text-xs font-semibold rounded ${lang === 'bn' ? 'bg-white text-slate-900' : 'text-slate-600'}`}
+                  className={`px-2 py-1 text-xs font-medium rounded ${lang === 'bn' ? 'bg-white text-neutral-950' : 'text-neutral-500'}`}
                 >
-                  বাংলা
+                  বাং
                 </button>
               </div>
               <button
                 type="button"
                 onClick={() => void onSignOut()}
-                className="px-3 py-1.5 text-xs font-semibold text-slate-700 bg-slate-100 rounded-lg"
+                className="px-3 py-1.5 text-xs font-medium text-neutral-700 bg-white border border-black/[0.08] rounded-lg"
               >
                 {t(lang, 'signOut')}
               </button>
@@ -1297,33 +1367,33 @@ export const CompanyDashboard: React.FC<CompanyDashboardProps> = ({
 
       {/* Main Content Area */}
       <div className="flex-1 min-w-0 flex flex-col">
-        {/* Contextual Breadcrumb Header */}
-        <header className="sticky top-0 z-20 h-16 bg-white border-b border-slate-200 px-4 sm:px-6 lg:px-8 flex items-center justify-between gap-4">
+        {/* Translucent Breadcrumb Header */}
+        <header className="sticky top-0 z-20 h-14 bg-white/85 backdrop-blur-md border-b border-black/[0.06] px-4 sm:px-6 lg:px-8 flex items-center justify-between gap-4">
           <div className="flex items-center gap-3 min-w-0">
             <button
               type="button"
               onClick={() => setMobileMenuOpen(true)}
-              className="lg:hidden p-2 -ml-2 text-slate-600 hover:text-slate-950"
+              className="lg:hidden p-1.5 -ml-1.5 text-neutral-600 hover:text-neutral-950"
               aria-label="Open navigation menu"
             >
               <Menu className="w-5 h-5" />
             </button>
-            <div className="flex items-center gap-2 text-sm truncate">
-              <span className="text-slate-500 hidden sm:inline">Workspace</span>
-              <span className="text-slate-300 hidden sm:inline">/</span>
-              <span className="font-display font-semibold text-slate-950 truncate">
+            <div className="flex items-center gap-2 text-[13px] truncate">
+              <span className="text-neutral-400 hidden sm:inline">Workspace</span>
+              <span className="text-neutral-300 hidden sm:inline">/</span>
+              <span className="font-display font-semibold text-neutral-950 truncate">
                 {navItems.find((n) => n.key === activeTab)?.label}
               </span>
             </div>
           </div>
 
-          <div className="flex items-center gap-3 shrink-0">
+          <div className="flex items-center gap-2.5 shrink-0">
             {jobs.length > 0 && activeTab !== 'jobs' && (
               <select
                 value={selectedJobId}
                 onChange={(e) => setSelectedJobId(e.target.value)}
                 aria-label="Select active job pipeline"
-                className="max-w-[180px] sm:max-w-[260px] rounded-lg border border-slate-300 bg-white px-3 py-1.5 text-xs font-medium text-slate-800 focus:outline-none focus:ring-2 focus:ring-blue-600 truncate"
+                className="max-w-[160px] sm:max-w-[240px] rounded-lg border border-black/[0.1] bg-white px-2.5 py-1.5 text-xs font-medium text-neutral-800 focus:outline-none focus:border-neutral-900 truncate"
               >
                 {jobs.map((j) => (
                   <option key={j.id} value={j.id}>
@@ -1335,7 +1405,7 @@ export const CompanyDashboard: React.FC<CompanyDashboardProps> = ({
             <button
               type="button"
               onClick={() => setActiveTab('jobs')}
-              className="inline-flex items-center gap-1.5 px-3.5 py-2 text-xs font-semibold text-white bg-blue-700 rounded-lg hover:bg-blue-800 transition-colors whitespace-nowrap shrink-0"
+              className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium text-white bg-neutral-950 rounded-lg hover:bg-neutral-800 transition-colors whitespace-nowrap shrink-0"
             >
               <Plus className="w-3.5 h-3.5" />
               <span className="hidden sm:inline">{t(lang, 'createJob')}</span>
@@ -1344,20 +1414,27 @@ export const CompanyDashboard: React.FC<CompanyDashboardProps> = ({
           </div>
         </header>
 
-        <main className="flex-1 p-4 sm:p-6 lg:p-8 max-w-7xl w-full mx-auto space-y-6">
+        <main className="flex-1 p-4 sm:p-6 lg:p-8 max-w-6xl w-full mx-auto space-y-6">
           {bannerMsg && (
             <div
-              className={`rounded-lg border px-4 py-3 flex items-center justify-between gap-4 text-sm ${
+              className={`rounded-lg border px-4 py-2.5 flex items-center justify-between gap-4 text-xs font-medium ${
                 bannerMsg.type === 'error'
-                  ? 'bg-red-50 border-red-200 text-red-800'
-                  : 'bg-blue-50 border-blue-200 text-blue-900'
+                  ? 'bg-red-50/70 border-red-200/80 text-red-800'
+                  : 'bg-white border-black/[0.08] text-neutral-800'
               }`}
             >
-              <span>{bannerMsg.text}</span>
+              <span className="flex items-center gap-2">
+                <span
+                  className={`w-1.5 h-1.5 rounded-full shrink-0 ${
+                    bannerMsg.type === 'error' ? 'bg-red-500' : 'bg-blue-600'
+                  }`}
+                />
+                <span>{bannerMsg.text}</span>
+              </span>
               <button
                 type="button"
                 onClick={() => setBannerMsg(null)}
-                className="text-xs font-semibold underline shrink-0"
+                className="text-neutral-500 hover:text-neutral-950 underline shrink-0"
               >
                 Dismiss
               </button>
@@ -1365,48 +1442,56 @@ export const CompanyDashboard: React.FC<CompanyDashboardProps> = ({
           )}
 
           {loadingData ? (
-            <div className="bg-white border border-slate-200 rounded-xl p-10 text-center">
-              <Loader2 className="w-6 h-6 animate-spin text-blue-700 mx-auto mb-3" />
-              <p className="text-sm text-slate-600">Loading HireMe workspace...</p>
+            <div className="saas-surface rounded-xl p-12 text-center">
+              <Loader2 className="w-5 h-5 animate-spin text-neutral-500 mx-auto mb-3" />
+              <p className="text-xs text-neutral-500">Loading HireMe workspace...</p>
             </div>
           ) : (
             <>
               {/* TAB 1: OVERVIEW */}
               {activeTab === 'overview' && (
                 <div className="space-y-6">
-                  {/* KPI Grid */}
-                  <div className="grid grid-cols-2 lg:grid-cols-4 gap-4">
-                    <div className="bg-white border border-slate-200 rounded-xl p-5">
-                      <p className="text-xs font-medium text-slate-500">Published Jobs</p>
-                      <p className="mt-2 font-mono text-2xl font-bold text-slate-950 tabular-nums">
+                  {/* Unified 4-Column Hairline KPI Bar */}
+                  <div className="saas-surface rounded-xl grid grid-cols-2 lg:grid-cols-4 divide-y lg:divide-y-0 lg:divide-x divide-black/[0.06]">
+                    <div className="p-5">
+                      <p className="text-[11px] font-medium text-neutral-500 uppercase tracking-wider">
+                        Published Jobs
+                      </p>
+                      <p className="mt-2 font-mono text-2xl font-semibold text-neutral-950 tabular-nums">
                         {activeJobsCount}
                       </p>
                     </div>
-                    <div className="bg-white border border-slate-200 rounded-xl p-5">
-                      <p className="text-xs font-medium text-slate-500">CVs in Selected Job</p>
-                      <p className="mt-2 font-mono text-2xl font-bold text-slate-950 tabular-nums">
+                    <div className="p-5">
+                      <p className="text-[11px] font-medium text-neutral-500 uppercase tracking-wider">
+                        CVs in Selected Job
+                      </p>
+                      <p className="mt-2 font-mono text-2xl font-semibold text-neutral-950 tabular-nums">
                         {applications.length}
                       </p>
                     </div>
-                    <div className="bg-white border border-slate-200 rounded-xl p-5">
-                      <p className="text-xs font-medium text-slate-500">AI Shortlisted</p>
-                      <p className="mt-2 font-mono text-2xl font-bold text-emerald-700 tabular-nums">
+                    <div className="p-5">
+                      <p className="text-[11px] font-medium text-neutral-500 uppercase tracking-wider">
+                        AI Shortlisted
+                      </p>
+                      <p className="mt-2 font-mono text-2xl font-semibold text-neutral-950 tabular-nums">
                         {shortlistedCount}
                       </p>
                     </div>
-                    <div className="bg-white border border-slate-200 rounded-xl p-5">
-                      <p className="text-xs font-medium text-slate-500">Pending 24h Purge</p>
-                      <p className="mt-2 font-mono text-2xl font-bold text-amber-700 tabular-nums">
+                    <div className="p-5">
+                      <p className="text-[11px] font-medium text-neutral-500 uppercase tracking-wider">
+                        Pending 24h Purge
+                      </p>
+                      <p className="mt-2 font-mono text-2xl font-semibold text-neutral-950 tabular-nums">
                         {scheduledPurgeCount}
                       </p>
                     </div>
                   </div>
 
-                  {/* Company Profile Bar */}
-                  <div className="bg-white border border-slate-200 rounded-xl p-5 flex flex-col sm:flex-row sm:items-end justify-between gap-4">
+                  {/* Company Profile & Sample Pipeline Bar */}
+                  <div className="saas-surface rounded-xl p-5 flex flex-col sm:flex-row sm:items-end justify-between gap-4">
                     <div className="flex-1 max-w-md">
-                      <label className="block text-xs font-medium text-slate-600 mb-1.5">
-                        Company Name (shown on Facebook job posts & candidate CV portal)
+                      <label className="block text-xs font-medium text-neutral-600 mb-1.5">
+                        Company Name (shown on social shares & candidate CV portal)
                       </label>
                       <div className="flex items-center gap-2">
                         <input
@@ -1414,12 +1499,12 @@ export const CompanyDashboard: React.FC<CompanyDashboardProps> = ({
                           maxLength={120}
                           value={companyNameInput}
                           onChange={(e) => setCompanyNameInput(e.target.value)}
-                          className="flex-1 rounded-lg border border-slate-300 px-3 py-2 text-sm focus:outline-none focus:ring-2 focus:ring-blue-600"
+                          className="saas-input"
                         />
                         <button
                           type="button"
                           onClick={() => void handleSaveCompanyName()}
-                          className="px-4 py-2 text-xs font-semibold text-slate-900 bg-slate-100 border border-slate-300 rounded-lg hover:bg-slate-200 whitespace-nowrap shrink-0"
+                          className="px-3.5 py-2 text-xs font-medium text-neutral-800 bg-neutral-100 hover:bg-neutral-200 rounded-lg transition-colors whitespace-nowrap shrink-0"
                         >
                           Save
                         </button>
@@ -1430,34 +1515,34 @@ export const CompanyDashboard: React.FC<CompanyDashboardProps> = ({
                       type="button"
                       disabled={seedingSample}
                       onClick={() => void handleLoadSamplePipeline()}
-                      className="px-4 py-2 text-xs font-semibold text-blue-700 bg-blue-50 border border-blue-200 rounded-lg hover:bg-blue-100 transition-colors disabled:opacity-60 whitespace-nowrap shrink-0"
+                      className="px-3.5 py-2 text-xs font-medium text-neutral-700 bg-white border border-black/[0.1] rounded-lg hover:bg-neutral-50 hover:border-black/[0.18] transition-colors disabled:opacity-50 whitespace-nowrap shrink-0"
                     >
                       {seedingSample ? 'Loading sample...' : t(lang, 'loadSample')}
                     </button>
                   </div>
 
-                  {/* Jobs Table */}
-                  <div className="bg-white border border-slate-200 rounded-xl overflow-hidden">
-                    <div className="px-6 py-4 border-b border-slate-200 flex items-center justify-between gap-4">
-                      <h2 className="font-display text-base font-semibold text-slate-950">
+                  {/* Jobs Ledger Table */}
+                  <div className="saas-surface rounded-xl overflow-hidden">
+                    <div className="px-5 py-3.5 border-b border-black/[0.06] flex items-center justify-between gap-4">
+                      <h2 className="font-display text-sm font-semibold text-neutral-950">
                         Your Hiring Pipelines
                       </h2>
-                      <span className="text-xs text-slate-500 font-mono tabular-nums">
+                      <span className="text-xs text-neutral-400 font-mono tabular-nums">
                         {jobs.length} total
                       </span>
                     </div>
 
                     {jobs.length === 0 ? (
-                      <div className="p-10 text-center">
-                        <p className="text-sm font-medium text-slate-900">No job posts yet</p>
-                        <p className="mt-1 text-xs text-slate-500">
-                          Create your first AI-written job post to share on Facebook, or load a sample hiring pipeline to try AI ranking immediately.
+                      <div className="p-12 text-center">
+                        <p className="text-sm font-medium text-neutral-900">No job posts yet</p>
+                        <p className="mt-1 text-xs text-neutral-500 max-w-md mx-auto">
+                          Create your first AI-written job post to share on Facebook, or load a sample hiring pipeline to test ranking immediately.
                         </p>
-                        <div className="mt-5 flex flex-wrap justify-center gap-3">
+                        <div className="mt-5 flex flex-wrap justify-center gap-2.5">
                           <button
                             type="button"
                             onClick={() => setActiveTab('jobs')}
-                            className="px-4 py-2 text-xs font-semibold text-white bg-blue-700 rounded-lg hover:bg-blue-800"
+                            className="px-4 py-2 text-xs font-medium text-white bg-neutral-950 rounded-lg hover:bg-neutral-800"
                           >
                             {t(lang, 'createJob')}
                           </button>
@@ -1465,7 +1550,7 @@ export const CompanyDashboard: React.FC<CompanyDashboardProps> = ({
                             type="button"
                             disabled={seedingSample}
                             onClick={() => void handleLoadSamplePipeline()}
-                            className="px-4 py-2 text-xs font-semibold text-slate-800 bg-white border border-slate-300 rounded-lg hover:bg-slate-50"
+                            className="px-4 py-2 text-xs font-medium text-neutral-700 bg-white border border-black/[0.1] rounded-lg hover:bg-neutral-50"
                           >
                             {t(lang, 'loadSample')}
                           </button>
@@ -1475,68 +1560,71 @@ export const CompanyDashboard: React.FC<CompanyDashboardProps> = ({
                       <div className="overflow-x-auto">
                         <table className="w-full text-left border-collapse">
                           <thead>
-                            <tr className="border-b border-slate-200 text-xs font-semibold text-slate-500 bg-slate-50/70">
-                              <th className="py-3 px-5">Role & Department</th>
-                              <th className="py-3 px-4">Status</th>
-                              <th className="py-3 px-4">Facebook & CV Drop</th>
-                              <th className="py-3 px-5 text-right">Actions</th>
+                            <tr className="border-b border-black/[0.06] text-[11px] font-medium uppercase tracking-wider text-neutral-400">
+                              <th className="py-2.5 px-5">Role & Department</th>
+                              <th className="py-2.5 px-4">Status</th>
+                              <th className="py-2.5 px-4">Share & CV Drop</th>
+                              <th className="py-2.5 px-5 text-right">Actions</th>
                             </tr>
                           </thead>
-                          <tbody className="divide-y divide-slate-200 text-sm">
+                          <tbody className="divide-y divide-black/[0.05] text-sm">
                             {jobs.map((job) => (
-                              <tr key={job.id} className="hover:bg-slate-50/70">
-                                <td className="py-3.5 px-5">
-                                  <p className="font-semibold text-slate-950">{job.title}</p>
-                                  <p className="text-xs text-slate-500 mt-0.5">
+                              <tr key={job.id} className="group hover:bg-neutral-50/70 transition-colors">
+                                <td className="py-3 px-5">
+                                  <p className="font-medium text-neutral-950 text-[13px]">{job.title}</p>
+                                  <p className="text-xs text-neutral-500 mt-0.5">
                                     {job.department} · {job.location} · {job.salaryRange}
                                   </p>
                                 </td>
-                                <td className="py-3.5 px-4 whitespace-nowrap">
-                                  <span
-                                    className={`text-xs font-semibold ${
-                                      job.status === 'published'
-                                        ? 'text-emerald-700'
+                                <td className="py-3 px-4 whitespace-nowrap">
+                                  <span className="inline-flex items-center gap-1.5 text-xs text-neutral-700">
+                                    <span
+                                      className={`w-1.5 h-1.5 rounded-full ${
+                                        job.status === 'published'
+                                          ? 'bg-emerald-500'
+                                          : job.status === 'completed'
+                                            ? 'bg-amber-500'
+                                            : 'bg-neutral-400'
+                                      }`}
+                                    />
+                                    <span>
+                                      {job.status === 'published'
+                                        ? 'Published'
                                         : job.status === 'completed'
-                                          ? 'text-amber-700'
-                                          : 'text-slate-500'
-                                    }`}
-                                  >
-                                    {job.status === 'published'
-                                      ? 'Published'
-                                      : job.status === 'completed'
-                                        ? '24h Purge Scheduled'
-                                        : job.status === 'purged'
-                                          ? 'Purged (History Only)'
-                                          : 'Draft'}
+                                          ? '24h Purge'
+                                          : job.status === 'purged'
+                                            ? 'Purged'
+                                            : 'Draft'}
+                                    </span>
                                   </span>
                                 </td>
-                                <td className="py-3.5 px-4">
+                                <td className="py-3 px-4">
                                   {job.status === 'published' ? (
-                                    <div className="flex flex-wrap items-center gap-2.5 text-xs">
+                                    <div className="flex flex-wrap items-center gap-3 text-xs text-neutral-500">
                                       <a
                                         href={getFacebookShareHref(job)}
                                         target="_blank"
                                         rel="noopener noreferrer"
-                                        className="inline-flex items-center gap-1 font-semibold text-blue-700 hover:underline whitespace-nowrap"
+                                        className="inline-flex items-center gap-1 hover:text-neutral-950 transition-colors whitespace-nowrap"
                                       >
-                                        <Share2 className="w-3.5 h-3.5" />
+                                        <Share2 className="w-3 h-3" />
                                         <span>Facebook</span>
                                       </a>
                                       <a
                                         href={getLinkedInShareHref(job)}
                                         target="_blank"
                                         rel="noopener noreferrer"
-                                        className="inline-flex items-center gap-1 font-semibold text-sky-700 hover:underline whitespace-nowrap"
+                                        className="hover:text-neutral-950 transition-colors whitespace-nowrap"
                                       >
-                                        <span>LinkedIn</span>
+                                        LinkedIn
                                       </a>
                                       <a
                                         href={getXShareHref(job)}
                                         target="_blank"
                                         rel="noopener noreferrer"
-                                        className="inline-flex items-center gap-1 font-semibold text-slate-800 hover:underline whitespace-nowrap"
+                                        className="hover:text-neutral-950 transition-colors whitespace-nowrap"
                                       >
-                                        <span>X</span>
+                                        X
                                       </a>
                                       <button
                                         type="button"
@@ -1546,50 +1634,50 @@ export const CompanyDashboard: React.FC<CompanyDashboardProps> = ({
                                             `post-${job.id}`
                                           )
                                         }
-                                        className="inline-flex items-center gap-1 font-medium text-slate-700 hover:text-slate-950 whitespace-nowrap"
+                                        className="inline-flex items-center gap-1 hover:text-neutral-950 transition-colors whitespace-nowrap"
                                       >
                                         {copiedId === `post-${job.id}` ? (
-                                          <Check className="w-3.5 h-3.5 text-emerald-700" />
+                                          <Check className="w-3 h-3 text-emerald-600" />
                                         ) : (
-                                          <Copy className="w-3.5 h-3.5" />
+                                          <Copy className="w-3 h-3" />
                                         )}
                                         <span>{copiedId === `post-${job.id}` ? 'Post Copied' : 'Copy Post'}</span>
                                       </button>
                                       <button
                                         type="button"
                                         onClick={() => void copyToClipboard(getApplyUrl(job.id), `url-${job.id}`)}
-                                        className="inline-flex items-center gap-1 font-medium text-slate-700 hover:text-slate-950 whitespace-nowrap"
+                                        className="inline-flex items-center gap-1 hover:text-neutral-950 transition-colors whitespace-nowrap"
                                       >
                                         {copiedId === `url-${job.id}` ? (
-                                          <Check className="w-3.5 h-3.5 text-emerald-700" />
+                                          <Check className="w-3 h-3 text-emerald-600" />
                                         ) : (
-                                          <Copy className="w-3.5 h-3.5" />
+                                          <Copy className="w-3 h-3" />
                                         )}
                                         <span>{copiedId === `url-${job.id}` ? 'Copied' : t(lang, 'copyApplyLink')}</span>
                                       </button>
                                       <button
                                         type="button"
                                         onClick={() => onNavigate(`/apply/${job.id}`)}
-                                        className="inline-flex items-center gap-1 font-medium text-slate-700 hover:text-slate-950 whitespace-nowrap"
+                                        className="inline-flex items-center gap-1 hover:text-neutral-950 transition-colors whitespace-nowrap"
                                       >
-                                        <ExternalLink className="w-3.5 h-3.5" />
+                                        <ExternalLink className="w-3 h-3" />
                                         <span>{t(lang, 'previewPortal')}</span>
                                       </button>
                                     </div>
                                   ) : (
-                                    <span className="text-xs text-slate-400">CV portal closed</span>
+                                    <span className="text-xs text-neutral-400">Portal closed</span>
                                   )}
                                 </td>
-                                <td className="py-3.5 px-5 text-right whitespace-nowrap">
+                                <td className="py-3 px-5 text-right whitespace-nowrap">
                                   <button
                                     type="button"
                                     onClick={() => {
                                       setSelectedJobId(job.id);
                                       setActiveTab('candidates');
                                     }}
-                                    className="text-xs font-semibold text-slate-900 hover:text-blue-700 underline"
+                                    className="text-xs font-medium text-neutral-600 group-hover:text-neutral-950 hover:underline transition-colors"
                                   >
-                                    Manage CVs
+                                    Manage CVs →
                                   </button>
                                 </td>
                               </tr>
@@ -1602,24 +1690,24 @@ export const CompanyDashboard: React.FC<CompanyDashboardProps> = ({
                 </div>
               )}
 
-              {/* TAB 2: AI JOB STUDIO & FACEBOOK PUBLISHER */}
+              {/* TAB 2: AI JOB STUDIO & SOCIAL PUBLISHER */}
               {activeTab === 'jobs' && (
                 <div className="grid grid-cols-1 lg:grid-cols-12 gap-6 items-start">
                   <form
                     onSubmit={handleGenerateJob}
-                    className="lg:col-span-5 bg-white border border-slate-200 rounded-xl p-6 space-y-4"
+                    className="lg:col-span-5 saas-surface rounded-xl p-6 space-y-4"
                   >
                     <div>
-                      <h2 className="font-display text-lg font-bold text-slate-950">
+                      <h2 className="font-display text-base font-semibold text-neutral-950">
                         AI Job Post Studio
                       </h2>
-                      <p className="mt-1 text-xs text-slate-500">
-                        Python Job Agent + Gemini generates structured responsibilities, skills, and a Facebook-ready recruitment post.
+                      <p className="mt-1 text-xs text-neutral-500 leading-relaxed">
+                        Drafts structured role criteria for AI CV scoring plus ready-to-share social recruitment copy.
                       </p>
                     </div>
 
                     <div>
-                      <label className="block text-xs font-medium text-slate-700 mb-1">Role Title *</label>
+                      <label className="block text-xs font-medium text-neutral-600 mb-1">Role Title *</label>
                       <input
                         type="text"
                         required
@@ -1627,26 +1715,26 @@ export const CompanyDashboard: React.FC<CompanyDashboardProps> = ({
                         value={roleTitle}
                         onChange={(e) => setRoleTitle(e.target.value)}
                         placeholder="e.g. Senior React & Python Engineer"
-                        className="w-full rounded-lg border border-slate-300 px-3 py-2 text-sm focus:outline-none focus:ring-2 focus:ring-blue-600"
+                        className="saas-input"
                       />
                     </div>
 
                     <div className="grid grid-cols-2 gap-3">
                       <div>
-                        <label className="block text-xs font-medium text-slate-700 mb-1">Department</label>
+                        <label className="block text-xs font-medium text-neutral-600 mb-1">Department</label>
                         <input
                           type="text"
                           value={department}
                           onChange={(e) => setDepartment(e.target.value)}
-                          className="w-full rounded-lg border border-slate-300 px-3 py-2 text-sm focus:outline-none focus:ring-2 focus:ring-blue-600"
+                          className="saas-input"
                         />
                       </div>
                       <div>
-                        <label className="block text-xs font-medium text-slate-700 mb-1">Employment Type</label>
+                        <label className="block text-xs font-medium text-neutral-600 mb-1">Employment Type</label>
                         <select
                           value={employmentType}
                           onChange={(e) => setEmploymentType(e.target.value)}
-                          className="w-full rounded-lg border border-slate-300 px-3 py-2 text-sm bg-white focus:outline-none focus:ring-2 focus:ring-blue-600"
+                          className="saas-input"
                         >
                           <option>Full-time</option>
                           <option>Part-time</option>
@@ -1658,55 +1746,55 @@ export const CompanyDashboard: React.FC<CompanyDashboardProps> = ({
 
                     <div className="grid grid-cols-2 gap-3">
                       <div>
-                        <label className="block text-xs font-medium text-slate-700 mb-1">Location</label>
+                        <label className="block text-xs font-medium text-neutral-600 mb-1">Location</label>
                         <input
                           type="text"
                           value={location}
                           onChange={(e) => setLocation(e.target.value)}
-                          className="w-full rounded-lg border border-slate-300 px-3 py-2 text-sm focus:outline-none focus:ring-2 focus:ring-blue-600"
+                          className="saas-input"
                         />
                       </div>
                       <div>
-                        <label className="block text-xs font-medium text-slate-700 mb-1">Experience</label>
+                        <label className="block text-xs font-medium text-neutral-600 mb-1">Experience</label>
                         <input
                           type="text"
                           value={experienceLevel}
                           onChange={(e) => setExperienceLevel(e.target.value)}
-                          className="w-full rounded-lg border border-slate-300 px-3 py-2 text-sm focus:outline-none focus:ring-2 focus:ring-blue-600"
+                          className="saas-input"
                         />
                       </div>
                     </div>
 
                     <div>
-                      <label className="block text-xs font-medium text-slate-700 mb-1">Salary Range</label>
+                      <label className="block text-xs font-medium text-neutral-600 mb-1">Salary Range</label>
                       <input
                         type="text"
                         value={salaryRange}
                         onChange={(e) => setSalaryRange(e.target.value)}
-                        className="w-full rounded-lg border border-slate-300 px-3 py-2 text-sm focus:outline-none focus:ring-2 focus:ring-blue-600"
+                        className="saas-input"
                       />
                     </div>
 
                     <div>
-                      <label className="block text-xs font-medium text-slate-700 mb-1">
+                      <label className="block text-xs font-medium text-neutral-600 mb-1">
                         Core Skills (comma separated)
                       </label>
                       <input
                         type="text"
                         value={skillsInput}
                         onChange={(e) => setSkillsInput(e.target.value)}
-                        className="w-full rounded-lg border border-slate-300 px-3 py-2 text-sm focus:outline-none focus:ring-2 focus:ring-blue-600"
+                        className="saas-input"
                       />
                     </div>
 
                     <div>
-                      <label className="block text-xs font-medium text-slate-700 mb-1">Post Language</label>
-                      <div className="flex items-center gap-1 p-1 bg-slate-100 rounded-lg w-fit">
+                      <label className="block text-xs font-medium text-neutral-600 mb-1">Post Language</label>
+                      <div className="flex items-center gap-1 p-0.5 bg-neutral-100 rounded-lg w-fit">
                         <button
                           type="button"
                           onClick={() => setJobLang('en')}
-                          className={`px-3 py-1.5 text-xs font-semibold rounded-md ${
-                            jobLang === 'en' ? 'bg-white text-slate-950 shadow-xs' : 'text-slate-600'
+                          className={`px-3 py-1 text-xs font-medium rounded-md ${
+                            jobLang === 'en' ? 'bg-white text-neutral-950 shadow-2xs' : 'text-neutral-600'
                           }`}
                         >
                           English
@@ -1714,8 +1802,8 @@ export const CompanyDashboard: React.FC<CompanyDashboardProps> = ({
                         <button
                           type="button"
                           onClick={() => setJobLang('bn')}
-                          className={`px-3 py-1.5 text-xs font-semibold rounded-md ${
-                            jobLang === 'bn' ? 'bg-white text-slate-950 shadow-xs' : 'text-slate-600'
+                          className={`px-3 py-1 text-xs font-medium rounded-md ${
+                            jobLang === 'bn' ? 'bg-white text-neutral-950 shadow-2xs' : 'text-neutral-600'
                           }`}
                         >
                           বাংলা (Bengali)
@@ -1724,7 +1812,7 @@ export const CompanyDashboard: React.FC<CompanyDashboardProps> = ({
                     </div>
 
                     <div>
-                      <label className="block text-xs font-medium text-slate-700 mb-1">
+                      <label className="block text-xs font-medium text-neutral-600 mb-1">
                         Extra Role Context (Optional)
                       </label>
                       <textarea
@@ -1732,37 +1820,37 @@ export const CompanyDashboard: React.FC<CompanyDashboardProps> = ({
                         value={jobNotes}
                         onChange={(e) => setJobNotes(e.target.value)}
                         placeholder="Mention team size, perks, or key projects..."
-                        className="w-full rounded-lg border border-slate-300 px-3 py-2 text-sm focus:outline-none focus:ring-2 focus:ring-blue-600"
+                        className="saas-input"
                       />
                     </div>
 
                     <button
                       type="submit"
                       disabled={generatingJob}
-                      className="w-full py-2.5 px-4 text-sm font-semibold text-white bg-slate-900 rounded-lg hover:bg-slate-800 transition-colors disabled:opacity-60"
+                      className="w-full py-2.5 px-4 text-xs font-medium text-white bg-neutral-950 rounded-lg hover:bg-neutral-800 transition-colors disabled:opacity-50"
                     >
-                      {generatingJob ? 'Generating with Python AI Agent...' : 'Generate Job & Facebook Post'}
+                      {generatingJob ? 'Generating with Python AI Agent...' : 'Generate Job & Social Post'}
                     </button>
                   </form>
 
                   {/* Preview & Publish Panel */}
-                  <div className="lg:col-span-7 bg-white border border-slate-200 rounded-xl p-6">
+                  <div className="lg:col-span-7 saas-surface rounded-xl p-6">
                     {!generatedDraft ? (
-                      <div className="py-16 text-center max-w-md mx-auto">
-                        <Briefcase className="w-8 h-8 text-slate-300 mx-auto mb-3" />
-                        <h3 className="font-display text-base font-semibold text-slate-900">
+                      <div className="py-20 text-center max-w-md mx-auto">
+                        <Briefcase className="w-7 h-7 text-neutral-300 mx-auto mb-3" />
+                        <h3 className="font-display text-sm font-semibold text-neutral-900">
                           Ready to draft your next job post
                         </h3>
-                        <p className="mt-1.5 text-xs text-slate-500 leading-relaxed">
-                          Fill in the role brief on the left and click Generate. You will get an editable job description, required skills list for AI CV ranking, and ready-to-share Facebook copy.
+                        <p className="mt-1.5 text-xs text-neutral-500 leading-relaxed">
+                          Fill in the role brief on the left and click Generate. You will get an editable job specification, skill weights for AI ranking, and ready-to-share copy.
                         </p>
                       </div>
                     ) : (
                       <div className="space-y-5">
-                        <div className="flex items-center justify-between gap-4 pb-4 border-b border-slate-200">
+                        <div className="flex items-center justify-between gap-4 pb-4 border-b border-black/[0.06]">
                           <div>
-                            <h3 className="font-display text-lg font-bold text-slate-950">{roleTitle}</h3>
-                            <p className="text-xs text-slate-500">
+                            <h3 className="font-display text-base font-semibold text-neutral-950">{roleTitle}</h3>
+                            <p className="text-xs text-neutral-500 mt-0.5">
                               {companyNameInput} · {location} · {salaryRange}
                             </p>
                           </div>
@@ -1770,14 +1858,14 @@ export const CompanyDashboard: React.FC<CompanyDashboardProps> = ({
                             type="button"
                             disabled={publishingJob}
                             onClick={() => void handlePublishJob()}
-                            className="px-5 py-2.5 text-xs font-semibold text-white bg-blue-700 rounded-lg hover:bg-blue-800 disabled:opacity-60 whitespace-nowrap shrink-0"
+                            className="px-4 py-2 text-xs font-medium text-white bg-neutral-950 rounded-lg hover:bg-neutral-800 disabled:opacity-50 whitespace-nowrap shrink-0"
                           >
-                            {publishingJob ? 'Publishing...' : 'Publish & Get Facebook Link'}
+                            {publishingJob ? 'Publishing...' : 'Publish & Get Link'}
                           </button>
                         </div>
 
                         <div>
-                          <label className="block text-xs font-semibold text-slate-700 mb-1">
+                          <label className="block text-xs font-medium text-neutral-600 mb-1">
                             Role Summary
                           </label>
                           <textarea
@@ -1786,15 +1874,15 @@ export const CompanyDashboard: React.FC<CompanyDashboardProps> = ({
                             onChange={(e) =>
                               setGeneratedDraft({ ...generatedDraft, summary: e.target.value })
                             }
-                            className="w-full rounded-lg border border-slate-300 px-3 py-2 text-sm"
+                            className="saas-input"
                           />
                         </div>
 
                         <div>
-                          <p className="text-xs font-semibold text-slate-700 mb-1.5">
+                          <p className="text-xs font-medium text-neutral-600 mb-1.5">
                             Responsibilities ({generatedDraft.responsibilities.length})
                           </p>
-                          <ul className="space-y-1.5 text-sm text-slate-700 list-disc pl-5">
+                          <ul className="space-y-1.5 text-[13px] text-neutral-700 list-disc pl-5">
                             {generatedDraft.responsibilities.map((r, i) => (
                               <li key={i}>{r}</li>
                             ))}
@@ -1802,17 +1890,17 @@ export const CompanyDashboard: React.FC<CompanyDashboardProps> = ({
                         </div>
 
                         <div>
-                          <p className="text-xs font-semibold text-slate-700 mb-1">
+                          <p className="text-xs font-medium text-neutral-600 mb-1">
                             Required Skills (used by AI CV Ranker)
                           </p>
-                          <p className="text-sm text-slate-800">
+                          <p className="text-xs font-mono text-neutral-800">
                             {generatedDraft.requiredSkills.join(' · ')}
                           </p>
                         </div>
 
-                        <div className="pt-4 border-t border-slate-200">
-                          <label className="block text-xs font-semibold text-slate-700 mb-1.5">
-                            Facebook Share Post Copy (CV Drop URL auto-inserted on Publish)
+                        <div className="pt-4 border-t border-black/[0.06]">
+                          <label className="block text-xs font-medium text-neutral-600 mb-1.5">
+                            Social Share Post Copy (CV Drop URL auto-inserted on Publish)
                           </label>
                           <textarea
                             rows={6}
@@ -1820,7 +1908,7 @@ export const CompanyDashboard: React.FC<CompanyDashboardProps> = ({
                             onChange={(e) =>
                               setGeneratedDraft({ ...generatedDraft, facebookPost: e.target.value })
                             }
-                            className="w-full rounded-lg border border-slate-300 px-3 py-2 text-sm leading-relaxed"
+                            className="saas-input leading-relaxed"
                           />
                         </div>
                       </div>
@@ -1833,12 +1921,12 @@ export const CompanyDashboard: React.FC<CompanyDashboardProps> = ({
               {activeTab === 'candidates' && (
                 <div className="space-y-5">
                   {!selectedJob ? (
-                    <div className="bg-white border border-slate-200 rounded-xl p-10 text-center">
-                      <p className="text-sm font-medium text-slate-900">Select or create a job first</p>
+                    <div className="saas-surface rounded-xl p-12 text-center">
+                      <p className="text-sm font-medium text-neutral-900">Select or create a job first</p>
                       <button
                         type="button"
                         onClick={() => setActiveTab('jobs')}
-                        className="mt-4 px-4 py-2 text-xs font-semibold text-white bg-blue-700 rounded-lg"
+                        className="mt-4 px-4 py-2 text-xs font-medium text-white bg-neutral-950 rounded-lg"
                       >
                         Go to AI Job Studio
                       </button>
@@ -1846,15 +1934,15 @@ export const CompanyDashboard: React.FC<CompanyDashboardProps> = ({
                   ) : (
                     <>
                       {/* Job Action Toolbar */}
-                      <div className="bg-white border border-slate-200 rounded-xl p-5 flex flex-col lg:flex-row lg:items-center justify-between gap-4">
+                      <div className="saas-surface rounded-xl p-5 flex flex-col lg:flex-row lg:items-center justify-between gap-4">
                         <div className="min-w-0">
-                          <h2 className="font-display text-lg font-bold text-slate-950 truncate">
+                          <h2 className="font-display text-base font-semibold text-neutral-950 truncate">
                             {selectedJob.title}
                           </h2>
-                          <div className="mt-1 flex flex-wrap items-center gap-3 text-xs text-slate-500">
+                          <div className="mt-1 flex flex-wrap items-center gap-2.5 text-xs text-neutral-500">
                             <span className="font-mono tabular-nums">{applications.length} CVs</span>
                             <span aria-hidden="true">·</span>
-                            <span>Skills: {selectedJob.requiredSkills.slice(0, 5).join(', ')}</span>
+                            <span className="truncate">Skills: {selectedJob.requiredSkills.slice(0, 5).join(', ')}</span>
                           </div>
                         </div>
 
@@ -1865,16 +1953,16 @@ export const CompanyDashboard: React.FC<CompanyDashboardProps> = ({
                                 href={getFacebookShareHref(selectedJob)}
                                 target="_blank"
                                 rel="noopener noreferrer"
-                                className="inline-flex items-center gap-1 px-2.5 py-2 text-xs font-semibold text-blue-700 bg-blue-50 border border-blue-200 rounded-lg hover:bg-blue-100 whitespace-nowrap"
+                                className="inline-flex items-center gap-1 px-2.5 py-1.5 text-xs font-medium text-neutral-700 bg-white border border-black/[0.09] rounded-lg hover:bg-neutral-50 whitespace-nowrap"
                               >
-                                <Share2 className="w-3.5 h-3.5" />
+                                <Share2 className="w-3 h-3" />
                                 <span>Facebook</span>
                               </a>
                               <a
                                 href={getLinkedInShareHref(selectedJob)}
                                 target="_blank"
                                 rel="noopener noreferrer"
-                                className="inline-flex items-center gap-1 px-2.5 py-2 text-xs font-semibold text-sky-700 bg-sky-50 border border-sky-200 rounded-lg hover:bg-sky-100 whitespace-nowrap"
+                                className="inline-flex items-center gap-1 px-2.5 py-1.5 text-xs font-medium text-neutral-700 bg-white border border-black/[0.09] rounded-lg hover:bg-neutral-50 whitespace-nowrap"
                               >
                                 <span>LinkedIn</span>
                               </a>
@@ -1882,16 +1970,16 @@ export const CompanyDashboard: React.FC<CompanyDashboardProps> = ({
                                 href={getXShareHref(selectedJob)}
                                 target="_blank"
                                 rel="noopener noreferrer"
-                                className="inline-flex items-center gap-1 px-2.5 py-2 text-xs font-semibold text-slate-800 bg-slate-100 border border-slate-300 rounded-lg hover:bg-slate-200 whitespace-nowrap"
+                                className="inline-flex items-center gap-1 px-2.5 py-1.5 text-xs font-medium text-neutral-700 bg-white border border-black/[0.09] rounded-lg hover:bg-neutral-50 whitespace-nowrap"
                               >
                                 <span>X</span>
                               </a>
                               <button
                                 type="button"
                                 onClick={() => onNavigate(`/apply/${selectedJob.id}`)}
-                                className="inline-flex items-center gap-1 px-2.5 py-2 text-xs font-semibold text-slate-700 bg-white border border-slate-300 rounded-lg hover:bg-slate-50 whitespace-nowrap"
+                                className="inline-flex items-center gap-1 px-2.5 py-1.5 text-xs font-medium text-neutral-700 bg-white border border-black/[0.09] rounded-lg hover:bg-neutral-50 whitespace-nowrap"
                               >
-                                <ExternalLink className="w-3.5 h-3.5" />
+                                <ExternalLink className="w-3 h-3" />
                                 <span>{t(lang, 'previewPortal')}</span>
                               </button>
                             </>
@@ -1900,21 +1988,21 @@ export const CompanyDashboard: React.FC<CompanyDashboardProps> = ({
                             type="button"
                             disabled={screeningLoading || applications.length === 0}
                             onClick={() => void handleRunAiScreening()}
-                            className="px-4 py-2 text-xs font-semibold text-white bg-blue-700 rounded-lg hover:bg-blue-800 disabled:opacity-50 whitespace-nowrap"
+                            className="px-3.5 py-1.5 text-xs font-medium text-white bg-neutral-950 rounded-lg hover:bg-neutral-800 disabled:opacity-40 whitespace-nowrap"
                           >
                             {screeningLoading ? 'AI Ranking in progress...' : t(lang, 'rankWithAi')}
                           </button>
                         </div>
                       </div>
 
-                      {/* 1-Click Bulk Mock Interview Scheduler & Dispatch Bar */}
+                      {/* 1-Click Bulk Mock Interview Scheduler */}
                       {applications.length > 0 && (
-                        <div className="bg-white border border-slate-200 rounded-xl p-4 flex flex-col md:flex-row md:items-center justify-between gap-3">
+                        <div className="saas-surface rounded-xl px-5 py-3.5 flex flex-col md:flex-row md:items-center justify-between gap-3">
                           <div className="text-xs">
-                            <p className="font-semibold text-slate-900">
+                            <p className="font-medium text-neutral-900">
                               1-Click Bulk Mock Exam & Invite ({shortlistedPendingMock.length} shortlisted ready)
                             </p>
-                            <p className="text-slate-500 mt-0.5">
+                            <p className="text-neutral-500 mt-0.5">
                               Create chat-based mock interviews for all shortlisted candidates and prepare/send exam links.
                             </p>
                           </div>
@@ -1923,7 +2011,7 @@ export const CompanyDashboard: React.FC<CompanyDashboardProps> = ({
                               value={mockScheduleMode}
                               onChange={(e) => setMockScheduleMode(e.target.value as 'now' | '2h' | 'custom')}
                               aria-label="Mock interview start schedule"
-                              className="rounded-lg border border-slate-300 bg-white px-2.5 py-1.5 text-xs font-medium text-slate-800"
+                              className="rounded-lg border border-black/[0.1] bg-white px-2.5 py-1.5 text-xs font-medium text-neutral-800"
                             >
                               <option value="now">Start Immediately</option>
                               <option value="2h">Lock for +2 Hours</option>
@@ -1934,14 +2022,14 @@ export const CompanyDashboard: React.FC<CompanyDashboardProps> = ({
                                 type="datetime-local"
                                 value={mockCustomTime}
                                 onChange={(e) => setMockCustomTime(e.target.value)}
-                                className="rounded-lg border border-slate-300 px-2.5 py-1.5 text-xs"
+                                className="rounded-lg border border-black/[0.1] px-2.5 py-1.5 text-xs"
                               />
                             )}
                             <button
                               type="button"
                               disabled={bulkCreatingMocks || shortlistedPendingMock.length === 0}
                               onClick={() => void handleBulkCreateMockInterviews()}
-                              className="px-3.5 py-1.5 text-xs font-semibold text-white bg-slate-900 rounded-lg hover:bg-slate-800 disabled:opacity-40 whitespace-nowrap"
+                              className="px-3 py-1.5 text-xs font-medium text-neutral-900 bg-neutral-100 hover:bg-neutral-200 rounded-lg disabled:opacity-40 whitespace-nowrap transition-colors"
                             >
                               {bulkCreatingMocks
                                 ? 'Creating Exams...'
@@ -1954,17 +2042,17 @@ export const CompanyDashboard: React.FC<CompanyDashboardProps> = ({
                       {/* Search & Status Filters */}
                       <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
                         <div className="relative flex-1 max-w-sm">
-                          <Search className="w-4 h-4 text-slate-400 absolute left-3 top-1/2 -translate-y-1/2" />
+                          <Search className="w-3.5 h-3.5 text-neutral-400 absolute left-3 top-1/2 -translate-y-1/2" />
                           <input
                             type="text"
                             value={searchQuery}
                             onChange={(e) => setSearchQuery(e.target.value)}
                             placeholder="Search candidate name, email, or skill..."
-                            className="w-full pl-9 pr-3 py-2 text-xs bg-white border border-slate-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-blue-600"
+                            className="saas-input pl-8 py-1.5 text-xs"
                           />
                         </div>
 
-                        <div className="flex items-center gap-1 p-1 bg-slate-200/70 rounded-lg overflow-x-auto">
+                        <div className="flex items-center gap-1 p-0.5 bg-neutral-200/60 rounded-lg overflow-x-auto">
                           {(
                             [
                               ['all', 'All'],
@@ -1977,10 +2065,10 @@ export const CompanyDashboard: React.FC<CompanyDashboardProps> = ({
                               key={val}
                               type="button"
                               onClick={() => setStatusFilter(val)}
-                              className={`px-3 py-1.5 text-xs font-semibold rounded-md transition-colors whitespace-nowrap shrink-0 ${
+                              className={`px-3 py-1 text-xs font-medium rounded-md transition-colors whitespace-nowrap shrink-0 ${
                                 statusFilter === val
-                                  ? 'bg-white text-slate-950 shadow-xs'
-                                  : 'text-slate-600 hover:text-slate-950'
+                                  ? 'bg-white text-neutral-950 shadow-2xs'
+                                  : 'text-neutral-600 hover:text-neutral-950'
                               }`}
                             >
                               {label}
@@ -1990,20 +2078,20 @@ export const CompanyDashboard: React.FC<CompanyDashboardProps> = ({
                       </div>
 
                       {/* High-Density Candidate Data Grid */}
-                      <div className="bg-white border border-slate-200 rounded-xl overflow-hidden">
+                      <div className="saas-surface rounded-xl overflow-hidden">
                         {loadingApps ? (
-                          <div className="p-8 text-center text-xs text-slate-500">Loading CVs...</div>
+                          <div className="p-8 text-center text-xs text-neutral-500">Loading CVs...</div>
                         ) : filteredApplications.length === 0 ? (
-                          <div className="p-10 text-center">
-                            <p className="text-sm font-medium text-slate-900">No CVs received yet</p>
-                            <p className="mt-1 text-xs text-slate-500">
-                              Share your Facebook post or open the Candidate CV Drop Page to submit resumes.
+                          <div className="p-12 text-center">
+                            <p className="text-sm font-medium text-neutral-900">No CVs received yet</p>
+                            <p className="mt-1 text-xs text-neutral-500">
+                              Share your social post or open the Candidate CV Drop Page to submit resumes.
                             </p>
                             {selectedJob.status === 'published' && (
                               <button
                                 type="button"
                                 onClick={() => onNavigate(`/apply/${selectedJob.id}`)}
-                                className="mt-4 px-4 py-2 text-xs font-semibold text-white bg-slate-900 rounded-lg"
+                                className="mt-4 px-4 py-2 text-xs font-medium text-white bg-neutral-950 rounded-lg"
                               >
                                 Open Public CV Drop Page
                               </button>
@@ -2013,83 +2101,84 @@ export const CompanyDashboard: React.FC<CompanyDashboardProps> = ({
                           <div className="overflow-x-auto">
                             <table className="w-full text-left border-collapse">
                               <thead>
-                                <tr className="border-b border-slate-200 bg-slate-50/70 text-xs font-semibold text-slate-500">
-                                  <th className="py-3 px-4">Rank</th>
-                                  <th className="py-3 px-4">Candidate</th>
-                                  <th className="py-3 px-4 text-right">AI Match</th>
-                                  <th className="py-3 px-4 text-right">Mock / Integrity</th>
-                                  <th className="py-3 px-4">Status</th>
-                                  <th className="py-3 px-4 text-right">Actions</th>
+                                <tr className="border-b border-black/[0.06] text-[11px] font-medium uppercase tracking-wider text-neutral-400">
+                                  <th className="py-2.5 px-4">Rank</th>
+                                  <th className="py-2.5 px-4">Candidate</th>
+                                  <th className="py-2.5 px-4 text-right">AI Match</th>
+                                  <th className="py-2.5 px-4 text-right">Mock / Integrity</th>
+                                  <th className="py-2.5 px-4">Status</th>
+                                  <th className="py-2.5 px-4 text-right">Actions</th>
                                 </tr>
                               </thead>
-                              <tbody className="divide-y divide-slate-200 text-sm">
+                              <tbody className="divide-y divide-black/[0.05] text-sm">
                                 {filteredApplications.map((app) => (
-                                  <tr key={app.id} className="hover:bg-slate-50/70">
-                                    <td className="py-3 px-4 font-mono text-xs font-semibold text-slate-700 tabular-nums">
+                                  <tr key={app.id} className="group hover:bg-neutral-50/70 transition-colors">
+                                    <td className="py-3 px-4 font-mono text-xs font-medium text-neutral-500 tabular-nums">
                                       {app.aiRank > 0 ? `#${app.aiRank}` : '—'}
                                     </td>
                                     <td className="py-3 px-4">
                                       <button
                                         type="button"
                                         onClick={() => setInspectedApp(app)}
-                                        className="font-semibold text-slate-950 hover:text-blue-700 text-left"
+                                        className="font-medium text-[13px] text-neutral-950 hover:text-blue-600 text-left transition-colors"
                                       >
                                         {app.fullName}
                                       </button>
-                                      <p className="text-xs text-slate-500 mt-0.5">
+                                      <p className="text-xs text-neutral-500 mt-0.5">
                                         {app.yearsExperience} yrs · {app.skills.slice(0, 4).join(', ')}
                                       </p>
                                     </td>
-                                    <td className="py-3 px-4 text-right font-mono tabular-nums">
+                                    <td className="py-3 px-4 text-right font-mono text-xs tabular-nums">
                                       <span
-                                        className={`text-sm font-bold ${
+                                        className={`font-semibold ${
                                           app.aiScore >= 75
                                             ? 'text-emerald-700'
                                             : app.aiScore >= 50
                                               ? 'text-amber-700'
-                                              : 'text-slate-600'
+                                              : 'text-neutral-500'
                                         }`}
                                       >
                                         {app.aiScore > 0 ? `${app.aiScore}%` : 'Pending'}
                                       </span>
                                     </td>
-                                    <td className="py-3 px-4 text-right font-mono text-xs tabular-nums text-slate-700">
+                                    <td className="py-3 px-4 text-right font-mono text-xs tabular-nums text-neutral-600">
                                       {app.mockScore > 0
                                         ? `${app.mockScore}% / ${app.integrityScore}%`
                                         : app.interviewId
                                           ? 'Link Sent'
                                           : '—'}
                                     </td>
-                                    <td className="py-3 px-4 whitespace-nowrap text-xs font-semibold">
-                                      <span
-                                        className={
-                                          app.status === 'invited_main' || app.status === 'shortlisted'
-                                            ? 'text-emerald-700'
-                                            : app.status === 'interview_sent'
-                                              ? 'text-blue-700'
-                                              : app.status === 'rejected'
-                                                ? 'text-red-700'
-                                                : 'text-slate-600'
-                                        }
-                                      >
-                                        {app.status.replace('_', ' ')}
+                                    <td className="py-3 px-4 whitespace-nowrap text-xs text-neutral-700">
+                                      <span className="inline-flex items-center gap-1.5">
+                                        <span
+                                          className={`w-1.5 h-1.5 rounded-full ${
+                                            app.status === 'invited_main' || app.status === 'shortlisted'
+                                              ? 'bg-emerald-500'
+                                              : app.status === 'interview_sent'
+                                                ? 'bg-blue-500'
+                                                : app.status === 'rejected'
+                                                  ? 'bg-red-500'
+                                                  : 'bg-neutral-400'
+                                          }`}
+                                        />
+                                        <span className="capitalize">{app.status.replace('_', ' ')}</span>
                                       </span>
                                     </td>
                                     <td className="py-3 px-4 text-right whitespace-nowrap">
-                                      <div className="inline-flex items-center gap-3 text-xs">
+                                      <div className="inline-flex items-center gap-3 text-xs text-neutral-500">
                                         <button
                                           type="button"
                                           onClick={() => setInspectedApp(app)}
-                                          className="font-medium text-slate-700 hover:text-slate-950 underline"
+                                          className="group-hover:text-neutral-950 hover:underline transition-colors"
                                         >
-                                          View CV
+                                          Inspect CV
                                         </button>
                                         {!app.interviewId ? (
                                           <button
                                             type="button"
                                             disabled={creatingInterviewFor === app.id}
                                             onClick={() => void handleCreateMockInterview(app)}
-                                            className="font-semibold text-blue-700 hover:text-blue-900 disabled:opacity-50"
+                                            className="font-medium text-neutral-800 hover:text-neutral-950 hover:underline disabled:opacity-50"
                                           >
                                             {creatingInterviewFor === app.id ? 'Creating...' : 'Send Mock Exam'}
                                           </button>
@@ -2105,9 +2194,9 @@ export const CompanyDashboard: React.FC<CompanyDashboardProps> = ({
                                                       setSelectedInterviewReport(linkedInt);
                                                       setActiveTab('interviews');
                                                     }}
-                                                    className="font-semibold text-blue-700 hover:underline"
+                                                    className="font-medium text-neutral-900 hover:underline"
                                                   >
-                                                    View Report
+                                                    Report
                                                   </button>
                                                 )}
                                                 {linkedInt?.status === 'submitted' && !linkedInt.aiReport && (
@@ -2115,7 +2204,7 @@ export const CompanyDashboard: React.FC<CompanyDashboardProps> = ({
                                                     type="button"
                                                     disabled={evaluatingInterviewId === linkedInt.id}
                                                     onClick={() => void handleEvaluateInterview(linkedInt)}
-                                                    className="font-semibold text-blue-700 hover:underline disabled:opacity-50"
+                                                    className="font-medium text-blue-600 hover:underline disabled:opacity-50"
                                                   >
                                                     {evaluatingInterviewId === linkedInt.id ? 'Grading...' : 'Grade Exam'}
                                                   </button>
@@ -2123,7 +2212,7 @@ export const CompanyDashboard: React.FC<CompanyDashboardProps> = ({
                                                 <button
                                                   type="button"
                                                   onClick={() => onNavigate(`/interview/${app.interviewId}`)}
-                                                  className="font-semibold text-emerald-700 hover:underline"
+                                                  className="hover:text-neutral-950 hover:underline"
                                                 >
                                                   Open Exam
                                                 </button>
@@ -2140,100 +2229,6 @@ export const CompanyDashboard: React.FC<CompanyDashboardProps> = ({
                           </div>
                         )}
                       </div>
-
-                      {/* Candidate CV Dossier Drawer */}
-                      {inspectedApp && (
-                        <div className="bg-white border border-slate-200 rounded-xl p-6 space-y-4">
-                          <div className="flex items-start justify-between gap-4 pb-4 border-b border-slate-200">
-                            <div>
-                              <h3 className="font-display text-lg font-bold text-slate-950">
-                                {inspectedApp.fullName}
-                              </h3>
-                              <p className="text-xs text-slate-500 mt-0.5">
-                                {inspectedApp.email} · {inspectedApp.phone || 'No phone'} ·{' '}
-                                {inspectedApp.yearsExperience} yrs experience · {inspectedApp.education || 'Education not listed'}
-                              </p>
-                            </div>
-                            <button
-                              type="button"
-                              onClick={() => setInspectedApp(null)}
-                              className="p-1.5 text-slate-500 hover:text-slate-900"
-                              aria-label="Close CV inspector"
-                            >
-                              <X className="w-5 h-5" />
-                            </button>
-                          </div>
-
-                          {inspectedApp.aiScore > 0 && (
-                            <div className="grid grid-cols-1 sm:grid-cols-3 gap-4 pb-4 border-b border-slate-200">
-                              <div>
-                                <p className="text-xs text-slate-500">Overall AI Match</p>
-                                <p className="font-mono text-xl font-bold text-slate-950 tabular-nums">
-                                  {inspectedApp.aiScore} / 100
-                                </p>
-                              </div>
-                              <div>
-                                <p className="text-xs text-slate-500">Skills / Responsibilities</p>
-                                <p className="font-mono text-sm font-semibold text-slate-800 tabular-nums mt-1">
-                                  {inspectedApp.skillMatchScore}% · {inspectedApp.responsibilityMatchScore}%
-                                </p>
-                              </div>
-                              <div>
-                                <p className="text-xs text-slate-500">Matched vs Missing Skills</p>
-                                <p className="text-xs text-emerald-700 mt-1">
-                                  Matched: {inspectedApp.matchedSkills.join(', ') || 'None'}
-                                </p>
-                                <p className="text-xs text-amber-700 mt-0.5">
-                                  Missing: {inspectedApp.missingSkills.join(', ') || 'None'}
-                                </p>
-                              </div>
-                            </div>
-                          )}
-
-                          {inspectedApp.aiReasoning && (
-                            <div>
-                              <p className="text-xs font-semibold text-slate-700 mb-1">AI Screening Assessment</p>
-                              <p className="text-sm text-slate-700 leading-relaxed">{inspectedApp.aiReasoning}</p>
-                            </div>
-                          )}
-
-                          <div>
-                            <p className="text-xs font-semibold text-slate-700 mb-1">
-                              Extracted CV Content ({inspectedApp.cvFileName})
-                            </p>
-                            <pre className="text-xs text-slate-700 bg-slate-50 border border-slate-200 rounded-lg p-4 whitespace-pre-wrap font-sans max-h-60 overflow-y-auto leading-relaxed">
-                              {inspectedApp.cvText || inspectedApp.summary}
-                            </pre>
-                          </div>
-
-                          <div className="pt-2 flex flex-wrap items-center gap-3">
-                            <button
-                              type="button"
-                              onClick={() => void handleUpdateAppStatus(inspectedApp, 'shortlisted')}
-                              className="px-4 py-2 text-xs font-semibold text-white bg-emerald-700 rounded-lg hover:bg-emerald-800"
-                            >
-                              Shortlist Candidate
-                            </button>
-                            <button
-                              type="button"
-                              onClick={() => void handleUpdateAppStatus(inspectedApp, 'rejected')}
-                              className="px-4 py-2 text-xs font-semibold text-red-700 bg-red-50 border border-red-200 rounded-lg hover:bg-red-100"
-                            >
-                              Mark Not Selected
-                            </button>
-                            {!inspectedApp.interviewId && (
-                              <button
-                                type="button"
-                                disabled={creatingInterviewFor === inspectedApp.id}
-                                onClick={() => void handleCreateMockInterview(inspectedApp)}
-                                className="px-4 py-2 text-xs font-semibold text-white bg-blue-700 rounded-lg hover:bg-blue-800"
-                              >
-                                Generate Proctored Mock Interview
-                              </button>
-                            )}
-                          </div>
-                        </div>
-                      )}
                     </>
                   )}
                 </div>
@@ -2242,88 +2237,89 @@ export const CompanyDashboard: React.FC<CompanyDashboardProps> = ({
               {/* TAB 4: MOCK INTERVIEWS & PROCTORING SECURITY REPORTS */}
               {activeTab === 'interviews' && (
                 <div className="space-y-6">
-                  <div className="bg-white border border-slate-200 rounded-xl overflow-hidden">
-                    <div className="px-6 py-4 border-b border-slate-200 flex items-center justify-between">
+                  <div className="saas-surface rounded-xl overflow-hidden">
+                    <div className="px-5 py-4 border-b border-black/[0.06] flex items-center justify-between gap-4">
                       <div>
-                        <h2 className="font-display text-base font-semibold text-slate-950">
+                        <h2 className="font-display text-sm font-semibold text-neutral-950">
                           AI Mock Interviews & Security Proctoring
                         </h2>
-                        <p className="text-xs text-slate-500 mt-0.5">
-                          Each shortlisted candidate receives an isolated exam link. Run AI evaluation once submitted to view technical & security integrity reports.
+                        <p className="text-xs text-neutral-500 mt-0.5">
+                          Each shortlisted candidate receives an isolated exam link. Run AI evaluation once submitted to view proctoring integrity reports.
                         </p>
                       </div>
-                      <span className="font-mono text-xs text-slate-500 tabular-nums">
+                      <span className="font-mono text-xs text-neutral-400 tabular-nums shrink-0">
                         {jobInterviews.length} sessions
                       </span>
                     </div>
 
                     {jobInterviews.length === 0 ? (
-                      <div className="p-10 text-center">
-                        <p className="text-sm font-medium text-slate-900">No mock interviews created yet</p>
-                        <p className="mt-1 text-xs text-slate-500">
-                          Go to CVs & AI Ranking and click "Send Mock Exam" on any shortlisted candidate.
+                      <div className="p-12 text-center">
+                        <p className="text-sm font-medium text-neutral-900">No mock interviews created yet</p>
+                        <p className="mt-1 text-xs text-neutral-500">
+                          Go to Applicants & Ranking and click "Send Mock Exam" on any shortlisted candidate.
                         </p>
                       </div>
                     ) : (
                       <div className="overflow-x-auto">
                         <table className="w-full text-left border-collapse">
                           <thead>
-                            <tr className="border-b border-slate-200 bg-slate-50/70 text-xs font-semibold text-slate-500">
-                              <th className="py-3 px-5">Candidate & Role</th>
-                              <th className="py-3 px-4">Exam Status</th>
-                              <th className="py-3 px-4 text-right">Overall / Integrity</th>
-                              <th className="py-3 px-4">Security Telemetry</th>
-                              <th className="py-3 px-5 text-right">Actions</th>
+                            <tr className="border-b border-black/[0.06] text-[11px] font-medium uppercase tracking-wider text-neutral-400">
+                              <th className="py-2.5 px-5">Candidate & Role</th>
+                              <th className="py-2.5 px-4">Exam Status</th>
+                              <th className="py-2.5 px-4 text-right">Overall / Integrity</th>
+                              <th className="py-2.5 px-4">Security Telemetry</th>
+                              <th className="py-2.5 px-5 text-right">Actions</th>
                             </tr>
                           </thead>
-                          <tbody className="divide-y divide-slate-200 text-sm">
+                          <tbody className="divide-y divide-black/[0.05] text-sm">
                             {jobInterviews.map((item) => (
-                              <tr key={item.id} className="hover:bg-slate-50/70">
-                                <td className="py-3.5 px-5">
-                                  <p className="font-semibold text-slate-950">{item.candidateFirstName}</p>
-                                  <p className="text-xs text-slate-500">{item.jobTitle}</p>
+                              <tr key={item.id} className="group hover:bg-neutral-50/70 transition-colors">
+                                <td className="py-3 px-5">
+                                  <p className="font-medium text-neutral-950 text-[13px]">{item.candidateFirstName}</p>
+                                  <p className="text-xs text-neutral-500">{item.jobTitle}</p>
                                 </td>
-                                <td className="py-3.5 px-4 whitespace-nowrap text-xs font-semibold">
-                                  <span
-                                    className={
-                                      item.status === 'evaluated'
-                                        ? 'text-emerald-700'
-                                        : item.status === 'submitted'
-                                          ? 'text-blue-700'
-                                          : 'text-amber-700'
-                                    }
-                                  >
-                                    {item.status.replace('_', ' ')}
+                                <td className="py-3 px-4 whitespace-nowrap text-xs text-neutral-700">
+                                  <span className="inline-flex items-center gap-1.5">
+                                    <span
+                                      className={`w-1.5 h-1.5 rounded-full ${
+                                        item.status === 'evaluated'
+                                          ? 'bg-emerald-500'
+                                          : item.status === 'submitted'
+                                            ? 'bg-blue-500'
+                                            : 'bg-amber-500'
+                                      }`}
+                                    />
+                                    <span className="capitalize">{item.status.replace('_', ' ')}</span>
                                   </span>
                                 </td>
-                                <td className="py-3.5 px-4 text-right font-mono text-xs tabular-nums">
+                                <td className="py-3 px-4 text-right font-mono text-xs tabular-nums">
                                   {item.aiReport ? (
-                                    <span className="font-bold text-slate-950">
+                                    <span className="font-semibold text-neutral-950">
                                       {item.aiReport.overallScore}% / {item.aiReport.integrityScore}%
                                     </span>
                                   ) : (
-                                    <span className="text-slate-400">Pending</span>
+                                    <span className="text-neutral-400">Pending</span>
                                   )}
                                 </td>
-                                <td className="py-3.5 px-4 text-xs text-slate-600 font-mono tabular-nums">
+                                <td className="py-3 px-4 text-xs text-neutral-500 font-mono tabular-nums">
                                   Tabs: {item.securityTelemetry?.tabSwitches || 0} · Paste:{' '}
-                                  {item.securityTelemetry?.pasteAttempts || 0} · FS Exit:{' '}
-                                  {item.securityTelemetry?.fullscreenExits || 0} · Reloads:{' '}
+                                  {item.securityTelemetry?.pasteAttempts || 0} · FS:{' '}
+                                  {item.securityTelemetry?.fullscreenExits || 0} · Reload:{' '}
                                   {item.securityTelemetry?.pageReloads || 0}
                                 </td>
-                                <td className="py-3.5 px-5 text-right whitespace-nowrap">
-                                  <div className="inline-flex items-center gap-3 text-xs">
+                                <td className="py-3 px-5 text-right whitespace-nowrap">
+                                  <div className="inline-flex items-center gap-3 text-xs text-neutral-500">
                                     <button
                                       type="button"
                                       onClick={() => void copyToClipboard(getInterviewUrl(item.id), `int-${item.id}`)}
-                                      className="font-medium text-slate-700 hover:text-slate-950"
+                                      className="hover:text-neutral-950 transition-colors"
                                     >
                                       {copiedId === `int-${item.id}` ? 'Copied Link' : 'Copy Exam URL'}
                                     </button>
                                     <button
                                       type="button"
                                       onClick={() => onNavigate(`/interview/${item.id}`)}
-                                      className="font-medium text-blue-700 hover:underline"
+                                      className="hover:text-neutral-950 hover:underline transition-colors"
                                     >
                                       Open Exam
                                     </button>
@@ -2332,7 +2328,7 @@ export const CompanyDashboard: React.FC<CompanyDashboardProps> = ({
                                         type="button"
                                         disabled={evaluatingInterviewId === item.id}
                                         onClick={() => void handleEvaluateInterview(item)}
-                                        className="px-3 py-1.5 font-semibold text-white bg-blue-700 rounded-md hover:bg-blue-800 disabled:opacity-50"
+                                        className="px-2.5 py-1 font-medium text-white bg-neutral-950 rounded-md hover:bg-neutral-800 disabled:opacity-50"
                                       >
                                         {evaluatingInterviewId === item.id ? 'Grading...' : 'Run AI Report'}
                                       </button>
@@ -2341,9 +2337,9 @@ export const CompanyDashboard: React.FC<CompanyDashboardProps> = ({
                                       <button
                                         type="button"
                                         onClick={() => setSelectedInterviewReport(item)}
-                                        className="font-semibold text-emerald-700 hover:underline"
+                                        className="font-medium text-neutral-950 hover:underline"
                                       >
-                                        View Report
+                                        View Report →
                                       </button>
                                     )}
                                   </div>
@@ -2356,139 +2352,30 @@ export const CompanyDashboard: React.FC<CompanyDashboardProps> = ({
                     )}
                   </div>
 
-                  {/* Detailed AI & Proctoring Security Report */}
-                  {selectedInterviewReport?.aiReport && (
-                    <div className="bg-white border border-slate-200 rounded-xl p-6 space-y-5">
-                      <div className="flex items-start justify-between gap-4 pb-4 border-b border-slate-200">
-                        <div>
-                          <p className="text-xs font-medium text-blue-700">
-                            AI Exam & Proctoring Security Report
-                          </p>
-                          <h3 className="font-display text-xl font-bold text-slate-950 mt-0.5">
-                            {selectedInterviewReport.candidateFirstName} — {selectedInterviewReport.aiReport.verdict}
-                          </h3>
-                          <p className="text-xs text-slate-500 mt-0.5">
-                            {selectedInterviewReport.jobTitle} · Risk Assessment:{' '}
-                            <span
-                              className={
-                                selectedInterviewReport.aiReport.riskLevel === 'Low Risk'
-                                  ? 'text-emerald-700 font-semibold'
-                                  : selectedInterviewReport.aiReport.riskLevel === 'Moderate Risk'
-                                    ? 'text-amber-700 font-semibold'
-                                    : 'text-red-700 font-semibold'
-                              }
-                            >
-                              {selectedInterviewReport.aiReport.riskLevel}
-                            </span>
-                          </p>
-                        </div>
-                        <button
-                          type="button"
-                          onClick={() => setSelectedInterviewReport(null)}
-                          className="p-1.5 text-slate-500 hover:text-slate-900"
-                        >
-                          <X className="w-5 h-5" />
-                        </button>
-                      </div>
-
-                      <div className="grid grid-cols-2 sm:grid-cols-4 gap-4">
-                        <div className="p-4 bg-slate-50 rounded-lg border border-slate-200">
-                          <p className="text-xs text-slate-500">Overall Readiness</p>
-                          <p className="font-mono text-2xl font-bold text-slate-950 tabular-nums mt-1">
-                            {selectedInterviewReport.aiReport.overallScore}%
-                          </p>
-                        </div>
-                        <div className="p-4 bg-slate-50 rounded-lg border border-slate-200">
-                          <p className="text-xs text-slate-500">Technical Score</p>
-                          <p className="font-mono text-2xl font-bold text-slate-950 tabular-nums mt-1">
-                            {selectedInterviewReport.aiReport.technicalScore}%
-                          </p>
-                        </div>
-                        <div className="p-4 bg-slate-50 rounded-lg border border-slate-200">
-                          <p className="text-xs text-slate-500">Communication</p>
-                          <p className="font-mono text-2xl font-bold text-slate-950 tabular-nums mt-1">
-                            {selectedInterviewReport.aiReport.communicationScore}%
-                          </p>
-                        </div>
-                        <div className="p-4 bg-slate-50 rounded-lg border border-slate-200">
-                          <p className="text-xs text-slate-500">Proctoring Integrity</p>
-                          <p className="font-mono text-2xl font-bold text-emerald-700 tabular-nums mt-1">
-                            {selectedInterviewReport.aiReport.integrityScore}%
-                          </p>
-                        </div>
-                      </div>
-
-                      <div>
-                        <p className="text-xs font-semibold text-slate-700 mb-1">Executive Summary</p>
-                        <p className="text-sm text-slate-700 leading-relaxed">
-                          {selectedInterviewReport.aiReport.summary}
-                        </p>
-                      </div>
-
-                      {selectedInterviewReport.aiReport.securityFlags.length > 0 && (
-                        <div className="pt-4 border-t border-slate-200">
-                          <p className="text-xs font-semibold text-red-700 mb-2">Security Flags Logged</p>
-                          <ul className="space-y-1 text-xs text-red-800 list-disc pl-5">
-                            {selectedInterviewReport.aiReport.securityFlags.map((flag, idx) => (
-                              <li key={idx}>{flag}</li>
-                            ))}
-                          </ul>
-                        </div>
-                      )}
-
-                      <div className="pt-4 border-t border-slate-200 space-y-3">
-                        <p className="text-xs font-semibold text-slate-700">Question-by-Question Grading</p>
-                        {selectedInterviewReport.aiReport.questionBreakdown.map((qb, i) => {
-                          const qObj = selectedInterviewReport.questions.find((q) => q.id === qb.questionId);
-                          const aObj = selectedInterviewReport.answers.find((a) => a.questionId === qb.questionId);
-                          return (
-                            <div key={qb.questionId || i} className="pt-3 border-t border-slate-100 first:border-t-0 first:pt-0">
-                              <div className="flex items-center justify-between gap-4">
-                                <p className="text-sm font-semibold text-slate-900">
-                                  Q{i + 1}{aObj?.isFollowUp ? ' (Follow-up)' : ''}. {aObj?.questionText || qObj?.question || qb.questionId}
-                                </p>
-                                <span className="font-mono text-xs font-bold text-slate-900 tabular-nums shrink-0">
-                                  {qb.score}/100
-                                </span>
-                              </div>
-                              {aObj?.answerText && (
-                                <p className="mt-1 text-xs text-slate-500 bg-slate-50 rounded px-2.5 py-1.5">
-                                  Answer: {aObj.answerText.slice(0, 260)}
-                                  {aObj.answerText.length > 260 ? '...' : ''}
-                                </p>
-                              )}
-                              <p className="mt-1 text-xs text-slate-600">{qb.feedback}</p>
-                            </div>
-                          );
-                        })}
-                      </div>
-                    </div>
-                  )}
-
                   {/* Mock Interview Email Invite Previews */}
                   {mockInviteResults.length > 0 && (
-                    <div className="bg-white border border-slate-200 rounded-xl p-5 space-y-3">
-                      <h3 className="font-display text-sm font-semibold text-slate-950">
+                    <div className="saas-surface rounded-xl p-5 space-y-3">
+                      <h3 className="font-display text-sm font-semibold text-neutral-950">
                         Mock Exam Invite Dispatch ({mockInviteResults.length})
                       </h3>
                       {mockInviteResults.map((res) => (
                         <div
                           key={res.candidateId || res.email}
-                          className="pt-3 border-t border-slate-200 first:border-t-0 first:pt-0 flex items-center justify-between gap-4 text-xs"
+                          className="pt-3 border-t border-black/[0.06] first:border-t-0 first:pt-0 flex items-center justify-between gap-4 text-xs"
                         >
                           <div className="min-w-0">
-                            <p className="font-semibold text-slate-900 truncate">
+                            <p className="font-medium text-neutral-900 truncate">
                               {res.fullName} ({res.email})
                             </p>
-                            <p className="text-slate-500 truncate">{res.subject}</p>
+                            <p className="text-neutral-500 truncate">{res.subject}</p>
                           </div>
                           <div className="flex items-center gap-3 shrink-0">
                             <span
-                              className={`font-semibold ${
+                              className={`font-medium ${
                                 res.status === 'sent_smtp'
                                   ? 'text-emerald-700'
                                   : res.status === 'queued_ready'
-                                    ? 'text-blue-700'
+                                    ? 'text-blue-600'
                                     : 'text-red-700'
                               }`}
                             >
@@ -2500,7 +2387,7 @@ export const CompanyDashboard: React.FC<CompanyDashboardProps> = ({
                             </span>
                             <a
                               href={`mailto:${encodeURIComponent(res.email)}?subject=${encodeURIComponent(res.subject)}&body=${encodeURIComponent(res.bodyPreview)}`}
-                              className="font-semibold text-slate-900 underline"
+                              className="font-medium text-neutral-900 underline"
                             >
                               Open Mail
                             </a>
@@ -2517,19 +2404,19 @@ export const CompanyDashboard: React.FC<CompanyDashboardProps> = ({
                 <div className="grid grid-cols-1 lg:grid-cols-12 gap-6 items-start">
                   <form
                     onSubmit={handleDispatchTopN}
-                    className="lg:col-span-5 bg-white border border-slate-200 rounded-xl p-6 space-y-4"
+                    className="lg:col-span-5 saas-surface rounded-xl p-6 space-y-4"
                   >
                     <div>
-                      <h2 className="font-display text-lg font-bold text-slate-950">
+                      <h2 className="font-display text-base font-semibold text-neutral-950">
                         Top-N Main Interview Mailer
                       </h2>
-                      <p className="mt-1 text-xs text-slate-500">
+                      <p className="mt-1 text-xs text-neutral-500">
                         Choose how many top-ranked candidates (e.g., Top 5 or Top 10) to invite to the main interview.
                       </p>
                     </div>
 
                     <div>
-                      <label className="block text-xs font-medium text-slate-700 mb-1.5">
+                      <label className="block text-xs font-medium text-neutral-600 mb-1.5">
                         Select Top N Candidates
                       </label>
                       <div className="flex items-center gap-2">
@@ -2538,10 +2425,10 @@ export const CompanyDashboard: React.FC<CompanyDashboardProps> = ({
                             key={preset}
                             type="button"
                             onClick={() => setTopN(preset)}
-                            className={`px-3 py-1.5 text-xs font-semibold rounded-lg border font-mono tabular-nums ${
+                            className={`px-3 py-1.5 text-xs font-medium rounded-lg border font-mono tabular-nums transition-colors ${
                               topN === preset
-                                ? 'bg-slate-900 text-white border-slate-900'
-                                : 'bg-white text-slate-700 border-slate-300 hover:bg-slate-50'
+                                ? 'bg-neutral-950 text-white border-neutral-950'
+                                : 'bg-white text-neutral-700 border-black/[0.1] hover:bg-neutral-50'
                             }`}
                           >
                             Top {preset}
@@ -2553,62 +2440,62 @@ export const CompanyDashboard: React.FC<CompanyDashboardProps> = ({
                           max={50}
                           value={topN}
                           onChange={(e) => setTopN(Math.max(1, Math.min(50, Number(e.target.value) || 1)))}
-                          className="w-20 rounded-lg border border-slate-300 px-2.5 py-1.5 text-xs font-mono tabular-nums"
+                          className="w-20 saas-input py-1.5 text-xs font-mono tabular-nums"
                         />
                       </div>
                     </div>
 
                     <div className="grid grid-cols-2 gap-3">
                       <div>
-                        <label className="block text-xs font-medium text-slate-700 mb-1">Interview Date</label>
+                        <label className="block text-xs font-medium text-neutral-600 mb-1">Interview Date</label>
                         <input
                           type="date"
                           required
                           value={interviewDate}
                           onChange={(e) => setInterviewDate(e.target.value)}
-                          className="w-full rounded-lg border border-slate-300 px-3 py-2 text-sm"
+                          className="saas-input"
                         />
                       </div>
                       <div>
-                        <label className="block text-xs font-medium text-slate-700 mb-1">Time</label>
+                        <label className="block text-xs font-medium text-neutral-600 mb-1">Time</label>
                         <input
                           type="text"
                           required
                           value={interviewTime}
                           onChange={(e) => setInterviewTime(e.target.value)}
-                          className="w-full rounded-lg border border-slate-300 px-3 py-2 text-sm"
+                          className="saas-input"
                         />
                       </div>
                     </div>
 
                     <div>
-                      <label className="block text-xs font-medium text-slate-700 mb-1">
+                      <label className="block text-xs font-medium text-neutral-600 mb-1">
                         Meeting Link or Office Venue
                       </label>
                       <input
                         type="text"
                         value={meetingLink}
                         onChange={(e) => setMeetingLink(e.target.value)}
-                        className="w-full rounded-lg border border-slate-300 px-3 py-2 text-sm"
+                        className="saas-input"
                       />
                     </div>
 
                     <div>
-                      <label className="block text-xs font-medium text-slate-700 mb-1">
+                      <label className="block text-xs font-medium text-neutral-600 mb-1">
                         Additional Instructions
                       </label>
                       <textarea
                         rows={3}
                         value={customMessage}
                         onChange={(e) => setCustomMessage(e.target.value)}
-                        className="w-full rounded-lg border border-slate-300 px-3 py-2 text-sm"
+                        className="saas-input"
                       />
                     </div>
 
                     <button
                       type="submit"
                       disabled={dispatchingEmails || rankedForMailer.length === 0 || !selectedJob}
-                      className="w-full py-2.5 px-4 text-sm font-semibold text-white bg-blue-700 rounded-lg hover:bg-blue-800 disabled:opacity-50"
+                      className="w-full py-2.5 px-4 text-xs font-medium text-white bg-neutral-950 rounded-lg hover:bg-neutral-800 disabled:opacity-40 transition-colors"
                     >
                       {dispatchingEmails
                         ? 'Dispatching Invitations...'
@@ -2618,31 +2505,31 @@ export const CompanyDashboard: React.FC<CompanyDashboardProps> = ({
 
                   <div className="lg:col-span-7 space-y-6">
                     {/* Selected Top-N Preview */}
-                    <div className="bg-white border border-slate-200 rounded-xl overflow-hidden">
-                      <div className="px-5 py-4 border-b border-slate-200 flex items-center justify-between">
-                        <h3 className="font-display text-sm font-semibold text-slate-950">
+                    <div className="saas-surface rounded-xl overflow-hidden">
+                      <div className="px-5 py-3.5 border-b border-black/[0.06] flex items-center justify-between">
+                        <h3 className="font-display text-sm font-semibold text-neutral-950">
                           Auto-Selected Top {rankedForMailer.length} Candidates
                         </h3>
-                        <span className="text-xs text-slate-500">Ranked by AI CV + Mock Score</span>
+                        <span className="text-xs text-neutral-400">Ranked by AI CV + Mock Score</span>
                       </div>
                       {rankedForMailer.length === 0 ? (
-                        <div className="p-8 text-center text-xs text-slate-500">
+                        <div className="p-8 text-center text-xs text-neutral-500">
                           No eligible candidates in this job yet.
                         </div>
                       ) : (
-                        <div className="divide-y divide-slate-200">
+                        <div className="divide-y divide-black/[0.05]">
                           {rankedForMailer.map((cand, idx) => (
                             <div key={cand.id} className="px-5 py-3 flex items-center justify-between gap-4 text-sm">
                               <div>
-                                <p className="font-semibold text-slate-950">
-                                  <span className="font-mono text-xs text-blue-700 mr-2 tabular-nums">
+                                <p className="font-medium text-neutral-950 text-[13px]">
+                                  <span className="font-mono text-xs text-neutral-400 mr-2 tabular-nums">
                                     #{idx + 1}
                                   </span>
                                   {cand.fullName}
                                 </p>
-                                <p className="text-xs text-slate-500">{cand.email}</p>
+                                <p className="text-xs text-neutral-500">{cand.email}</p>
                               </div>
-                              <div className="text-right font-mono text-xs tabular-nums text-slate-700">
+                              <div className="text-right font-mono text-xs tabular-nums text-neutral-600">
                                 CV {cand.aiScore}% {cand.mockScore > 0 ? `· Exam ${cand.mockScore}%` : ''}
                               </div>
                             </div>
@@ -2651,30 +2538,30 @@ export const CompanyDashboard: React.FC<CompanyDashboardProps> = ({
                       )}
                     </div>
 
-                    {/* Dispatch Output / Ready Email Previews */}
+                    {/* Dispatch Output */}
                     {lastDispatchResults.length > 0 && (
-                      <div className="bg-white border border-slate-200 rounded-xl p-5 space-y-3">
-                        <h3 className="font-display text-sm font-semibold text-slate-950">
+                      <div className="saas-surface rounded-xl p-5 space-y-3">
+                        <h3 className="font-display text-sm font-semibold text-neutral-950">
                           Latest Dispatch Batch
                         </h3>
                         {lastDispatchResults.map((res) => (
                           <div
                             key={res.candidateId || res.email}
-                            className="pt-3 border-t border-slate-200 first:border-t-0 first:pt-0 flex items-center justify-between gap-4 text-xs"
+                            className="pt-3 border-t border-black/[0.06] first:border-t-0 first:pt-0 flex items-center justify-between gap-4 text-xs"
                           >
                             <div className="min-w-0">
-                              <p className="font-semibold text-slate-900 truncate">
+                              <p className="font-medium text-neutral-900 truncate">
                                 {res.fullName} ({res.email})
                               </p>
-                              <p className="text-slate-500 truncate">{res.subject}</p>
+                              <p className="text-neutral-500 truncate">{res.subject}</p>
                             </div>
                             <div className="flex items-center gap-3 shrink-0">
                               <span
-                                className={`font-semibold ${
+                                className={`font-medium ${
                                   res.status === 'sent_smtp'
                                     ? 'text-emerald-700'
                                     : res.status === 'queued_ready'
-                                      ? 'text-blue-700'
+                                      ? 'text-blue-600'
                                       : 'text-red-700'
                                 }`}
                               >
@@ -2686,7 +2573,7 @@ export const CompanyDashboard: React.FC<CompanyDashboardProps> = ({
                               </span>
                               <a
                                 href={`mailto:${encodeURIComponent(res.email)}?subject=${encodeURIComponent(res.subject)}&body=${encodeURIComponent(res.bodyPreview)}`}
-                                className="font-semibold text-slate-900 underline"
+                                className="font-medium text-neutral-900 underline"
                               >
                                 Open Mail
                               </a>
@@ -2697,13 +2584,13 @@ export const CompanyDashboard: React.FC<CompanyDashboardProps> = ({
                     )}
 
                     {/* Non-Selected Candidate Feedback Mailer */}
-                    <div className="bg-white border border-slate-200 rounded-xl p-5 space-y-4">
+                    <div className="saas-surface rounded-xl p-5 space-y-4">
                       <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
                         <div>
-                          <h3 className="font-display text-sm font-semibold text-slate-950">
+                          <h3 className="font-display text-sm font-semibold text-neutral-950">
                             Non-Selected Candidate Feedback ({nonSelectedForFeedback.length})
                           </h3>
-                          <p className="text-xs text-slate-500 mt-0.5">
+                          <p className="text-xs text-neutral-500 mt-0.5">
                             Send polite score & missing-skill feedback so rejected candidates know why they were not selected.
                           </p>
                         </div>
@@ -2711,7 +2598,7 @@ export const CompanyDashboard: React.FC<CompanyDashboardProps> = ({
                           type="button"
                           disabled={feedbackDispatching || nonSelectedForFeedback.length === 0 || !selectedJob}
                           onClick={() => void handleDispatchFeedback()}
-                          className="px-4 py-2 text-xs font-semibold text-white bg-slate-900 rounded-lg hover:bg-slate-800 disabled:opacity-40 whitespace-nowrap shrink-0"
+                          className="px-3.5 py-2 text-xs font-medium text-neutral-900 bg-neutral-100 hover:bg-neutral-200 rounded-lg disabled:opacity-40 whitespace-nowrap shrink-0 transition-colors"
                         >
                           {feedbackDispatching
                             ? 'Preparing Feedback...'
@@ -2726,18 +2613,18 @@ export const CompanyDashboard: React.FC<CompanyDashboardProps> = ({
                             value={feedbackCustomMessage}
                             onChange={(e) => setFeedbackCustomMessage(e.target.value)}
                             placeholder="Optional closing encouragement message for non-selected candidates..."
-                            className="w-full rounded-lg border border-slate-300 px-3 py-2 text-xs"
+                            className="saas-input text-xs"
                           />
-                          <div className="divide-y divide-slate-200 border border-slate-200 rounded-lg max-h-48 overflow-y-auto">
+                          <div className="divide-y divide-black/[0.05] border border-black/[0.07] rounded-lg max-h-48 overflow-y-auto">
                             {nonSelectedForFeedback.map((cand) => (
                               <div key={cand.id} className="px-4 py-2.5 flex items-center justify-between gap-3 text-xs">
                                 <div className="min-w-0">
-                                  <p className="font-semibold text-slate-900 truncate">{cand.fullName}</p>
-                                  <p className="text-slate-500 truncate">
+                                  <p className="font-medium text-neutral-900 truncate">{cand.fullName}</p>
+                                  <p className="text-neutral-500 truncate">
                                     Missing: {cand.missingSkills?.slice(0, 3).join(', ') || 'Role alignment gap'}
                                   </p>
                                 </div>
-                                <span className="font-mono text-slate-600 shrink-0 tabular-nums">
+                                <span className="font-mono text-neutral-500 shrink-0 tabular-nums">
                                   CV {cand.aiScore}%{cand.mockScore > 0 ? ` · Exam ${cand.mockScore}%` : ''}
                                 </span>
                               </div>
@@ -2747,23 +2634,23 @@ export const CompanyDashboard: React.FC<CompanyDashboardProps> = ({
                       )}
 
                       {feedbackResults.length > 0 && (
-                        <div className="pt-3 border-t border-slate-200 space-y-2">
-                          <p className="text-xs font-semibold text-slate-700">Feedback Email Batch</p>
+                        <div className="pt-3 border-t border-black/[0.06] space-y-2">
+                          <p className="text-xs font-medium text-neutral-600">Feedback Email Batch</p>
                           {feedbackResults.map((res) => (
                             <div
                               key={res.candidateId || res.email}
                               className="flex items-center justify-between gap-4 text-xs py-1"
                             >
-                              <span className="text-slate-800 truncate">
+                              <span className="text-neutral-800 truncate">
                                 {res.fullName} ({res.email})
                               </span>
                               <div className="flex items-center gap-3 shrink-0">
                                 <span
-                                  className={`font-semibold ${
+                                  className={`font-medium ${
                                     res.status === 'sent_smtp'
                                       ? 'text-emerald-700'
                                       : res.status === 'queued_ready'
-                                        ? 'text-blue-700'
+                                        ? 'text-blue-600'
                                         : 'text-red-700'
                                   }`}
                                 >
@@ -2775,7 +2662,7 @@ export const CompanyDashboard: React.FC<CompanyDashboardProps> = ({
                                 </span>
                                 <a
                                   href={`mailto:${encodeURIComponent(res.email)}?subject=${encodeURIComponent(res.subject)}&body=${encodeURIComponent(res.bodyPreview)}`}
-                                  className="font-semibold text-slate-900 underline"
+                                  className="font-medium text-neutral-900 underline"
                                 >
                                   Open Mail
                                 </a>
@@ -2788,20 +2675,20 @@ export const CompanyDashboard: React.FC<CompanyDashboardProps> = ({
 
                     {/* Audit History */}
                     {dispatches.length > 0 && (
-                      <div className="bg-white border border-slate-200 rounded-xl p-5">
-                        <h3 className="font-display text-sm font-semibold text-slate-950 mb-3">
+                      <div className="saas-surface rounded-xl p-5">
+                        <h3 className="font-display text-sm font-semibold text-neutral-950 mb-3">
                           Email Dispatch Audit Log
                         </h3>
-                        <div className="divide-y divide-slate-200 text-xs">
+                        <div className="divide-y divide-black/[0.05] text-xs">
                           {dispatches.slice(0, 6).map((d) => (
                             <div key={d.id} className="py-2.5 flex items-center justify-between gap-4">
                               <div>
-                                <p className="font-semibold text-slate-900">{d.jobTitle}</p>
-                                <p className="text-slate-500">
+                                <p className="font-medium text-neutral-900">{d.jobTitle}</p>
+                                <p className="text-neutral-500">
                                   Top {d.topN} · {d.interviewDate} at {d.interviewTime}
                                 </p>
                               </div>
-                              <span className="font-mono text-slate-700 tabular-nums">
+                              <span className="font-mono text-neutral-600 tabular-nums">
                                 {d.recipientCount} invited
                               </span>
                             </div>
@@ -2816,17 +2703,17 @@ export const CompanyDashboard: React.FC<CompanyDashboardProps> = ({
               {/* TAB 6: 24-HOUR AUTO-PURGE & COMPACT HIRING HISTORY */}
               {activeTab === 'retention' && (
                 <div className="space-y-6">
-                  <div className="bg-white border border-slate-200 rounded-xl p-6">
-                    <h2 className="font-display text-lg font-bold text-slate-950">
+                  <div className="saas-surface rounded-xl p-6">
+                    <h2 className="font-display text-base font-semibold text-neutral-950">
                       Hiring Completion & 24-Hour Automatic Data Purge
                     </h2>
-                    <p className="mt-1 text-sm text-slate-600 max-w-2xl">
-                      When you finish a hiring round, HireMe stores a compact permanent history summary (role, applicant totals, invited top candidate names) and automatically purges all CVs and mock interview payloads after 24 hours to safeguard candidate privacy and keep Firebase free-tier storage lean.
+                    <p className="mt-1 text-xs text-neutral-500 max-w-2xl leading-relaxed">
+                      When you finish a hiring round, HireMe stores a compact permanent history summary and automatically purges all raw CVs and mock interview payloads after 24 hours to safeguard candidate privacy.
                     </p>
 
-                    <div className="mt-6 divide-y divide-slate-200 border-t border-slate-200">
+                    <div className="mt-6 divide-y divide-black/[0.06] border-t border-black/[0.06]">
                       {jobs.filter((j) => j.status === 'published' || j.status === 'completed').length === 0 ? (
-                        <p className="py-6 text-xs text-slate-500">
+                        <p className="py-6 text-xs text-neutral-500">
                           No active or scheduled-purge jobs right now.
                         </p>
                       ) : (
@@ -2840,12 +2727,12 @@ export const CompanyDashboard: React.FC<CompanyDashboardProps> = ({
                                 className="py-4 flex flex-col sm:flex-row sm:items-center justify-between gap-4"
                               >
                                 <div>
-                                  <p className="font-semibold text-slate-950 text-sm">{job.title}</p>
-                                  <p className="text-xs text-slate-500 mt-0.5">
+                                  <p className="font-medium text-neutral-950 text-sm">{job.title}</p>
+                                  <p className="text-xs text-neutral-500 mt-0.5">
                                     {job.status === 'published' ? (
                                       'Hiring currently active'
                                     ) : (
-                                      <span className="font-mono text-amber-700 font-semibold tabular-nums">
+                                      <span className="font-mono text-amber-700 font-medium tabular-nums">
                                         Auto-purge countdown: {formatCountdown(purgeMs, nowTick)}
                                       </span>
                                     )}
@@ -2857,7 +2744,7 @@ export const CompanyDashboard: React.FC<CompanyDashboardProps> = ({
                                       type="button"
                                       disabled={retentionBusyJobId === job.id}
                                       onClick={() => void handleCompleteHiringProcess(job)}
-                                      className="px-4 py-2 text-xs font-semibold text-white bg-slate-900 rounded-lg hover:bg-slate-800 disabled:opacity-50 whitespace-nowrap"
+                                      className="px-4 py-2 text-xs font-medium text-white bg-neutral-950 rounded-lg hover:bg-neutral-800 disabled:opacity-50 whitespace-nowrap"
                                     >
                                       {retentionBusyJobId === job.id
                                         ? 'Closing...'
@@ -2868,7 +2755,7 @@ export const CompanyDashboard: React.FC<CompanyDashboardProps> = ({
                                       type="button"
                                       disabled={retentionBusyJobId === job.id}
                                       onClick={() => void executePurgeForJob(job)}
-                                      className="inline-flex items-center gap-1.5 px-4 py-2 text-xs font-semibold text-red-700 bg-red-50 border border-red-200 rounded-lg hover:bg-red-100 disabled:opacity-50 whitespace-nowrap"
+                                      className="inline-flex items-center gap-1.5 px-3.5 py-2 text-xs font-medium text-red-700 bg-red-50/80 border border-red-200/80 rounded-lg hover:bg-red-100 disabled:opacity-50 whitespace-nowrap"
                                     >
                                       <Trash2 className="w-3.5 h-3.5" />
                                       <span>
@@ -2885,54 +2772,57 @@ export const CompanyDashboard: React.FC<CompanyDashboardProps> = ({
                   </div>
 
                   {/* Compact Permanent History Archive */}
-                  <div className="bg-white border border-slate-200 rounded-xl overflow-hidden">
-                    <div className="px-6 py-4 border-b border-slate-200 flex items-center justify-between">
-                      <h3 className="font-display text-base font-semibold text-slate-950">
+                  <div className="saas-surface rounded-xl overflow-hidden">
+                    <div className="px-5 py-3.5 border-b border-black/[0.06] flex items-center justify-between">
+                      <h3 className="font-display text-sm font-semibold text-neutral-950">
                         Permanent Compact Hiring History
                       </h3>
-                      <span className="font-mono text-xs text-slate-500 tabular-nums">
+                      <span className="font-mono text-xs text-neutral-400 tabular-nums">
                         {histories.length} archived
                       </span>
                     </div>
                     {histories.length === 0 ? (
-                      <div className="p-8 text-center text-xs text-slate-500">
+                      <div className="p-8 text-center text-xs text-neutral-500">
                         Completed hiring summaries will appear here once you close a role.
                       </div>
                     ) : (
                       <div className="overflow-x-auto">
                         <table className="w-full text-left border-collapse">
                           <thead>
-                            <tr className="border-b border-slate-200 bg-slate-50/70 text-xs font-semibold text-slate-500">
-                              <th className="py-3 px-5">Role</th>
-                              <th className="py-3 px-4 text-right">CVs / Shortlisted / Invited</th>
-                              <th className="py-3 px-4">Invited Top Candidates</th>
-                              <th className="py-3 px-5 text-right">Data Status</th>
+                            <tr className="border-b border-black/[0.06] text-[11px] font-medium uppercase tracking-wider text-neutral-400">
+                              <th className="py-2.5 px-5">Role</th>
+                              <th className="py-2.5 px-4 text-right">CVs / Shortlisted / Invited</th>
+                              <th className="py-2.5 px-4">Invited Top Candidates</th>
+                              <th className="py-2.5 px-5 text-right">Data Status</th>
                             </tr>
                           </thead>
-                          <tbody className="divide-y divide-slate-200 text-xs">
+                          <tbody className="divide-y divide-black/[0.05] text-xs">
                             {histories.map((h) => (
-                              <tr key={h.id}>
-                                <td className="py-3.5 px-5">
-                                  <p className="font-semibold text-slate-950 text-sm">{h.jobTitle}</p>
-                                  <p className="text-slate-500">{h.department}</p>
+                              <tr key={h.id} className="hover:bg-neutral-50/70">
+                                <td className="py-3 px-5">
+                                  <p className="font-medium text-neutral-950 text-[13px]">{h.jobTitle}</p>
+                                  <p className="text-neutral-500">{h.department}</p>
                                 </td>
-                                <td className="py-3.5 px-4 text-right font-mono tabular-nums text-slate-800">
+                                <td className="py-3 px-4 text-right font-mono tabular-nums text-neutral-700">
                                   {h.totalApplicants} / {h.shortlistedCount} / {h.invitedTopCount}
                                 </td>
-                                <td className="py-3.5 px-4 text-slate-600">
+                                <td className="py-3 px-4 text-neutral-600">
                                   {h.invitedCandidateNames.length > 0
                                     ? h.invitedCandidateNames.join(', ')
                                     : 'No main invites recorded'}
                                 </td>
-                                <td className="py-3.5 px-5 text-right whitespace-nowrap font-semibold">
-                                  <span
-                                    className={
-                                      h.retentionStatus === 'purged' ? 'text-emerald-700' : 'text-amber-700'
-                                    }
-                                  >
-                                    {h.retentionStatus === 'purged'
-                                      ? 'CVs Purged (Summary Kept)'
-                                      : '24h Timer Running'}
+                                <td className="py-3 px-5 text-right whitespace-nowrap">
+                                  <span className="inline-flex items-center gap-1.5 text-neutral-700">
+                                    <span
+                                      className={`w-1.5 h-1.5 rounded-full ${
+                                        h.retentionStatus === 'purged' ? 'bg-emerald-500' : 'bg-amber-500'
+                                      }`}
+                                    />
+                                    <span>
+                                      {h.retentionStatus === 'purged'
+                                        ? 'CVs Purged (Summary Kept)'
+                                        : '24h Timer Running'}
+                                    </span>
                                   </span>
                                 </td>
                               </tr>
@@ -2948,6 +2838,354 @@ export const CompanyDashboard: React.FC<CompanyDashboardProps> = ({
           )}
         </main>
       </div>
+
+      {/* SLIDE-OVER INSPECTOR DRAWER: CANDIDATE CV DOSSIER */}
+      {inspectedApp && (
+        <div className="fixed inset-0 z-40 flex justify-end">
+          <div
+            className="fixed inset-0 bg-black/20 backdrop-blur-[1px]"
+            onClick={() => setInspectedApp(null)}
+          />
+          <aside className="relative z-10 w-full max-w-xl bg-white h-full border-l border-black/[0.08] shadow-xl flex flex-col">
+            <div className="px-6 py-4 border-b border-black/[0.06] flex items-start justify-between gap-4">
+              <div className="min-w-0">
+                <p className="text-[11px] font-medium uppercase tracking-wider text-neutral-400">
+                  Candidate CV Dossier
+                </p>
+                <h3 className="font-display text-lg font-semibold text-neutral-950 truncate mt-0.5">
+                  {inspectedApp.fullName}
+                </h3>
+                <p className="text-xs text-neutral-500 mt-0.5">
+                  {inspectedApp.email} · {inspectedApp.phone || 'No phone'} ·{' '}
+                  {inspectedApp.yearsExperience} yrs · {inspectedApp.education || 'Education N/A'}
+                </p>
+              </div>
+              <button
+                type="button"
+                onClick={() => setInspectedApp(null)}
+                className="p-1.5 text-neutral-400 hover:text-neutral-900 rounded-md"
+                aria-label="Close CV inspector"
+              >
+                <X className="w-4 h-4" />
+              </button>
+            </div>
+
+            <div className="flex-1 overflow-y-auto p-6 space-y-5">
+              {inspectedApp.aiScore > 0 && (
+                <div className="grid grid-cols-3 divide-x divide-black/[0.06] border border-black/[0.07] rounded-xl bg-[#FAFAFA]">
+                  <div className="p-4">
+                    <p className="text-[11px] text-neutral-500">Overall AI Match</p>
+                    <p className="font-mono text-xl font-semibold text-neutral-950 tabular-nums mt-1">
+                      {inspectedApp.aiScore}%
+                    </p>
+                  </div>
+                  <div className="p-4">
+                    <p className="text-[11px] text-neutral-500">Skills / Scope</p>
+                    <p className="font-mono text-sm font-semibold text-neutral-900 tabular-nums mt-1.5">
+                      {inspectedApp.skillMatchScore}% · {inspectedApp.responsibilityMatchScore}%
+                    </p>
+                  </div>
+                  <div className="p-4">
+                    <p className="text-[11px] text-neutral-500">Status</p>
+                    <p className="text-xs font-medium text-neutral-900 capitalize mt-1.5">
+                      {inspectedApp.status.replace('_', ' ')}
+                    </p>
+                  </div>
+                </div>
+              )}
+
+              {inspectedApp.aiScore > 0 && (
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-4 text-xs">
+                  <div>
+                    <p className="font-medium text-neutral-600 mb-1">Matched Skills</p>
+                    <p className="text-emerald-700 leading-relaxed">
+                      {inspectedApp.matchedSkills.join(', ') || 'None detected'}
+                    </p>
+                  </div>
+                  <div>
+                    <p className="font-medium text-neutral-600 mb-1">Missing Skills</p>
+                    <p className="text-amber-700 leading-relaxed">
+                      {inspectedApp.missingSkills.join(', ') || 'None missing'}
+                    </p>
+                  </div>
+                </div>
+              )}
+
+              {inspectedApp.aiReasoning && (
+                <div>
+                  <p className="text-xs font-medium text-neutral-600 mb-1">AI Screening Assessment</p>
+                  <p className="text-[13px] text-neutral-700 leading-relaxed">{inspectedApp.aiReasoning}</p>
+                </div>
+              )}
+
+              <div>
+                <p className="text-xs font-medium text-neutral-600 mb-1.5">
+                  Extracted CV Content ({inspectedApp.cvFileName})
+                </p>
+                <pre className="text-xs text-neutral-700 bg-[#FAFAFA] border border-black/[0.07] rounded-lg p-4 whitespace-pre-wrap font-sans leading-relaxed">
+                  {inspectedApp.cvText || inspectedApp.summary}
+                </pre>
+              </div>
+            </div>
+
+            <div className="px-6 py-4 border-t border-black/[0.06] bg-[#FAFAFA] flex flex-wrap items-center gap-2.5">
+              <button
+                type="button"
+                onClick={() => void handleUpdateAppStatus(inspectedApp, 'shortlisted')}
+                className="px-3.5 py-2 text-xs font-medium text-white bg-neutral-950 rounded-lg hover:bg-neutral-800"
+              >
+                Shortlist Candidate
+              </button>
+              <button
+                type="button"
+                onClick={() => void handleUpdateAppStatus(inspectedApp, 'rejected')}
+                className="px-3.5 py-2 text-xs font-medium text-red-700 bg-white border border-red-200 rounded-lg hover:bg-red-50"
+              >
+                Mark Not Selected
+              </button>
+              {!inspectedApp.interviewId && (
+                <button
+                  type="button"
+                  disabled={creatingInterviewFor === inspectedApp.id}
+                  onClick={() => void handleCreateMockInterview(inspectedApp)}
+                  className="px-3.5 py-2 text-xs font-medium text-neutral-800 bg-white border border-black/[0.1] rounded-lg hover:bg-neutral-100"
+                >
+                  {creatingInterviewFor === inspectedApp.id ? 'Generating...' : 'Generate Mock Exam'}
+                </button>
+              )}
+            </div>
+          </aside>
+        </div>
+      )}
+
+      {/* SLIDE-OVER INSPECTOR DRAWER: AI EXAM & PROCTORING REPORT */}
+      {selectedInterviewReport?.aiReport && (
+        <div className="fixed inset-0 z-40 flex justify-end">
+          <div
+            className="fixed inset-0 bg-black/20 backdrop-blur-[1px]"
+            onClick={() => setSelectedInterviewReport(null)}
+          />
+          <aside className="relative z-10 w-full max-w-2xl bg-white h-full border-l border-black/[0.08] shadow-xl flex flex-col">
+            <div className="px-6 py-4 border-b border-black/[0.06] flex items-start justify-between gap-4">
+              <div className="min-w-0">
+                <p className="text-[11px] font-medium uppercase tracking-wider text-blue-600">
+                  AI Exam & Proctoring Report
+                </p>
+                <h3 className="font-display text-lg font-semibold text-neutral-950 truncate mt-0.5">
+                  {selectedInterviewReport.candidateFirstName} — {selectedInterviewReport.aiReport.verdict}
+                </h3>
+                <p className="text-xs text-neutral-500 mt-0.5">
+                  {selectedInterviewReport.jobTitle} · Risk Assessment:{' '}
+                  <span
+                    className={
+                      selectedInterviewReport.aiReport.riskLevel === 'Low Risk'
+                        ? 'text-emerald-700 font-medium'
+                        : selectedInterviewReport.aiReport.riskLevel === 'Moderate Risk'
+                          ? 'text-amber-700 font-medium'
+                          : 'text-red-700 font-medium'
+                    }
+                  >
+                    {selectedInterviewReport.aiReport.riskLevel}
+                  </span>
+                </p>
+              </div>
+              <button
+                type="button"
+                onClick={() => setSelectedInterviewReport(null)}
+                className="p-1.5 text-neutral-400 hover:text-neutral-900 rounded-md"
+                aria-label="Close proctoring report"
+              >
+                <X className="w-4 h-4" />
+              </button>
+            </div>
+
+            <div className="flex-1 overflow-y-auto p-6 space-y-6">
+              <div className="grid grid-cols-2 sm:grid-cols-4 divide-y sm:divide-y-0 sm:divide-x divide-black/[0.06] border border-black/[0.07] rounded-xl bg-[#FAFAFA]">
+                <div className="p-4">
+                  <p className="text-[11px] text-neutral-500">Overall</p>
+                  <p className="font-mono text-xl font-semibold text-neutral-950 tabular-nums mt-1">
+                    {selectedInterviewReport.aiReport.overallScore}%
+                  </p>
+                </div>
+                <div className="p-4">
+                  <p className="text-[11px] text-neutral-500">Technical</p>
+                  <p className="font-mono text-xl font-semibold text-neutral-950 tabular-nums mt-1">
+                    {selectedInterviewReport.aiReport.technicalScore}%
+                  </p>
+                </div>
+                <div className="p-4">
+                  <p className="text-[11px] text-neutral-500">Communication</p>
+                  <p className="font-mono text-xl font-semibold text-neutral-950 tabular-nums mt-1">
+                    {selectedInterviewReport.aiReport.communicationScore}%
+                  </p>
+                </div>
+                <div className="p-4">
+                  <p className="text-[11px] text-neutral-500">Integrity</p>
+                  <p className="font-mono text-xl font-semibold text-emerald-700 tabular-nums mt-1">
+                    {selectedInterviewReport.aiReport.integrityScore}%
+                  </p>
+                </div>
+              </div>
+
+              <div>
+                <p className="text-xs font-medium text-neutral-600 mb-1">Executive Summary</p>
+                <p className="text-[13px] text-neutral-700 leading-relaxed">
+                  {selectedInterviewReport.aiReport.summary}
+                </p>
+              </div>
+
+              {selectedInterviewReport.aiReport.securityFlags.length > 0 && (
+                <div className="pt-4 border-t border-black/[0.06]">
+                  <p className="text-xs font-medium text-red-700 mb-2">Security Flags Logged</p>
+                  <ul className="space-y-1 text-xs text-red-800 list-disc pl-5">
+                    {selectedInterviewReport.aiReport.securityFlags.map((flag, idx) => (
+                      <li key={idx}>{flag}</li>
+                    ))}
+                  </ul>
+                </div>
+              )}
+
+              <div className="pt-4 border-t border-black/[0.06] space-y-4">
+                <p className="text-xs font-medium text-neutral-600">Question-by-Question Grading</p>
+                {selectedInterviewReport.aiReport.questionBreakdown.map((qb, i) => {
+                  const qObj = selectedInterviewReport.questions.find((q) => q.id === qb.questionId);
+                  const aObj = selectedInterviewReport.answers.find((a) => a.questionId === qb.questionId);
+                  return (
+                    <div key={qb.questionId || i} className="pt-3 border-t border-black/[0.05] first:border-t-0 first:pt-0">
+                      <div className="flex items-center justify-between gap-4">
+                        <p className="text-[13px] font-medium text-neutral-950">
+                          Q{i + 1}{aObj?.isFollowUp ? ' (Follow-up)' : ''}. {aObj?.questionText || qObj?.question || qb.questionId}
+                        </p>
+                        <span className="font-mono text-xs font-semibold text-neutral-900 tabular-nums shrink-0">
+                          {qb.score}/100
+                        </span>
+                      </div>
+                      {aObj?.answerText && (
+                        <p className="mt-1.5 text-xs text-neutral-500 bg-[#FAFAFA] border border-black/[0.05] rounded-md px-3 py-2">
+                          Answer: {aObj.answerText.slice(0, 260)}
+                          {aObj.answerText.length > 260 ? '...' : ''}
+                        </p>
+                      )}
+                      <p className="mt-1.5 text-xs text-neutral-600">{qb.feedback}</p>
+                    </div>
+                  );
+                })}
+              </div>
+            </div>
+          </aside>
+        </div>
+      )}
+
+      {/* CMD+K QUICK JUMP COMMAND PALETTE */}
+      {commandOpen && (
+        <div className="fixed inset-0 z-50 flex items-start justify-center pt-[14vh] px-4">
+          <div
+            className="fixed inset-0 bg-black/25 backdrop-blur-[1px]"
+            onClick={() => setCommandOpen(false)}
+          />
+          <div className="relative z-10 w-full max-w-lg bg-white border border-black/[0.1] rounded-xl shadow-2xl overflow-hidden">
+            <div className="flex items-center gap-2.5 px-4 py-3 border-b border-black/[0.06]">
+              <Search className="w-4 h-4 text-neutral-400 shrink-0" />
+              <input
+                type="text"
+                autoFocus
+                value={commandQuery}
+                onChange={(e) => setCommandQuery(e.target.value)}
+                placeholder="Jump to view, hiring pipeline, or candidate..."
+                className="w-full text-sm text-neutral-950 placeholder:text-neutral-400 focus:outline-none bg-transparent"
+              />
+              <button
+                type="button"
+                onClick={() => setCommandOpen(false)}
+                className="text-[11px] font-mono text-neutral-400 px-1.5 py-0.5 border border-black/[0.08] rounded"
+              >
+                ESC
+              </button>
+            </div>
+
+            <div className="max-h-80 overflow-y-auto p-2 space-y-3 text-xs">
+              {cmdMatches.views.length > 0 && (
+                <div>
+                  <p className="px-2.5 py-1 text-[10px] font-medium uppercase tracking-wider text-neutral-400">
+                    Workspace Views
+                  </p>
+                  {cmdMatches.views.map((item) => {
+                    const Icon = item.icon;
+                    return (
+                      <button
+                        key={item.key}
+                        type="button"
+                        onClick={() => {
+                          setActiveTab(item.key);
+                          setCommandOpen(false);
+                        }}
+                        className="w-full flex items-center gap-2.5 px-2.5 py-2 rounded-lg text-neutral-700 hover:bg-neutral-100 hover:text-neutral-950 text-left"
+                      >
+                        <Icon className="w-3.5 h-3.5 text-neutral-400" />
+                        <span>{item.label}</span>
+                      </button>
+                    );
+                  })}
+                </div>
+              )}
+
+              {cmdMatches.jobMatches.length > 0 && (
+                <div>
+                  <p className="px-2.5 py-1 text-[10px] font-medium uppercase tracking-wider text-neutral-400">
+                    Job Pipelines
+                  </p>
+                  {cmdMatches.jobMatches.map((j) => (
+                    <button
+                      key={j.id}
+                      type="button"
+                      onClick={() => {
+                        setSelectedJobId(j.id);
+                        setActiveTab('candidates');
+                        setCommandOpen(false);
+                      }}
+                      className="w-full flex items-center justify-between gap-3 px-2.5 py-2 rounded-lg text-neutral-700 hover:bg-neutral-100 hover:text-neutral-950 text-left"
+                    >
+                      <span className="truncate font-medium">{j.title}</span>
+                      <span className="text-[11px] font-mono text-neutral-400 shrink-0">{j.status}</span>
+                    </button>
+                  ))}
+                </div>
+              )}
+
+              {cmdMatches.appMatches.length > 0 && (
+                <div>
+                  <p className="px-2.5 py-1 text-[10px] font-medium uppercase tracking-wider text-neutral-400">
+                    Candidates in Selected Role
+                  </p>
+                  {cmdMatches.appMatches.map((a) => (
+                    <button
+                      key={a.id}
+                      type="button"
+                      onClick={() => {
+                        setActiveTab('candidates');
+                        setInspectedApp(a);
+                        setCommandOpen(false);
+                      }}
+                      className="w-full flex items-center justify-between gap-3 px-2.5 py-2 rounded-lg text-neutral-700 hover:bg-neutral-100 hover:text-neutral-950 text-left"
+                    >
+                      <span className="truncate font-medium">{a.fullName}</span>
+                      <span className="font-mono text-[11px] text-neutral-400 shrink-0">
+                        {a.aiScore > 0 ? `${a.aiScore}%` : a.status}
+                      </span>
+                    </button>
+                  ))}
+                </div>
+              )}
+
+              {cmdMatches.views.length === 0 &&
+                cmdMatches.jobMatches.length === 0 &&
+                cmdMatches.appMatches.length === 0 && (
+                  <p className="py-6 text-center text-neutral-400">No matching views, jobs, or candidates.</p>
+                )}
+            </div>
+          </div>
+        </div>
+      )}
     </div>
   );
 };

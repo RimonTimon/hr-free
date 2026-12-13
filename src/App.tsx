@@ -125,10 +125,10 @@ function AppShell() {
 
   if (!authReady) {
     return (
-      <div className="min-h-screen bg-slate-50 flex items-center justify-center p-6">
+      <div className="min-h-screen bg-[#FAFAFA] flex items-center justify-center p-6">
         <div className="text-center">
-          <Loader2 className="w-6 h-6 animate-spin text-blue-700 mx-auto mb-2" />
-          <p className="text-xs text-slate-500">Initializing HireMe...</p>
+          <Loader2 className="w-5 h-5 animate-spin text-neutral-900 mx-auto mb-2.5" />
+          <p className="text-xs font-medium text-neutral-500 tracking-tight">Loading HireMe...</p>
         </div>
       </div>
     );
@@ -163,16 +163,18 @@ function AppShell() {
     }
     if (signupBlocked) {
       return (
-        <div className="min-h-screen bg-slate-50 flex items-center justify-center p-6">
-          <div className="max-w-md w-full bg-white border border-slate-200 rounded-xl p-8 text-center">
-            <h1 className="font-display text-xl font-bold text-slate-950">New Signups Paused</h1>
-            <p className="mt-2 text-sm text-slate-600">
+        <div className="min-h-screen bg-[#FAFAFA] flex items-center justify-center p-6">
+          <div className="max-w-md w-full bg-white border border-black/[0.07] rounded-xl p-8 text-center">
+            <h1 className="font-display text-xl font-semibold tracking-tight text-neutral-950">
+              New Signups Paused
+            </h1>
+            <p className="mt-2 text-sm text-neutral-600 leading-relaxed">
               Public company onboarding is currently paused by the platform administrator. Please contact support or try again later.
             </p>
             <button
               type="button"
               onClick={() => void handleSignOut()}
-              className="mt-6 px-4 py-2 text-sm font-semibold text-white bg-slate-900 rounded-lg"
+              className="mt-6 px-4 py-2 text-sm font-medium text-white bg-neutral-900 rounded-lg hover:bg-neutral-800 transition-colors"
             >
               Sign Out
             </button>
@@ -182,16 +184,18 @@ function AppShell() {
     }
     if (profile?.status === 'suspended') {
       return (
-        <div className="min-h-screen bg-slate-50 flex items-center justify-center p-6">
-          <div className="max-w-md w-full bg-white border border-slate-200 rounded-xl p-8 text-center">
-            <h1 className="font-display text-xl font-bold text-slate-950">Account Suspended</h1>
-            <p className="mt-2 text-sm text-slate-600">
+        <div className="min-h-screen bg-[#FAFAFA] flex items-center justify-center p-6">
+          <div className="max-w-md w-full bg-white border border-black/[0.07] rounded-xl p-8 text-center">
+            <h1 className="font-display text-xl font-semibold tracking-tight text-neutral-950">
+              Account Suspended
+            </h1>
+            <p className="mt-2 text-sm text-neutral-600 leading-relaxed">
               Your company workspace has been paused by the platform administrator.
             </p>
             <button
               type="button"
               onClick={() => void handleSignOut()}
-              className="mt-6 px-4 py-2 text-sm font-semibold text-white bg-slate-900 rounded-lg"
+              className="mt-6 px-4 py-2 text-sm font-medium text-white bg-neutral-900 rounded-lg hover:bg-neutral-800 transition-colors"
             >
               Sign Out
             </button>

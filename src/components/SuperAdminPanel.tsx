@@ -16,11 +16,6 @@ import {
 import {
   ArrowLeft,
   RefreshCw,
-  ShieldCheck,
-  Server,
-  Users,
-  Briefcase,
-  Clock,
   Loader2,
   Trash2,
 } from 'lucide-react';
@@ -202,7 +197,7 @@ export const SuperAdminPanel: React.FC<SuperAdminPanelProps> = ({ user, onNaviga
         updatedAt: serverTimestamp(),
       });
       await apiUpdateRotationStrategy({ strategy: settings.rotationStrategy });
-      setNotice({ type: 'info', text: 'Global HireMe platform settings saved.' });
+      setNotice({ type: 'info', text: 'Global platform policies saved.' });
     } catch (err) {
       console.error('Failed to save settings:', err);
       setNotice({ type: 'error', text: err instanceof Error ? err.message : 'Unable to save platform settings.' });
@@ -272,7 +267,7 @@ export const SuperAdminPanel: React.FC<SuperAdminPanelProps> = ({ user, onNaviga
 
       setNotice({
         type: 'info',
-        text: `Super Admin purged ${deletedApps} CV(s) and ${deletedInterviews} mock interview(s) for "${job.title}".`,
+        text: `Purged ${deletedApps} CV(s) and ${deletedInterviews} mock interview(s) for "${job.title}".`,
       });
       await loadAllAdminData();
     } catch (err) {
@@ -282,18 +277,20 @@ export const SuperAdminPanel: React.FC<SuperAdminPanelProps> = ({ user, onNaviga
 
   if (!isAuthorized) {
     return (
-      <div className="min-h-screen bg-slate-50 flex items-center justify-center p-6">
-        <div className="max-w-md w-full bg-white border border-slate-200 rounded-xl p-8 text-center">
-          <h1 className="font-display text-xl font-bold text-slate-950">Super Admin Restricted</h1>
-          <p className="mt-2 text-sm text-slate-600">
+      <div className="min-h-screen bg-[#FAFAFA] flex items-center justify-center p-6">
+        <div className="max-w-md w-full bg-white border border-black/[0.07] rounded-xl p-8 text-center">
+          <h1 className="font-display text-xl font-semibold tracking-tight text-neutral-950">
+            Super Admin Restricted
+          </h1>
+          <p className="mt-2 text-sm text-neutral-600 leading-relaxed">
             This control panel is reserved strictly for the verified platform owner account.
           </p>
           <button
             type="button"
             onClick={() => onNavigate('/dashboard')}
-            className="mt-6 px-4 py-2 text-sm font-semibold text-white bg-slate-900 rounded-lg"
+            className="mt-6 px-4 py-2 text-sm font-medium text-white bg-neutral-950 rounded-lg hover:bg-neutral-800 transition-colors"
           >
-            Return to Dashboard
+            Return to Workspace
           </button>
         </div>
       </div>
@@ -301,230 +298,231 @@ export const SuperAdminPanel: React.FC<SuperAdminPanelProps> = ({ user, onNaviga
   }
 
   return (
-    <div className="min-h-screen bg-slate-50 text-slate-900">
-      <header className="sticky top-0 z-20 h-16 bg-white border-b border-slate-200 px-4 sm:px-6 lg:px-8 flex items-center justify-between gap-6">
-        <div className="flex items-center gap-3">
+    <div className="min-h-screen bg-[#FAFAFA] text-neutral-900">
+      <header className="sticky top-0 z-20 h-14 bg-white/90 backdrop-blur-md border-b border-black/[0.06] px-4 sm:px-6 lg:px-8 flex items-center justify-between gap-6">
+        <div className="flex items-center gap-3 text-[13px] min-w-0">
           <button
             type="button"
             onClick={() => onNavigate('/dashboard')}
-            className="inline-flex items-center gap-1.5 text-sm font-medium text-slate-600 hover:text-slate-950 whitespace-nowrap"
+            className="inline-flex items-center gap-1.5 font-medium text-neutral-500 hover:text-neutral-950 transition-colors whitespace-nowrap"
           >
-            <ArrowLeft className="w-4 h-4" />
-            <span>Dashboard</span>
+            <ArrowLeft className="w-3.5 h-3.5" />
+            <span>Workspace</span>
           </button>
-          <span className="text-slate-300">/</span>
-          <h1 className="font-display text-base font-bold text-slate-950 whitespace-nowrap">
-            HireMe Super Admin
+          <span className="text-neutral-300">/</span>
+          <h1 className="font-display font-semibold text-neutral-950 truncate">
+            Super Admin Console
           </h1>
         </div>
         <button
           type="button"
           onClick={() => void loadAllAdminData()}
-          className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-semibold text-slate-700 bg-slate-100 rounded-lg hover:bg-slate-200 whitespace-nowrap"
+          className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium text-neutral-700 hover:text-neutral-950 bg-white border border-black/[0.08] rounded-lg hover:bg-neutral-50 transition-colors whitespace-nowrap"
         >
           <RefreshCw className="w-3.5 h-3.5" />
           <span>Refresh</span>
         </button>
       </header>
 
-      <main className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 py-8 space-y-6">
+      <main className="max-w-6xl mx-auto px-4 sm:px-6 lg:px-8 py-8 space-y-8">
         {notice && (
           <div
-            className={`rounded-lg border px-4 py-3 flex items-center justify-between gap-4 text-sm ${
+            className={`rounded-lg border px-4 py-2.5 flex items-center justify-between gap-4 text-[13px] ${
               notice.type === 'error'
-                ? 'bg-red-50 border-red-200 text-red-800'
-                : 'bg-blue-50 border-blue-200 text-blue-900'
+                ? 'bg-red-50/80 border-red-200/80 text-red-800'
+                : 'bg-white border-black/[0.08] text-neutral-800'
             }`}
           >
             <span>{notice.text}</span>
-            <button type="button" onClick={() => setNotice(null)} className="text-xs font-semibold underline">
+            <button
+              type="button"
+              onClick={() => setNotice(null)}
+              className="text-xs font-medium text-neutral-500 hover:text-neutral-950 shrink-0"
+            >
               Dismiss
             </button>
           </div>
         )}
 
         {loading ? (
-          <div className="bg-white border border-slate-200 rounded-xl p-12 text-center">
-            <Loader2 className="w-6 h-6 animate-spin text-blue-700 mx-auto mb-3" />
-            <p className="text-sm text-slate-600">Loading platform governance & Python agent diagnostics...</p>
+          <div className="bg-white border border-black/[0.07] rounded-xl p-12 text-center">
+            <Loader2 className="w-5 h-5 animate-spin text-neutral-900 mx-auto mb-2.5" />
+            <p className="text-xs text-neutral-500">Loading platform governance and runtime metrics...</p>
           </div>
         ) : (
           <>
-            {/* Platform KPIs */}
-            <div className="grid grid-cols-2 lg:grid-cols-4 gap-4">
-              <div className="bg-white border border-slate-200 rounded-xl p-5">
-                <div className="flex items-center justify-between text-slate-500">
-                  <span className="text-xs font-medium">Registered Companies</span>
-                  <Users className="w-4 h-4" />
-                </div>
-                <p className="mt-2 font-mono text-2xl font-bold text-slate-950 tabular-nums">
+            {/* Unified Borderless Metric Strip */}
+            <div className="bg-white border border-black/[0.07] rounded-xl grid grid-cols-2 lg:grid-cols-4 divide-y lg:divide-y-0 lg:divide-x divide-black/[0.06]">
+              <div className="p-5">
+                <p className="text-xs font-medium text-neutral-500">Registered Companies</p>
+                <p className="mt-1.5 font-mono text-2xl font-semibold text-neutral-950 tabular-nums">
                   {usersList.length}
                 </p>
               </div>
-              <div className="bg-white border border-slate-200 rounded-xl p-5">
-                <div className="flex items-center justify-between text-slate-500">
-                  <span className="text-xs font-medium">Total Jobs</span>
-                  <Briefcase className="w-4 h-4" />
-                </div>
-                <p className="mt-2 font-mono text-2xl font-bold text-slate-950 tabular-nums">
+              <div className="p-5">
+                <p className="text-xs font-medium text-neutral-500">Total Jobs</p>
+                <p className="mt-1.5 font-mono text-2xl font-semibold text-neutral-950 tabular-nums">
                   {allJobs.length}
                 </p>
               </div>
-              <div className="bg-white border border-slate-200 rounded-xl p-5">
-                <div className="flex items-center justify-between text-slate-500">
-                  <span className="text-xs font-medium">API Key Pool Slots</span>
-                  <Server className="w-4 h-4" />
-                </div>
-                <p className="mt-2 font-mono text-2xl font-bold text-emerald-700 tabular-nums">
+              <div className="p-5">
+                <p className="text-xs font-medium text-neutral-500">Active Key Slots</p>
+                <p className="mt-1.5 font-mono text-2xl font-semibold text-emerald-700 tabular-nums">
                   {agentStatus?.keyRotation.activeSlots || 0} / {agentStatus?.keyRotation.totalConfiguredSlots || 0}
                 </p>
               </div>
-              <div className="bg-white border border-slate-200 rounded-xl p-5">
-                <div className="flex items-center justify-between text-slate-500">
-                  <span className="text-xs font-medium">Archived Hiring Cycles</span>
-                  <Clock className="w-4 h-4" />
-                </div>
-                <p className="mt-2 font-mono text-2xl font-bold text-slate-950 tabular-nums">
+              <div className="p-5">
+                <p className="text-xs font-medium text-neutral-500">Archived Cycles</p>
+                <p className="mt-1.5 font-mono text-2xl font-semibold text-neutral-950 tabular-nums">
                   {allHistories.length}
                 </p>
               </div>
             </div>
 
-            {/* Free AI API Key Rotation & Python Agents Console */}
-            <div className="grid grid-cols-1 lg:grid-cols-12 gap-6">
-              <div className="lg:col-span-7 bg-white border border-slate-200 rounded-xl p-6 space-y-5">
-                <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 pb-4 border-b border-slate-200">
+            {/* Key Rotation Pool + Python Runtime + Policies */}
+            <div className="grid grid-cols-1 lg:grid-cols-12 gap-6 items-start">
+              <div className="lg:col-span-7 bg-white border border-black/[0.07] rounded-xl overflow-hidden">
+                <div className="px-6 py-4 border-b border-black/[0.06] flex flex-col sm:flex-row sm:items-center justify-between gap-3">
                   <div>
-                    <h2 className="font-display text-base font-bold text-slate-950">
-                      Free AI API Key Rotation Pool (Server-Side)
+                    <h2 className="font-display text-sm font-semibold text-neutral-950">
+                      AI Key Rotation Pool
                     </h2>
-                    <p className="text-xs text-slate-500 mt-0.5">
-                      Keys stay strictly in server environment variables (GEMINI_API_KEY, GEMINI_API_KEY_2..5). Automatic 429 cooldown failover enabled.
+                    <p className="text-xs text-neutral-500 mt-0.5">
+                      Server-side slots (GEMINI_API_KEY..5) with automatic 429 cooldown failover
                     </p>
                   </div>
                   <button
                     type="button"
                     disabled={pinging}
                     onClick={() => void handleTestRotation()}
-                    className="px-3.5 py-2 text-xs font-semibold text-white bg-blue-700 rounded-lg hover:bg-blue-800 disabled:opacity-50 whitespace-nowrap shrink-0"
+                    className="px-3.5 py-1.5 text-xs font-medium text-white bg-neutral-950 rounded-lg hover:bg-neutral-800 disabled:opacity-50 transition-colors whitespace-nowrap shrink-0"
                   >
-                    {pinging ? 'Testing...' : 'Test Rotation Ping'}
+                    {pinging ? 'Testing...' : 'Test Ping'}
                   </button>
                 </div>
 
-                {pingResult && (
-                  <p className="text-xs font-mono bg-slate-50 border border-slate-200 rounded-lg px-3 py-2 text-slate-800">
-                    {pingResult}
-                  </p>
-                )}
+                <div className="p-6 space-y-5">
+                  {pingResult && (
+                    <p className="text-xs font-mono bg-neutral-50 border border-black/[0.06] rounded-lg px-3 py-2 text-neutral-800">
+                      {pingResult}
+                    </p>
+                  )}
 
-                <div className="flex flex-wrap items-center justify-between gap-3">
-                  <div className="flex items-center gap-1 p-1 bg-slate-100 rounded-lg">
-                    {(
-                      [
-                        ['round_robin', 'Round-Robin'],
-                        ['least_used', 'Least-Used'],
-                        ['failover', 'Failover'],
-                      ] as const
-                    ).map(([mode, label]) => (
-                      <button
-                        key={mode}
-                        type="button"
-                        onClick={() => void handleChangeStrategy(mode)}
-                        className={`px-3 py-1.5 text-xs font-semibold rounded-md transition-colors whitespace-nowrap ${
-                          agentStatus?.keyRotation.strategy === mode
-                            ? 'bg-white text-slate-950 shadow-xs'
-                            : 'text-slate-600 hover:text-slate-950'
-                        }`}
-                      >
-                        {label}
-                      </button>
-                    ))}
-                  </div>
-                  <button
-                    type="button"
-                    onClick={() => void handleResetCooldowns()}
-                    className="text-xs font-semibold text-slate-700 hover:text-slate-950 underline"
-                  >
-                    Reset Cooldowns
-                  </button>
-                </div>
-
-                <div className="overflow-x-auto">
-                  <table className="w-full text-left border-collapse text-xs">
-                    <thead>
-                      <tr className="border-b border-slate-200 text-slate-500">
-                        <th className="py-2.5 pr-3">Slot</th>
-                        <th className="py-2.5 px-3">Server Env Variable</th>
-                        <th className="py-2.5 px-3">Status</th>
-                        <th className="py-2.5 px-3 text-right">Requests / Errors</th>
-                        <th className="py-2.5 pl-3 text-right">Control</th>
-                      </tr>
-                    </thead>
-                    <tbody className="divide-y divide-slate-200">
-                      {(agentStatus?.keyRotation.slots || []).map((slot) => (
-                        <tr key={slot.slotId}>
-                          <td className="py-2.5 pr-3 font-mono font-semibold text-slate-900">
-                            {slot.slotId}
-                          </td>
-                          <td className="py-2.5 px-3 font-mono text-slate-700">{slot.envVarName}</td>
-                          <td className="py-2.5 px-3 font-semibold">
-                            <span
-                              className={
-                                slot.status === 'active'
-                                  ? 'text-emerald-700'
-                                  : slot.status === 'cooldown'
-                                    ? 'text-amber-700'
-                                    : 'text-slate-400'
-                              }
-                            >
-                              {slot.status === 'cooldown'
-                                ? `Cooldown (${slot.cooldownRemainingSec}s)`
-                                : slot.status}
-                            </span>
-                          </td>
-                          <td className="py-2.5 px-3 text-right font-mono tabular-nums">
-                            {slot.requestsHandled} / {slot.errorCount}
-                          </td>
-                          <td className="py-2.5 pl-3 text-right">
-                            <button
-                              type="button"
-                              onClick={() => void handleToggleSlot(slot.slotId, slot.status !== 'disabled')}
-                              className="font-semibold text-blue-700 hover:underline"
-                            >
-                              {slot.status === 'disabled' ? 'Enable' : 'Disable'}
-                            </button>
-                          </td>
-                        </tr>
+                  <div className="flex flex-wrap items-center justify-between gap-3">
+                    <div className="inline-flex items-center p-0.5 bg-neutral-100 rounded-lg">
+                      {(
+                        [
+                          ['round_robin', 'Round-Robin'],
+                          ['least_used', 'Least-Used'],
+                          ['failover', 'Failover'],
+                        ] as const
+                      ).map(([mode, label]) => (
+                        <button
+                          key={mode}
+                          type="button"
+                          onClick={() => void handleChangeStrategy(mode)}
+                          className={`px-3 py-1 text-xs font-medium rounded-md transition-colors whitespace-nowrap ${
+                            agentStatus?.keyRotation.strategy === mode
+                              ? 'bg-white text-neutral-950 shadow-2xs'
+                              : 'text-neutral-500 hover:text-neutral-950'
+                          }`}
+                        >
+                          {label}
+                        </button>
                       ))}
-                    </tbody>
-                  </table>
-                </div>
+                    </div>
+                    <button
+                      type="button"
+                      onClick={() => void handleResetCooldowns()}
+                      className="text-xs font-medium text-neutral-500 hover:text-neutral-950 transition-colors"
+                    >
+                      Reset Cooldowns
+                    </button>
+                  </div>
 
-                <p className="text-xs text-slate-500">
-                  Tip: Add GEMINI_API_KEY_2 through GEMINI_API_KEY_5 in AI Studio Settings &gt; Secrets to expand free-tier rotation capacity automatically.
-                </p>
+                  <div className="overflow-x-auto">
+                    <table className="w-full text-left border-collapse text-xs">
+                      <thead>
+                        <tr className="border-b border-black/[0.06] text-neutral-400 font-medium">
+                          <th className="py-2 pr-3">Slot</th>
+                          <th className="py-2 px-3">Env Variable</th>
+                          <th className="py-2 px-3">Status</th>
+                          <th className="py-2 px-3 text-right">Req / Err</th>
+                          <th className="py-2 pl-3 text-right">Action</th>
+                        </tr>
+                      </thead>
+                      <tbody className="divide-y divide-black/[0.05]">
+                        {(agentStatus?.keyRotation.slots || []).map((slot) => (
+                          <tr key={slot.slotId} className="hover:bg-neutral-50/60 transition-colors">
+                            <td className="py-2.5 pr-3 font-mono font-medium text-neutral-900">
+                              {slot.slotId}
+                            </td>
+                            <td className="py-2.5 px-3 font-mono text-neutral-600">{slot.envVarName}</td>
+                            <td className="py-2.5 px-3">
+                              <span
+                                className={`inline-flex items-center gap-1.5 font-medium ${
+                                  slot.status === 'active'
+                                    ? 'text-emerald-700'
+                                    : slot.status === 'cooldown'
+                                      ? 'text-amber-700'
+                                      : 'text-neutral-400'
+                                }`}
+                              >
+                                <span
+                                  className={`w-1.5 h-1.5 rounded-full ${
+                                    slot.status === 'active'
+                                      ? 'bg-emerald-600'
+                                      : slot.status === 'cooldown'
+                                        ? 'bg-amber-500'
+                                        : 'bg-neutral-300'
+                                  }`}
+                                />
+                                <span>
+                                  {slot.status === 'cooldown'
+                                    ? `Cooldown (${slot.cooldownRemainingSec}s)`
+                                    : slot.status}
+                                </span>
+                              </span>
+                            </td>
+                            <td className="py-2.5 px-3 text-right font-mono tabular-nums text-neutral-700">
+                              {slot.requestsHandled} / {slot.errorCount}
+                            </td>
+                            <td className="py-2.5 pl-3 text-right">
+                              <button
+                                type="button"
+                                onClick={() => void handleToggleSlot(slot.slotId, slot.status !== 'disabled')}
+                                className="font-medium text-neutral-500 hover:text-neutral-950 transition-colors"
+                              >
+                                {slot.status === 'disabled' ? 'Enable' : 'Disable'}
+                              </button>
+                            </td>
+                          </tr>
+                        ))}
+                      </tbody>
+                    </table>
+                  </div>
+                </div>
               </div>
 
-              {/* Python 3.11 Backend Agents Health + Platform Settings */}
+              {/* Right Column: Python Agents & Policies */}
               <div className="lg:col-span-5 space-y-6">
-                <div className="bg-white border border-slate-200 rounded-xl p-6 space-y-4">
-                  <div className="flex items-center justify-between">
-                    <h2 className="font-display text-base font-bold text-slate-950">
-                      Python Backend Agents
+                <div className="bg-white border border-black/[0.07] rounded-xl overflow-hidden">
+                  <div className="px-6 py-4 border-b border-black/[0.06] flex items-center justify-between">
+                    <h2 className="font-display text-sm font-semibold text-neutral-950">
+                      Python Agents
                     </h2>
-                    <span className="font-mono text-xs text-emerald-700 font-semibold">
+                    <span className="font-mono text-xs text-neutral-500">
                       {agentStatus?.pythonRuntime || 'Python 3.11'}
                     </span>
                   </div>
-                  <div className="divide-y divide-slate-200 text-xs">
+                  <div className="divide-y divide-black/[0.05] text-xs px-6">
                     {(agentStatus?.agents || []).map((name) => {
                       const stats = agentStatus?.agentTelemetry?.[name];
                       return (
-                        <div key={name} className="py-2.5 flex items-center justify-between gap-4">
-                          <span className="font-mono text-slate-900">{name}.py</span>
-                          <span className="font-mono text-slate-600 tabular-nums">
-                            {stats?.calls || 0} runs
+                        <div key={name} className="py-3 flex items-center justify-between gap-4">
+                          <span className="font-mono text-neutral-800">{name}.py</span>
+                          <span className="font-mono text-neutral-500 tabular-nums">
+                            {stats?.calls || 0} calls
                           </span>
                         </div>
                       );
@@ -534,19 +532,16 @@ export const SuperAdminPanel: React.FC<SuperAdminPanelProps> = ({ user, onNaviga
 
                 <form
                   onSubmit={handleSaveGlobalSettings}
-                  className="bg-white border border-slate-200 rounded-xl p-6 space-y-4"
+                  className="bg-white border border-black/[0.07] rounded-xl p-6 space-y-4"
                 >
-                  <div className="flex items-center gap-2">
-                    <ShieldCheck className="w-4 h-4 text-blue-700" />
-                    <h2 className="font-display text-base font-bold text-slate-950">
-                      Retention & Free-Tier Policies
-                    </h2>
-                  </div>
+                  <h2 className="font-display text-sm font-semibold text-neutral-950">
+                    Platform Policies
+                  </h2>
 
                   <div className="grid grid-cols-2 gap-3">
                     <div>
-                      <label className="block text-xs font-medium text-slate-700 mb-1">
-                        Auto-Purge Window (Hours)
+                      <label className="block text-xs font-medium text-neutral-600 mb-1.5">
+                        Auto-Purge (Hours)
                       </label>
                       <input
                         type="number"
@@ -556,12 +551,12 @@ export const SuperAdminPanel: React.FC<SuperAdminPanelProps> = ({ user, onNaviga
                         onChange={(e) =>
                           setSettings({ ...settings, retentionHours: Number(e.target.value) || 24 })
                         }
-                        className="w-full rounded-lg border border-slate-300 px-3 py-2 text-sm font-mono tabular-nums"
+                        className="saas-input font-mono tabular-nums"
                       />
                     </div>
                     <div>
-                      <label className="block text-xs font-medium text-slate-700 mb-1">
-                        Max CVs per Free Job
+                      <label className="block text-xs font-medium text-neutral-600 mb-1.5">
+                        Max CVs / Job
                       </label>
                       <input
                         type="number"
@@ -571,77 +566,91 @@ export const SuperAdminPanel: React.FC<SuperAdminPanelProps> = ({ user, onNaviga
                         onChange={(e) =>
                           setSettings({ ...settings, maxAppsPerJob: Number(e.target.value) || 100 })
                         }
-                        className="w-full rounded-lg border border-slate-300 px-3 py-2 text-sm font-mono tabular-nums"
+                        className="saas-input font-mono tabular-nums"
                       />
                     </div>
                   </div>
 
-                  <label className="flex items-center gap-2 text-xs font-medium text-slate-700 cursor-pointer">
+                  <label className="flex items-center gap-2.5 text-xs text-neutral-700 cursor-pointer pt-1">
                     <input
                       type="checkbox"
                       checked={settings.allowPublicSignups}
                       onChange={(e) =>
                         setSettings({ ...settings, allowPublicSignups: e.target.checked })
                       }
-                      className="rounded border-slate-300"
+                      className="rounded border-neutral-300 text-neutral-900 focus:ring-neutral-900"
                     />
-                    <span>Allow new companies to onboard with Google Sign-In</span>
+                    <span>Allow new company onboarding via Google Sign-In</span>
                   </label>
 
                   <button
                     type="submit"
                     disabled={savingSettings}
-                    className="w-full py-2 px-4 text-xs font-semibold text-white bg-slate-900 rounded-lg hover:bg-slate-800 disabled:opacity-50"
+                    className="w-full py-2 px-4 text-xs font-medium text-white bg-neutral-950 rounded-lg hover:bg-neutral-800 disabled:opacity-50 transition-colors"
                   >
-                    {savingSettings ? 'Saving...' : 'Save Platform Policies'}
+                    {savingSettings ? 'Saving...' : 'Save Policies'}
                   </button>
                 </form>
               </div>
             </div>
 
-            {/* Companies & Global Jobs Governance */}
+            {/* Companies & Global Jobs Directories */}
             <div className="grid grid-cols-1 lg:grid-cols-2 gap-6">
-              <div className="bg-white border border-slate-200 rounded-xl overflow-hidden">
-                <div className="px-6 py-4 border-b border-slate-200">
-                  <h2 className="font-display text-base font-bold text-slate-950">
+              <div className="bg-white border border-black/[0.07] rounded-xl overflow-hidden">
+                <div className="px-6 py-4 border-b border-black/[0.06] flex items-center justify-between">
+                  <h2 className="font-display text-sm font-semibold text-neutral-950">
                     Companies Directory
                   </h2>
+                  <span className="font-mono text-xs text-neutral-400 tabular-nums">
+                    {usersList.length}
+                  </span>
                 </div>
-                <div className="divide-y divide-slate-200 text-xs">
+                <div className="divide-y divide-black/[0.05] text-xs">
                   {usersList.map((u) => (
-                    <div key={u.uid} className="px-6 py-3.5 flex items-center justify-between gap-4">
+                    <div
+                      key={u.uid}
+                      className="group px-6 py-3.5 flex items-center justify-between gap-4 hover:bg-neutral-50/70 transition-colors"
+                    >
                       <div className="min-w-0">
-                        <p className="font-semibold text-slate-950 text-sm truncate">{u.companyName}</p>
-                        <p className="text-slate-500 truncate">
+                        <p className="font-medium text-neutral-950 text-[13px] truncate">{u.companyName}</p>
+                        <p className="text-neutral-500 truncate mt-0.5">
                           {u.displayName} · {u.email}
                         </p>
                       </div>
                       <button
                         type="button"
                         onClick={() => void handleToggleUserStatus(u)}
-                        className={`font-semibold whitespace-nowrap shrink-0 ${
-                          u.status === 'active' ? 'text-emerald-700 hover:underline' : 'text-red-700 hover:underline'
+                        className={`font-medium whitespace-nowrap shrink-0 transition-colors ${
+                          u.status === 'active'
+                            ? 'text-neutral-500 hover:text-red-600'
+                            : 'text-red-600 hover:text-emerald-700'
                         }`}
                       >
-                        {u.status === 'active' ? 'Active (Suspend)' : 'Suspended (Activate)'}
+                        {u.status === 'active' ? 'Suspend' : 'Suspended · Activate'}
                       </button>
                     </div>
                   ))}
                 </div>
               </div>
 
-              <div className="bg-white border border-slate-200 rounded-xl overflow-hidden">
-                <div className="px-6 py-4 border-b border-slate-200">
-                  <h2 className="font-display text-base font-bold text-slate-950">
-                    All Platform Jobs
+              <div className="bg-white border border-black/[0.07] rounded-xl overflow-hidden">
+                <div className="px-6 py-4 border-b border-black/[0.06] flex items-center justify-between">
+                  <h2 className="font-display text-sm font-semibold text-neutral-950">
+                    Platform Jobs
                   </h2>
+                  <span className="font-mono text-xs text-neutral-400 tabular-nums">
+                    {allJobs.length}
+                  </span>
                 </div>
-                <div className="divide-y divide-slate-200 text-xs">
+                <div className="divide-y divide-black/[0.05] text-xs">
                   {allJobs.slice(0, 12).map((job) => (
-                    <div key={job.id} className="px-6 py-3.5 flex items-center justify-between gap-4">
+                    <div
+                      key={job.id}
+                      className="group px-6 py-3.5 flex items-center justify-between gap-4 hover:bg-neutral-50/70 transition-colors"
+                    >
                       <div className="min-w-0">
-                        <p className="font-semibold text-slate-950 text-sm truncate">{job.title}</p>
-                        <p className="text-slate-500 truncate">
+                        <p className="font-medium text-neutral-950 text-[13px] truncate">{job.title}</p>
+                        <p className="text-neutral-500 truncate mt-0.5">
                           {job.companyName} · {job.status}
                         </p>
                       </div>
@@ -649,7 +658,7 @@ export const SuperAdminPanel: React.FC<SuperAdminPanelProps> = ({ user, onNaviga
                         <button
                           type="button"
                           onClick={() => void handleAdminPurgeJob(job)}
-                          className="inline-flex items-center gap-1 font-semibold text-red-700 hover:underline shrink-0"
+                          className="inline-flex items-center gap-1 font-medium text-neutral-400 group-hover:text-red-600 transition-colors shrink-0"
                         >
                           <Trash2 className="w-3.5 h-3.5" />
                           <span>Force Purge</span>
@@ -658,7 +667,7 @@ export const SuperAdminPanel: React.FC<SuperAdminPanelProps> = ({ user, onNaviga
                     </div>
                   ))}
                   {allJobs.length === 0 && (
-                    <p className="p-6 text-slate-500 text-center">No jobs published yet.</p>
+                    <p className="p-8 text-neutral-500 text-center">No jobs published yet.</p>
                   )}
                 </div>
               </div>
