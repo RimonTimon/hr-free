@@ -1,0 +1,170 @@
+import type { Timestamp } from 'firebase/firestore';
+
+export type LanguageCode = 'en' | 'bn';
+
+export interface UserProfile {
+  uid: string;
+  displayName: string;
+  email: string;
+  companyName: string;
+  role: 'company' | 'super_admin';
+  status: 'active' | 'suspended';
+  createdAt: Timestamp;
+  updatedAt: Timestamp;
+}
+
+export interface JobPost {
+  id: string;
+  companyId: string;
+  companyName: string;
+  title: string;
+  department: string;
+  location: string;
+  employmentType: string;
+  experienceLevel: string;
+  salaryRange: string;
+  summary: string;
+  responsibilities: string[];
+  requiredSkills: string[];
+  qualifications: string[];
+  facebookPost: string;
+  language: LanguageCode;
+  status: 'draft' | 'published' | 'completed' | 'purged';
+  completedAt?: Timestamp | null;
+  purgeAfterAt?: Timestamp | null;
+  createdAt: Timestamp;
+  updatedAt: Timestamp;
+}
+
+export interface CandidateApplication {
+  id: string;
+  jobId: string;
+  companyId: string;
+  fullName: string;
+  email: string;
+  phone: string;
+  yearsExperience: number;
+  education: string;
+  skills: string[];
+  summary: string;
+  cvText: string;
+  cvFileName: string;
+  status: 'submitted' | 'shortlisted' | 'interview_sent' | 'invited_main' | 'rejected';
+  aiScore: number;
+  skillMatchScore: number;
+  responsibilityMatchScore: number;
+  aiRank: number;
+  matchedSkills: string[];
+  missingSkills: string[];
+  aiReasoning: string;
+  interviewId: string;
+  mockScore: number;
+  integrityScore: number;
+  createdAt: Timestamp;
+  updatedAt: Timestamp;
+}
+
+export interface InterviewQuestion {
+  id: string;
+  category: string;
+  question: string;
+  rubric: string;
+  timeLimitSec: number;
+}
+
+export interface InterviewAnswer {
+  questionId: string;
+  answerText: string;
+  secondsSpent: number;
+}
+
+export interface SecurityTelemetry {
+  tabSwitches: number;
+  focusLosses: number;
+  pasteAttempts: number;
+  fullscreenExits: number;
+  totalDurationSec: number;
+  userAgentSummary?: string;
+}
+
+export interface InterviewAIReport {
+  overallScore: number;
+  technicalScore: number;
+  communicationScore: number;
+  integrityScore: number;
+  riskLevel: 'Low Risk' | 'Moderate Risk' | 'High Risk';
+  securityFlags: string[];
+  verdict: 'Strong Hire' | 'Recommended' | 'Not Recommended' | 'Flagged for Review';
+  summary: string;
+  strengths: string[];
+  concerns: string[];
+  questionBreakdown: Array<{
+    questionId: string;
+    score: number;
+    feedback: string;
+  }>;
+}
+
+export interface MockInterviewSession {
+  id: string;
+  jobId: string;
+  companyId: string;
+  applicationId: string;
+  candidateFirstName: string;
+  jobTitle: string;
+  companyName: string;
+  accessMode: 'token_link';
+  status: 'pending' | 'in_progress' | 'submitted' | 'evaluated';
+  questions: InterviewQuestion[];
+  answers: InterviewAnswer[];
+  securityTelemetry: SecurityTelemetry;
+  aiReport?: InterviewAIReport | null;
+  startedAt?: Timestamp | null;
+  submittedAt?: Timestamp | null;
+  createdAt: Timestamp;
+  updatedAt: Timestamp;
+}
+
+export interface HiringHistoryRecord {
+  id: string;
+  jobId: string;
+  companyId: string;
+  jobTitle: string;
+  companyName: string;
+  department: string;
+  totalApplicants: number;
+  shortlistedCount: number;
+  interviewedCount: number;
+  invitedTopCount: number;
+  invitedCandidateNames: string[];
+  retentionHours: number;
+  retentionStatus: 'scheduled_24h' | 'purged';
+  completedAt: Timestamp;
+  purgeAfterAt: Timestamp;
+  purgedAt?: Timestamp | null;
+  createdAt: Timestamp;
+}
+
+export interface EmailDispatchRecord {
+  id: string;
+  jobId: string;
+  companyId: string;
+  jobTitle: string;
+  topN: number;
+  interviewDate: string;
+  interviewTime: string;
+  meetingLink: string;
+  recipientCount: number;
+  deliveryMode: 'smtp' | 'queued_ready';
+  createdAt: Timestamp;
+}
+
+export interface SystemSettings {
+  retentionHours: number;
+  maxAppsPerJob: number;
+  rotationStrategy: 'round_robin' | 'least_used' | 'failover';
+  allowPublicSignups: boolean;
+  updatedAt: Timestamp;
+}
+
+export const SUPER_ADMIN_EMAIL = 'mdrimon01889@gmail.com';

@@ -1,0 +1,225 @@
+{
+  "entities": {
+    "User": {
+      "title": "User",
+      "description": "Company recruiter or Super Admin profile stored in Firestore",
+      "type": "object",
+      "properties": {
+        "uid": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "displayName": { "type": "string", "maxLength": 120 },
+        "email": { "type": "string", "format": "email", "maxLength": 140 },
+        "companyName": { "type": "string", "maxLength": 120 },
+        "role": { "type": "string", "enum": ["company", "super_admin"] },
+        "status": { "type": "string", "enum": ["active", "suspended"] },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["uid", "displayName", "email", "companyName", "role", "status", "createdAt", "updatedAt"]
+    },
+    "Admin": {
+      "title": "Admin",
+      "description": "Super Admin role lookup document",
+      "type": "object",
+      "properties": {
+        "uid": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "email": { "type": "string", "format": "email", "maxLength": 140 },
+        "grantedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["uid", "email", "grantedAt"]
+    },
+    "Job": {
+      "title": "Job",
+      "description": "AI-generated job post shared on Facebook with public CV drop link and 24-hour auto-purge lifecycle",
+      "type": "object",
+      "properties": {
+        "companyId": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "companyName": { "type": "string", "maxLength": 120 },
+        "title": { "type": "string", "maxLength": 140 },
+        "department": { "type": "string", "maxLength": 80 },
+        "location": { "type": "string", "maxLength": 120 },
+        "employmentType": { "type": "string", "maxLength": 40 },
+        "experienceLevel": { "type": "string", "maxLength": 60 },
+        "salaryRange": { "type": "string", "maxLength": 80 },
+        "summary": { "type": "string", "maxLength": 1500 },
+        "responsibilities": { "type": "array", "description": "Up to 12 job responsibilities" },
+        "requiredSkills": { "type": "array", "description": "Up to 15 required skills" },
+        "qualifications": { "type": "array", "description": "Up to 10 qualifications" },
+        "facebookPost": { "type": "string", "maxLength": 3000 },
+        "language": { "type": "string", "enum": ["en", "bn"] },
+        "status": { "type": "string", "enum": ["draft", "published", "completed", "purged"] },
+        "completedAt": { "type": "string", "format": "date-time" },
+        "purgeAfterAt": { "type": "string", "format": "date-time" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": [
+        "companyId", "companyName", "title", "department", "location",
+        "employmentType", "experienceLevel", "salaryRange", "summary",
+        "responsibilities", "requiredSkills", "qualifications",
+        "facebookPost", "language", "status", "createdAt", "updatedAt"
+      ]
+    },
+    "Application": {
+      "title": "Application",
+      "description": "Candidate CV submission and AI screening ranking under a job",
+      "type": "object",
+      "properties": {
+        "jobId": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "companyId": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "fullName": { "type": "string", "maxLength": 120 },
+        "email": { "type": "string", "format": "email", "maxLength": 140 },
+        "phone": { "type": "string", "maxLength": 40 },
+        "yearsExperience": { "type": "number" },
+        "education": { "type": "string", "maxLength": 240 },
+        "skills": { "type": "array" },
+        "summary": { "type": "string", "maxLength": 1000 },
+        "cvText": { "type": "string", "maxLength": 12000 },
+        "cvFileName": { "type": "string", "maxLength": 140 },
+        "status": { "type": "string", "enum": ["submitted", "shortlisted", "interview_sent", "invited_main", "rejected"] },
+        "aiScore": { "type": "number" },
+        "skillMatchScore": { "type": "number" },
+        "responsibilityMatchScore": { "type": "number" },
+        "aiRank": { "type": "number" },
+        "matchedSkills": { "type": "array" },
+        "missingSkills": { "type": "array" },
+        "aiReasoning": { "type": "string", "maxLength": 800 },
+        "interviewId": { "type": "string", "maxLength": 128 },
+        "mockScore": { "type": "number" },
+        "integrityScore": { "type": "number" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": [
+        "jobId", "companyId", "fullName", "email", "phone",
+        "yearsExperience", "education", "skills", "summary",
+        "cvText", "cvFileName", "status", "aiScore",
+        "skillMatchScore", "responsibilityMatchScore", "aiRank",
+        "matchedSkills", "missingSkills", "aiReasoning",
+        "interviewId", "mockScore", "integrityScore", "createdAt", "updatedAt"
+      ]
+    },
+    "Interview": {
+      "title": "Interview",
+      "description": "Dedicated token-gated AI Mock Interview session and proctoring security report",
+      "type": "object",
+      "properties": {
+        "jobId": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "companyId": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "applicationId": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "candidateFirstName": { "type": "string", "maxLength": 80 },
+        "jobTitle": { "type": "string", "maxLength": 140 },
+        "companyName": { "type": "string", "maxLength": 120 },
+        "accessMode": { "type": "string", "enum": ["token_link"] },
+        "status": { "type": "string", "enum": ["pending", "in_progress", "submitted", "evaluated"] },
+        "questions": { "type": "array" },
+        "answers": { "type": "array" },
+        "securityTelemetry": { "type": "object" },
+        "aiReport": { "type": "object" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": [
+        "jobId", "companyId", "applicationId", "candidateFirstName",
+        "jobTitle", "companyName", "accessMode", "status",
+        "questions", "answers", "securityTelemetry", "createdAt", "updatedAt"
+      ]
+    },
+    "HiringHistory": {
+      "title": "HiringHistory",
+      "description": "Compact permanent summary retained after 24-hour CV and interview data purge",
+      "type": "object",
+      "properties": {
+        "jobId": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "companyId": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "jobTitle": { "type": "string", "maxLength": 140 },
+        "companyName": { "type": "string", "maxLength": 120 },
+        "department": { "type": "string", "maxLength": 80 },
+        "totalApplicants": { "type": "number" },
+        "shortlistedCount": { "type": "number" },
+        "interviewedCount": { "type": "number" },
+        "invitedTopCount": { "type": "number" },
+        "invitedCandidateNames": { "type": "array" },
+        "retentionHours": { "type": "number" },
+        "retentionStatus": { "type": "string", "enum": ["scheduled_24h", "purged"] },
+        "completedAt": { "type": "string", "format": "date-time" },
+        "purgeAfterAt": { "type": "string", "format": "date-time" },
+        "purgedAt": { "type": "string", "format": "date-time" },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": [
+        "jobId", "companyId", "jobTitle", "companyName", "department",
+        "totalApplicants", "shortlistedCount", "interviewedCount", "invitedTopCount",
+        "invitedCandidateNames", "retentionHours", "retentionStatus",
+        "completedAt", "purgeAfterAt", "createdAt"
+      ]
+    },
+    "EmailDispatch": {
+      "title": "EmailDispatch",
+      "description": "Audit log of Top-N main interview invitations dispatched by a company",
+      "type": "object",
+      "properties": {
+        "jobId": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "companyId": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "jobTitle": { "type": "string", "maxLength": 140 },
+        "topN": { "type": "number" },
+        "interviewDate": { "type": "string", "maxLength": 60 },
+        "interviewTime": { "type": "string", "maxLength": 60 },
+        "meetingLink": { "type": "string", "maxLength": 300 },
+        "recipientCount": { "type": "number" },
+        "deliveryMode": { "type": "string", "enum": ["smtp", "queued_ready"] },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": [
+        "jobId", "companyId", "jobTitle", "topN", "interviewDate",
+        "interviewTime", "meetingLink", "recipientCount", "deliveryMode", "createdAt"
+      ]
+    },
+    "SystemSettings": {
+      "title": "SystemSettings",
+      "description": "Global Super Admin platform controls",
+      "type": "object",
+      "properties": {
+        "retentionHours": { "type": "number" },
+        "maxAppsPerJob": { "type": "number" },
+        "rotationStrategy": { "type": "string", "enum": ["round_robin", "least_used", "failover"] },
+        "allowPublicSignups": { "type": "boolean" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["retentionHours", "maxAppsPerJob", "rotationStrategy", "allowPublicSignups", "updatedAt"]
+    }
+  },
+  "firestore": {
+    "/users/{userId}": {
+      "schema": { "$ref": "#/entities/User" },
+      "description": "Company recruiter and super admin user profiles (PII restricted to owner/admin)"
+    },
+    "/admins/{userId}": {
+      "schema": { "$ref": "#/entities/Admin" },
+      "description": "Trusted Super Admin registry"
+    },
+    "/jobs/{jobId}": {
+      "schema": { "$ref": "#/entities/Job" },
+      "description": "AI-generated job postings and hiring lifecycle metadata"
+    },
+    "/jobs/{jobId}/applications/{appId}": {
+      "schema": { "$ref": "#/entities/Application" },
+      "description": "Candidate CV drops and AI ranking evaluations (PII restricted to job owner/admin)"
+    },
+    "/interviews/{interviewId}": {
+      "schema": { "$ref": "#/entities/Interview" },
+      "description": "Token-gated AI mock interview exam sessions and security reports"
+    },
+    "/hiring_histories/{historyId}": {
+      "schema": { "$ref": "#/entities/HiringHistory" },
+      "description": "Permanent compact hiring summaries retained after 24-hour CV purge"
+    },
+    "/email_dispatches/{dispatchId}": {
+      "schema": { "$ref": "#/entities/EmailDispatch" },
+      "description": "Immutable audit log of Top-N main interview invitation batches"
+    },
+    "/system_settings/{settingId}": {
+      "schema": { "$ref": "#/entities/SystemSettings" },
+      "description": "Global platform configuration managed by Super Admin"
+    }
+  }
+}

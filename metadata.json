@@ -1,0 +1,6 @@
+{
+  "name": "HireMe — AI Hiring & Recruitment SaaS",
+  "description": "AI-powered hiring SaaS with automated job post generation, Facebook sharing, CV drop portal, AI candidate ranking, proctored mock interviews, Top-N email dispatch, and 24-hour auto-cleanup.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}

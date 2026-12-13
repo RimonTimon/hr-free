@@ -1,0 +1,60 @@
+"""CLI Runner for HireMe Python Backend Agents.
+
+Invoked safely from Node.js/Express via spawn('python3', ['python_agents/runner.py', '<action>'])
+with JSON stdin/stdout IPC. Never uses shell interpolation.
+"""
+
+from __future__ import annotations
+
+import json
+import sys
+from typing import Any, Callable
+
+from document_parser import parse_document
+from job_post_agent import build_job_prompt, finalize_job_post
+from cv_screening_agent import compute_baseline_match, merge_and_rank
+from mock_interview_agent import evaluate_security, synthesize_report
+from retention_cleanup_agent import build_retention_plan
+
+ACTIONS: dict[str, Callable[[dict[str, Any]], dict[str, Any]]] = {
+    "health": lambda _payload: {
+        "ok": True,
+        "runtime": f"Python {sys.version_info.major}.{sys.version_info.minor}.{sys.version_info.micro}",
+        "agents": [
+            "document_parser",
+            "job_post_agent",
+            "cv_screening_agent",
+            "mock_interview_agent",
+            "retention_cleanup_agent",
+        ],
+    },
+    "parse_document": parse_document,
+    "build_job_prompt": build_job_prompt,
+    "finalize_job_post": finalize_job_post,
+    "compute_baseline_match": compute_baseline_match,
+    "merge_and_rank": merge_and_rank,
+    "evaluate_security": evaluate_security,
+    "synthesize_report": synthesize_report,
+    "build_retention_plan": build_retention_plan,
+}
+
+
+def main() -> None:
+    if len(sys.argv) < 2:
+        sys.stdout.write(json.dumps({"error": "Missing action argument"}))
+        sys.exit(1)
+
+    action = sys.argv[1].strip()
+    handler = ACTIONS.get(action)
+    if handler is None:
+        sys.stdout.write(json.dumps({"error": f"Unknown agent action: {action}"}))
+        sys.exit(1)
+
+    raw_input = sys.stdin.read().strip()
+    payload: dict[str, Any] = json.loads(raw_input) if raw_input else {}
+    result = handler(payload)
+    sys.stdout.write(json.dumps(result, ensure_ascii=False))
+
+
+if __name__ == "__main__":
+    main()

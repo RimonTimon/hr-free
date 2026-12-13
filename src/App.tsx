@@ -1,0 +1,187 @@
+import { useCallback, useEffect, useState } from 'react';
+import { onAuthStateChanged, type User } from 'firebase/auth';
+import { doc, getDoc, serverTimestamp, setDoc } from 'firebase/firestore';
+import { Loader2 } from 'lucide-react';
+import {
+  auth,
+  db,
+  handleFirestoreError,
+  OperationType,
+  signInWithGoogle,
+  signOutUser,
+} from './lib/firebase';
+import { ErrorBoundary } from './components/ErrorBoundary';
+import { LandingPage } from './components/LandingPage';
+import { CompanyDashboard } from './components/CompanyDashboard';
+import { PublicJobApplyPage } from './components/PublicJobApplyPage';
+import { MockInterviewExamPage } from './components/MockInterviewExamPage';
+import { SuperAdminPanel } from './components/SuperAdminPanel';
+import type { UserProfile } from './types';
+
+function AppShell() {
+  const [pathname, setPathname] = useState<string>(() => window.location.pathname || '/');
+  const [user, setUser] = useState<User | null>(null);
+  const [profile, setProfile] = useState<UserProfile | null>(null);
+  const [authReady, setAuthReady] = useState(false);
+
+  const navigate = useCallback((nextPath: string) => {
+    if (window.location.pathname !== nextPath) {
+      window.history.pushState({}, '', nextPath);
+    }
+    setPathname(nextPath);
+    window.scrollTo({ top: 0, behavior: 'auto' });
+  }, []);
+
+  useEffect(() => {
+    const onPop = () => setPathname(window.location.pathname || '/');
+    window.addEventListener('popstate', onPop);
+    return () => window.removeEventListener('popstate', onPop);
+  }, []);
+
+  // Auth Readiness Gate + Automatic User Profile Bootstrap
+  useEffect(() => {
+    const unsubscribe = onAuthStateChanged(auth, async (firebaseUser) => {
+      setUser(firebaseUser);
+      if (firebaseUser) {
+        try {
+          const userRef = doc(db, 'users', firebaseUser.uid);
+          const snap = await getDoc(userRef);
+          if (snap.exists()) {
+            setProfile(snap.data() as UserProfile);
+          } else if (firebaseUser.emailVerified && firebaseUser.email) {
+            const displayName = (firebaseUser.displayName || 'Recruiter').slice(0, 120);
+            const defaultCompany = `${displayName.split(' ')[0]} Recruiting`.slice(0, 120);
+            const newProfilePayload = {
+              uid: firebaseUser.uid,
+              displayName,
+              email: firebaseUser.email.slice(0, 140),
+              companyName: defaultCompany,
+              role: 'company' as const,
+              status: 'active' as const,
+              createdAt: serverTimestamp(),
+              updatedAt: serverTimestamp(),
+            };
+            await setDoc(userRef, newProfilePayload);
+            const createdSnap = await getDoc(userRef);
+            if (createdSnap.exists()) {
+              setProfile(createdSnap.data() as UserProfile);
+            }
+          }
+        } catch (err) {
+          handleFirestoreError(err, OperationType.GET, `users/${firebaseUser.uid}`);
+        }
+      } else {
+        setProfile(null);
+      }
+      setAuthReady(true);
+    });
+    return unsubscribe;
+  }, []);
+
+  const handleSignIn = async () => {
+    await signInWithGoogle();
+  };
+
+  const handleSignOut = async () => {
+    await signOutUser();
+    navigate('/');
+  };
+
+  // Public Candidate CV Drop Portal (/apply/:jobId) — no auth required
+  const applyMatch = pathname.match(/^\/apply\/([a-zA-Z0-9_-]+)\/?$/);
+  if (applyMatch) {
+    return <PublicJobApplyPage jobId={applyMatch[1]} onNavigate={navigate} />;
+  }
+
+  // Dedicated Token-Gated Mock Interview Exam Room (/interview/:interviewId) — no auth required
+  const interviewMatch = pathname.match(/^\/interview\/([a-zA-Z0-9_-]+)\/?$/);
+  if (interviewMatch) {
+    return <MockInterviewExamPage interviewId={interviewMatch[1]} onNavigate={navigate} />;
+  }
+
+  if (!authReady) {
+    return (
+      <div className="min-h-screen bg-slate-50 flex items-center justify-center p-6">
+        <div className="text-center">
+          <Loader2 className="w-6 h-6 animate-spin text-blue-700 mx-auto mb-2" />
+          <p className="text-xs text-slate-500">Initializing HireMe...</p>
+        </div>
+      </div>
+    );
+  }
+
+  // Super Admin Control Panel (/admin)
+  if (pathname.startsWith('/admin')) {
+    if (!user) {
+      return (
+        <LandingPage
+          user={null}
+          authLoading={false}
+          onSignIn={handleSignIn}
+          onNavigate={navigate}
+        />
+      );
+    }
+    return <SuperAdminPanel user={user} onNavigate={navigate} />;
+  }
+
+  // Company Workspace Dashboard (/dashboard)
+  if (pathname.startsWith('/dashboard')) {
+    if (!user) {
+      return (
+        <LandingPage
+          user={null}
+          authLoading={false}
+          onSignIn={handleSignIn}
+          onNavigate={navigate}
+        />
+      );
+    }
+    if (profile?.status === 'suspended') {
+      return (
+        <div className="min-h-screen bg-slate-50 flex items-center justify-center p-6">
+          <div className="max-w-md w-full bg-white border border-slate-200 rounded-xl p-8 text-center">
+            <h1 className="font-display text-xl font-bold text-slate-950">Account Suspended</h1>
+            <p className="mt-2 text-sm text-slate-600">
+              Your company workspace has been paused by the platform administrator.
+            </p>
+            <button
+              type="button"
+              onClick={() => void handleSignOut()}
+              className="mt-6 px-4 py-2 text-sm font-semibold text-white bg-slate-900 rounded-lg"
+            >
+              Sign Out
+            </button>
+          </div>
+        </div>
+      );
+    }
+    return (
+      <CompanyDashboard
+        user={user}
+        profile={profile}
+        onProfileUpdate={setProfile}
+        onSignOut={handleSignOut}
+        onNavigate={navigate}
+      />
+    );
+  }
+
+  // Default Landing Page (/)
+  return (
+    <LandingPage
+      user={user}
+      authLoading={!authReady}
+      onSignIn={handleSignIn}
+      onNavigate={navigate}
+    />
+  );
+}
+
+export default function App() {
+  return (
+    <ErrorBoundary>
+      <AppShell />
+    </ErrorBoundary>
+  );
+}

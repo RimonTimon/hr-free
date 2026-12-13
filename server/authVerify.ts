@@ -1,0 +1,185 @@
+import crypto from 'crypto';
+import fs from 'fs';
+import path from 'path';
+import type { Request, Response, NextFunction } from 'express';
+
+export const SUPER_ADMIN_EMAIL = 'mdrimon01889@gmail.com';
+
+interface CertCache {
+  certs: Record<string, string>;
+  expiresAt: number;
+}
+
+export interface VerifiedFirebaseUser {
+  uid: string;
+  email: string;
+  emailVerified: boolean;
+  name?: string;
+  isSuperAdmin: boolean;
+}
+
+declare global {
+  namespace Express {
+    interface Request {
+      firebaseUser?: VerifiedFirebaseUser;
+    }
+  }
+}
+
+let certCache: CertCache | null = null;
+let cachedProjectId: string | null = null;
+
+function getFirebaseProjectId(): string {
+  if (cachedProjectId) return cachedProjectId;
+  const configPath = path.resolve(process.cwd(), 'firebase-applet-config.json');
+  const raw = fs.readFileSync(configPath, 'utf8');
+  const parsed = JSON.parse(raw) as { projectId?: string };
+  if (!parsed.projectId) {
+    throw new Error('Missing projectId in firebase-applet-config.json');
+  }
+  cachedProjectId = parsed.projectId;
+  return cachedProjectId;
+}
+
+async function getGoogleCerts(): Promise<Record<string, string>> {
+  if (certCache && Date.now() < certCache.expiresAt) {
+    return certCache.certs;
+  }
+
+  const res = await fetch(
+    'https://www.googleapis.com/robot/v1/metadata/x509/securetoken@system.gserviceaccount.com'
+  );
+  if (!res.ok) {
+    throw new Error(`Unable to fetch Firebase public keys (${res.status})`);
+  }
+
+  const cacheControl = res.headers.get('cache-control') || '';
+  const maxAgeMatch = cacheControl.match(/max-age=(\d+)/);
+  const maxAgeSec = maxAgeMatch ? Number(maxAgeMatch[1]) : 3600;
+  const certs = (await res.json()) as Record<string, string>;
+
+  certCache = {
+    certs,
+    expiresAt: Date.now() + maxAgeSec * 1000,
+  };
+  return certs;
+}
+
+function decodeBase64UrlJson<T>(segment: string): T {
+  const normalized = segment.replace(/-/g, '+').replace(/_/g, '/');
+  const pad = normalized.length % 4 === 0 ? '' : '='.repeat(4 - (normalized.length % 4));
+  const json = Buffer.from(normalized + pad, 'base64').toString('utf8');
+  return JSON.parse(json) as T;
+}
+
+export async function verifyFirebaseIdToken(idToken: string): Promise<VerifiedFirebaseUser> {
+  const parts = idToken.split('.');
+  if (parts.length !== 3) {
+    throw new Error('Malformed Firebase ID token');
+  }
+
+  const [headerB64, payloadB64, signatureB64] = parts;
+  const header = decodeBase64UrlJson<{ alg?: string; kid?: string }>(headerB64);
+  const payload = decodeBase64UrlJson<{
+    aud?: string;
+    iss?: string;
+    sub?: string;
+    exp?: number;
+    iat?: number;
+    email?: string;
+    email_verified?: boolean;
+    name?: string;
+  }>(payloadB64);
+
+  if (header.alg !== 'RS256' || !header.kid) {
+    throw new Error('Unsupported token signature algorithm');
+  }
+
+  const projectId = getFirebaseProjectId();
+  const expectedIssuer = `https://securetoken.google.com/${projectId}`;
+  const nowSec = Math.floor(Date.now() / 1000);
+
+  if (payload.aud !== projectId) {
+    throw new Error('Token audience mismatch');
+  }
+  if (payload.iss !== expectedIssuer) {
+    throw new Error('Token issuer mismatch');
+  }
+  if (!payload.sub || typeof payload.sub !== 'string') {
+    throw new Error('Token missing subject');
+  }
+  if (!payload.exp || payload.exp <= nowSec) {
+    throw new Error('Token expired');
+  }
+  if (!payload.iat || payload.iat > nowSec + 300) {
+    throw new Error('Token issued-at invalid');
+  }
+
+  const certs = await getGoogleCerts();
+  const certPem = certs[header.kid];
+  if (!certPem) {
+    throw new Error('Unknown signing key ID');
+  }
+
+  const verifier = crypto.createVerify('RSA-SHA256');
+  verifier.update(`${headerB64}.${payloadB64}`);
+  verifier.end();
+
+  const sigNormalized = signatureB64.replace(/-/g, '+').replace(/_/g, '/');
+  const sigPad = sigNormalized.length % 4 === 0 ? '' : '='.repeat(4 - (sigNormalized.length % 4));
+  const signatureBuf = Buffer.from(sigNormalized + sigPad, 'base64');
+
+  if (!verifier.verify(certPem, signatureBuf)) {
+    throw new Error('Invalid token signature');
+  }
+
+  const email = (payload.email || '').toLowerCase();
+  const emailVerified = Boolean(payload.email_verified);
+
+  return {
+    uid: payload.sub,
+    email,
+    emailVerified,
+    name: payload.name,
+    isSuperAdmin: emailVerified && email === SUPER_ADMIN_EMAIL.toLowerCase(),
+  };
+}
+
+export async function requireFirebaseAuth(
+  req: Request,
+  res: Response,
+  next: NextFunction
+): Promise<void> {
+  try {
+    const authHeader = req.headers.authorization || '';
+    if (!authHeader.startsWith('Bearer ')) {
+      res.status(401).json({ error: 'Authentication required. Please sign in.' });
+      return;
+    }
+    const token = authHeader.slice(7).trim();
+    const user = await verifyFirebaseIdToken(token);
+    if (!user.emailVerified) {
+      res.status(403).json({ error: 'Verified email account required.' });
+      return;
+    }
+    req.firebaseUser = user;
+    next();
+  } catch (err) {
+    const msg = err instanceof Error ? err.message : 'Unauthorized';
+    res.status(401).json({ error: `Invalid or expired session: ${msg}` });
+  }
+}
+
+export async function requireSuperAdmin(
+  req: Request,
+  res: Response,
+  next: NextFunction
+): Promise<void> {
+  await requireFirebaseAuth(req, res, () => {
+    if (!req.firebaseUser?.isSuperAdmin) {
+      res.status(403).json({ error: 'Super Admin access required.' });
+      return;
+    }
+    next();
+  });
+}

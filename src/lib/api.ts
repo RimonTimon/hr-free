@@ -1,0 +1,298 @@
+import { auth } from './firebase';
+
+async function getAuthHeaders(): Promise<Record<string, string>> {
+  const user = auth.currentUser;
+  if (!user) {
+    throw new Error('Please sign in with Google to run AI recruiting agents.');
+  }
+  const token = await user.getIdToken();
+  return {
+    Authorization: `Bearer ${token}`,
+    'Content-Type': 'application/json',
+  };
+}
+
+async function parseResponse<T>(res: Response): Promise<T> {
+  const data = (await res.json().catch(() => ({}))) as { error?: string } & T;
+  if (!res.ok) {
+    throw new Error(data.error || `Request failed (${res.status})`);
+  }
+  return data;
+}
+
+export async function apiGenerateJobPost(payload: {
+  companyName: string;
+  roleTitle: string;
+  department: string;
+  location: string;
+  employmentType: string;
+  experienceLevel: string;
+  salaryRange: string;
+  keySkills: string[];
+  notes: string;
+  language: 'en' | 'bn';
+  applyUrl?: string;
+}) {
+  const headers = await getAuthHeaders();
+  const res = await fetch('/api/agents/generate-job', {
+    method: 'POST',
+    headers,
+    body: JSON.stringify(payload),
+  });
+  return parseResponse<{
+    summary: string;
+    responsibilities: string[];
+    requiredSkills: string[];
+    qualifications: string[];
+    facebookPost: string;
+    meta: { model: string; rotatedSlot: string };
+  }>(res);
+}
+
+export async function apiExtractCv(file: File | null, rawText: string) {
+  const form = new FormData();
+  if (file) {
+    form.append('cvFile', file);
+  }
+  if (rawText.trim()) {
+    form.append('rawText', rawText.trim());
+  }
+  const res = await fetch('/api/agents/extract-cv', {
+    method: 'POST',
+    body: form,
+  });
+  return parseResponse<{
+    fullName: string;
+    email: string;
+    phone: string;
+    yearsExperience: number;
+    education: string;
+    skills: string[];
+    summary: string;
+    cvText: string;
+    cvFileName: string;
+    meta: { sourceFormat: string; rotatedSlot: string };
+  }>(res);
+}
+
+export async function apiScreenCandidates(payload: {
+  job: {
+    title: string;
+    department: string;
+    experienceLevel: string;
+    responsibilities: string[];
+    requiredSkills: string[];
+    qualifications: string[];
+  };
+  candidates: Array<{
+    id: string;
+    fullName: string;
+    yearsExperience: number;
+    education: string;
+    skills: string[];
+    summary: string;
+    cvText: string;
+  }>;
+  shortlistThreshold?: number;
+}) {
+  const headers = await getAuthHeaders();
+  const res = await fetch('/api/agents/screen-candidates', {
+    method: 'POST',
+    headers,
+    body: JSON.stringify(payload),
+  });
+  return parseResponse<{
+    rankedCandidates: Array<{
+      candidateId: string;
+      aiScore: number;
+      skillMatchScore: number;
+      responsibilityMatchScore: number;
+      aiRank: number;
+      matchedSkills: string[];
+      missingSkills: string[];
+      aiReasoning: string;
+      recommendedShortlist: boolean;
+    }>;
+    meta: { model: string; rotatedSlot: string };
+  }>(res);
+}
+
+export async function apiGenerateInterview(payload: {
+  jobTitle: string;
+  responsibilities: string[];
+  requiredSkills: string[];
+  candidateSummary: string;
+  questionCount?: number;
+  language?: 'en' | 'bn';
+}) {
+  const headers = await getAuthHeaders();
+  const res = await fetch('/api/agents/generate-interview', {
+    method: 'POST',
+    headers,
+    body: JSON.stringify(payload),
+  });
+  return parseResponse<{
+    questions: Array<{
+      id: string;
+      category: string;
+      question: string;
+      rubric: string;
+      timeLimitSec: number;
+    }>;
+    meta: { model: string; rotatedSlot: string };
+  }>(res);
+}
+
+export async function apiEvaluateInterview(payload: {
+  jobTitle: string;
+  questions: Array<Record<string, unknown>>;
+  answers: Array<Record<string, unknown>>;
+  securityTelemetry: Record<string, unknown>;
+}) {
+  const headers = await getAuthHeaders();
+  const res = await fetch('/api/agents/evaluate-interview', {
+    method: 'POST',
+    headers,
+    body: JSON.stringify(payload),
+  });
+  return parseResponse<{
+    report: {
+      overallScore: number;
+      technicalScore: number;
+      communicationScore: number;
+      integrityScore: number;
+      riskLevel: 'Low Risk' | 'Moderate Risk' | 'High Risk';
+      securityFlags: string[];
+      verdict: 'Strong Hire' | 'Recommended' | 'Not Recommended' | 'Flagged for Review';
+      summary: string;
+      strengths: string[];
+      concerns: string[];
+      questionBreakdown: Array<{ questionId: string; score: number; feedback: string }>;
+    };
+    meta: { model: string; rotatedSlot: string };
+  }>(res);
+}
+
+export async function apiSendTopInvites(payload: {
+  companyName: string;
+  jobTitle: string;
+  interviewDate: string;
+  interviewTime: string;
+  meetingLink: string;
+  customMessage: string;
+  recipients: Array<{ id: string; fullName: string; email: string }>;
+}) {
+  const headers = await getAuthHeaders();
+  const res = await fetch('/api/agents/send-invites', {
+    method: 'POST',
+    headers,
+    body: JSON.stringify(payload),
+  });
+  return parseResponse<{
+    smtpConfigured: boolean;
+    dispatchedCount: number;
+    results: Array<{
+      candidateId: string;
+      fullName: string;
+      email: string;
+      status: 'sent_smtp' | 'queued_ready' | 'failed';
+      subject: string;
+      bodyPreview: string;
+      error?: string;
+    }>;
+  }>(res);
+}
+
+export async function apiPlanRetention(payload: {
+  job: Record<string, unknown>;
+  applications: Array<Record<string, unknown>>;
+  interviews: Array<Record<string, unknown>>;
+  retentionHours: number;
+}) {
+  const headers = await getAuthHeaders();
+  const res = await fetch('/api/agents/plan-retention', {
+    method: 'POST',
+    headers,
+    body: JSON.stringify(payload),
+  });
+  return parseResponse<{
+    isDueForPurge: boolean;
+    remainingSeconds: number;
+    compactHistory: {
+      jobId: string;
+      jobTitle: string;
+      companyName: string;
+      department: string;
+      totalApplicants: number;
+      shortlistedCount: number;
+      interviewedCount: number;
+      invitedTopCount: number;
+      invitedCandidateNames: string[];
+      retentionHours: number;
+      completedAtIso: string;
+      purgeAfterIso: string;
+    };
+    applicationIdsToPurge: string[];
+    interviewIdsToPurge: string[];
+  }>(res);
+}
+
+export interface AdminAgentStatusResponse {
+  pythonRuntime: string;
+  pythonOk: boolean;
+  agents: string[];
+  agentTelemetry: Record<string, { calls: number; lastRunAt: string | null; lastError: string | null }>;
+  keyRotation: {
+    strategy: 'round_robin' | 'least_used' | 'failover';
+    totalConfiguredSlots: number;
+    activeSlots: number;
+    totalRequests: number;
+    slots: Array<{
+      slotId: string;
+      envVarName: string;
+      status: 'active' | 'cooldown' | 'disabled';
+      requestsHandled: number;
+      errorCount: number;
+      cooldownRemainingSec: number;
+      lastUsedAt: string | null;
+    }>;
+  };
+  smtpConfigured: boolean;
+}
+
+export async function apiGetAdminAgentStatus() {
+  const headers = await getAuthHeaders();
+  const res = await fetch('/api/admin/agent-status', { headers });
+  return parseResponse<AdminAgentStatusResponse>(res);
+}
+
+export async function apiUpdateRotationStrategy(payload: {
+  strategy?: 'round_robin' | 'least_used' | 'failover';
+  toggleSlotId?: string;
+  enabled?: boolean;
+  resetCooldowns?: boolean;
+}) {
+  const headers = await getAuthHeaders();
+  const res = await fetch('/api/admin/rotation-strategy', {
+    method: 'POST',
+    headers,
+    body: JSON.stringify(payload),
+  });
+  return parseResponse<{ keyRotation: AdminAgentStatusResponse['keyRotation'] }>(res);
+}
+
+export async function apiTestRotationPing() {
+  const headers = await getAuthHeaders();
+  const res = await fetch('/api/admin/test-rotation', {
+    method: 'POST',
+    headers,
+  });
+  return parseResponse<{
+    ok: boolean;
+    reply: string;
+    usedSlotId: string;
+    usedEnvVar: string;
+    latencyMs: number;
+    keyRotation: AdminAgentStatusResponse['keyRotation'];
+  }>(res);
+}

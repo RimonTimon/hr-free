@@ -1,0 +1,131 @@
+import { spawn } from 'child_process';
+import path from 'path';
+
+const ALLOWED_ACTIONS = new Set([
+  'health',
+  'parse_document',
+  'build_job_prompt',
+  'finalize_job_post',
+  'compute_baseline_match',
+  'merge_and_rank',
+  'evaluate_security',
+  'synthesize_report',
+  'build_retention_plan',
+]);
+
+export interface PythonAgentStats {
+  calls: number;
+  lastRunAt: string | null;
+  lastError: string | null;
+}
+
+const agentTelemetry: Record<string, PythonAgentStats> = {
+  document_parser: { calls: 0, lastRunAt: null, lastError: null },
+  job_post_agent: { calls: 0, lastRunAt: null, lastError: null },
+  cv_screening_agent: { calls: 0, lastRunAt: null, lastError: null },
+  mock_interview_agent: { calls: 0, lastRunAt: null, lastError: null },
+  retention_cleanup_agent: { calls: 0, lastRunAt: null, lastError: null },
+};
+
+function mapActionToAgent(action: string): string | null {
+  if (action === 'parse_document') return 'document_parser';
+  if (action === 'build_job_prompt' || action === 'finalize_job_post') return 'job_post_agent';
+  if (action === 'compute_baseline_match' || action === 'merge_and_rank') return 'cv_screening_agent';
+  if (action === 'evaluate_security' || action === 'synthesize_report') return 'mock_interview_agent';
+  if (action === 'build_retention_plan') return 'retention_cleanup_agent';
+  return null;
+}
+
+export function getPythonAgentTelemetry(): Record<string, PythonAgentStats> {
+  return { ...agentTelemetry };
+}
+
+export async function runPythonAgent<T = Record<string, unknown>>(
+  action: string,
+  payload: Record<string, unknown> = {},
+  timeoutMs = 15000
+): Promise<T> {
+  if (!ALLOWED_ACTIONS.has(action)) {
+    throw new Error(`Disallowed Python agent action: ${action}`);
+  }
+
+  const scriptPath = path.resolve(process.cwd(), 'python_agents', 'runner.py');
+  const agentKey = mapActionToAgent(action);
+
+  return new Promise<T>((resolve, reject) => {
+    const child = spawn('python3', [scriptPath, action], {
+      cwd: process.cwd(),
+      shell: false,
+      stdio: ['pipe', 'pipe', 'pipe'],
+    });
+
+    let stdout = '';
+    let stderr = '';
+    let settled = false;
+
+    const timer = setTimeout(() => {
+      if (!settled) {
+        settled = true;
+        child.kill('SIGKILL');
+        const errMsg = `Python agent '${action}' timed out after ${timeoutMs}ms`;
+        if (agentKey && agentTelemetry[agentKey]) {
+          agentTelemetry[agentKey].lastError = errMsg;
+        }
+        reject(new Error(errMsg));
+      }
+    }, timeoutMs);
+
+    child.stdout.on('data', (chunk: Buffer) => {
+      stdout += chunk.toString('utf8');
+    });
+
+    child.stderr.on('data', (chunk: Buffer) => {
+      stderr += chunk.toString('utf8');
+    });
+
+    child.on('error', (err) => {
+      if (!settled) {
+        settled = true;
+        clearTimeout(timer);
+        if (agentKey && agentTelemetry[agentKey]) {
+          agentTelemetry[agentKey].lastError = err.message;
+        }
+        reject(err);
+      }
+    });
+
+    child.on('close', (code) => {
+      if (settled) return;
+      settled = true;
+      clearTimeout(timer);
+
+      if (code !== 0) {
+        const errMsg = stderr.trim() || stdout.trim() || `Python agent exited with code ${code}`;
+        if (agentKey && agentTelemetry[agentKey]) {
+          agentTelemetry[agentKey].lastError = errMsg;
+        }
+        reject(new Error(errMsg));
+        return;
+      }
+
+      try {
+        const parsed = JSON.parse(stdout) as T;
+        if (agentKey && agentTelemetry[agentKey]) {
+          agentTelemetry[agentKey].calls += 1;
+          agentTelemetry[agentKey].lastRunAt = new Date().toISOString();
+          agentTelemetry[agentKey].lastError = null;
+        }
+        resolve(parsed);
+      } catch {
+        const errMsg = `Invalid JSON returned from Python agent '${action}'`;
+        if (agentKey && agentTelemetry[agentKey]) {
+          agentTelemetry[agentKey].lastError = errMsg;
+        }
+        reject(new Error(errMsg));
+      }
+    });
+
+    child.stdin.write(JSON.stringify(payload));
+    child.stdin.end();
+  });
+}

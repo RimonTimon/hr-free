@@ -1,0 +1,116 @@
+"""CV Document Parser Agent.
+
+Extracts clean UTF-8 text from DOCX, TXT, and fallback text payloads using Python stdlib,
+and extracts deterministic contact/skill metadata to augment AI CV extraction.
+"""
+
+from __future__ import annotations
+
+import base64
+import io
+import re
+import xml.etree.ElementTree as ET
+import zipfile
+from typing import Any
+
+EMAIL_RE = re.compile(r"[a-zA-Z0-9._%+\-]+@[a-zA-Z0-9.\-]+\.[a-zA-Z]{2,}")
+PHONE_RE = re.compile(r"(?:\+?\d{1,3}[\s\-]?)?(?:\(?\d{2,4}\)?[\s\-]?)?\d{3,4}[\s\-]?\d{3,5}")
+EXP_RE = re.compile(r"(\d{1,2})\+?\s*(?:years?|yrs?)\s+(?:of\s+)?(?:experience|exp)?", re.IGNORECASE)
+
+COMMON_SKILLS = [
+    "Python", "JavaScript", "TypeScript", "React", "Next.js", "Node.js", "Express",
+    "Django", "FastAPI", "Flask", "PostgreSQL", "MySQL", "MongoDB", "Firebase",
+    "Docker", "Kubernetes", "AWS", "GCP", "Azure", "Git", "GraphQL", "REST API",
+    "Tailwind CSS", "Figma", "UI/UX", "Machine Learning", "Data Analysis", "SQL",
+    "Java", "Spring Boot", "C#", ".NET", "Go", "Rust", "PHP", "Laravel",
+    "Flutter", "React Native", "Android", "iOS", "Swift", "Kotlin",
+    "Digital Marketing", "SEO", "Content Strategy", "Sales", "CRM", "Excel",
+    "Accounting", "Financial Modeling", "HR Management", "Recruiting", "Agile", "Scrum",
+]
+
+
+def _extract_docx_text(raw_bytes: bytes) -> str:
+    paragraphs: list[str] = []
+    with zipfile.ZipFile(io.BytesIO(raw_bytes)) as archive:
+        if "word/document.xml" not in archive.namelist():
+            return ""
+        xml_content = archive.read("word/document.xml")
+    root = ET.fromstring(xml_content)
+    ns = {"w": "http://schemas.openxmlformats.org/wordprocessingml/2006/main"}
+    for para in root.findall(".//w:p", ns):
+        texts = [node.text for node in para.findall(".//w:t", ns) if node.text]
+        line = "".join(texts).strip()
+        if line:
+            paragraphs.append(line)
+    return "\n".join(paragraphs)
+
+
+def _clean_text(text: str) -> str:
+    text = text.replace("\r\n", "\n").replace("\r", "\n")
+    text = re.sub(r"[ \t]+", " ", text)
+    text = re.sub(r"\n{3,}", "\n\n", text)
+    return text.strip()[:12000]
+
+
+def parse_document(payload: dict[str, Any]) -> dict[str, Any]:
+    file_name = str(payload.get("fileName", "")).strip()
+    mime_type = str(payload.get("mimeType", "")).strip().lower()
+    raw_text = str(payload.get("rawText", "")).strip()
+    file_base64 = str(payload.get("fileBase64", "")).strip()
+
+    extracted = raw_text
+    source_format = "text"
+
+    if file_base64:
+        try:
+            raw_bytes = base64.b64decode(file_base64)
+        except Exception:
+            raw_bytes = b""
+
+        lower_name = file_name.lower()
+        if lower_name.endswith(".docx") or "wordprocessingml" in mime_type:
+            source_format = "docx"
+            try:
+                extracted = _extract_docx_text(raw_bytes)
+            except Exception:
+                extracted = ""
+        elif lower_name.endswith(".txt") or lower_name.endswith(".md") or "text/plain" in mime_type:
+            source_format = "txt"
+            extracted = raw_bytes.decode("utf-8", errors="ignore")
+        elif lower_name.endswith(".pdf") or "pdf" in mime_type:
+            source_format = "pdf_needs_multimodal"
+            # Attempt lightweight text fallback if plain PDF strings exist; server uses Gemini PDF OCR
+            ascii_chunks = re.findall(rb"[A-Za-z0-9@.,:;+\-/() \n]{6,}", raw_bytes)
+            fallback = " ".join(chunk.decode("ascii", errors="ignore") for chunk in ascii_chunks[:400])
+            extracted = raw_text or fallback[:4000]
+
+    cleaned = _clean_text(extracted)
+    email_match = EMAIL_RE.search(cleaned)
+    phone_match = PHONE_RE.search(cleaned)
+    exp_matches = [int(m) for m in EXP_RE.findall(cleaned) if int(m) <= 45]
+    years_exp = max(exp_matches) if exp_matches else 0
+
+    lower_cleaned = cleaned.lower()
+    detected_skills = [
+        skill for skill in COMMON_SKILLS
+        if re.search(rf"(?<![a-z0-9]){re.escape(skill.lower())}(?![a-z0-9])", lower_cleaned)
+    ][:15]
+
+    lines = [ln.strip() for ln in cleaned.split("\n") if ln.strip()]
+    guessed_name = ""
+    if lines and len(lines[0]) <= 50 and "@" not in lines[0] and not any(ch.isdigit() for ch in lines[0]):
+        guessed_name = lines[0]
+
+    return {
+        "agent": "document_parser",
+        "sourceFormat": source_format,
+        "cleanedText": cleaned,
+        "charCount": len(cleaned),
+        "heuristics": {
+            "fullName": guessed_name,
+            "email": email_match.group(0) if email_match else "",
+            "phone": phone_match.group(0).strip() if phone_match else "",
+            "yearsExperience": years_exp,
+            "skills": detected_skills,
+        },
+    }
