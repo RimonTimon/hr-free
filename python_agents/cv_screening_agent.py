@@ -66,9 +66,13 @@ def merge_and_rank(payload: dict[str, Any]) -> dict[str, Any]:
     ai_scores = payload.get("aiEvaluations", []) or []
     shortlist_threshold = int(payload.get("shortlistThreshold", 70))
 
+    seen_ids: set[str] = set()
     merged: list[dict[str, Any]] = []
     for item in ai_scores:
         cid = str(item.get("candidateId", ""))
+        if not cid or cid in seen_ids:
+            continue
+        seen_ids.add(cid)
         base = baselines.get(cid, {})
         ai_score = max(0, min(100, int(round(float(item.get("aiScore", 0))))))
         base_score = int(base.get("baselineScore", ai_score))
@@ -85,6 +89,21 @@ def merge_and_rank(payload: dict[str, Any]) -> dict[str, Any]:
             "aiReasoning": str(item.get("reasoning", "")).strip()[:600],
             "recommendedShortlist": bool(item.get("recommendedShortlist", final_score >= shortlist_threshold)),
         })
+
+    for cid, base in baselines.items():
+        if cid and cid not in seen_ids:
+            seen_ids.add(cid)
+            base_score = int(base.get("baselineScore", 0))
+            merged.append({
+                "candidateId": cid,
+                "aiScore": base_score,
+                "skillMatchScore": int(base.get("skillCoveragePct", base_score)),
+                "responsibilityMatchScore": base_score,
+                "matchedSkills": (base.get("matchedSkills") or [])[:10],
+                "missingSkills": (base.get("missingSkills") or [])[:10],
+                "aiReasoning": "Scored using deterministic Python skill & responsibility coverage.",
+                "recommendedShortlist": base_score >= shortlist_threshold,
+            })
 
     merged.sort(key=lambda row: (-row["aiScore"], -row["skillMatchScore"]))
     for idx, row in enumerate(merged, start=1):

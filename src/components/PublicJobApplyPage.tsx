@@ -20,6 +20,7 @@ export const PublicJobApplyPage: React.FC<PublicJobApplyPageProps> = ({ jobId, o
   const [pastedCv, setPastedCv] = useState('');
   const [extracting, setExtracting] = useState(false);
   const [extractError, setExtractError] = useState('');
+  const [extractNotice, setExtractNotice] = useState('');
 
   const [fullName, setFullName] = useState('');
   const [email, setEmail] = useState('');
@@ -77,6 +78,7 @@ export const PublicJobApplyPage: React.FC<PublicJobApplyPageProps> = ({ jobId, o
       return;
     }
     setExtractError('');
+    setExtractNotice('');
     setExtracting(true);
     try {
       const data = await apiExtractCv(fileToUse, pastedCv);
@@ -89,6 +91,18 @@ export const PublicJobApplyPage: React.FC<PublicJobApplyPageProps> = ({ jobId, o
       setSummary(data.summary || '');
       setCvText(data.cvText || pastedCv);
       setCvFileName(data.cvFileName || fileToUse?.name || 'pasted-cv.txt');
+
+      if (data.meta?.fallbackUsed) {
+        if (data.meta.fallbackReason === 'pdf_requires_gemini') {
+          setExtractNotice(
+            'PDF text could not be read automatically right now. Please paste your CV summary or key skills below before submitting.'
+          );
+        } else {
+          setExtractNotice(
+            'Fields were pre-filled using our local document parser. Please verify your details before submitting.'
+          );
+        }
+      }
     } catch (err) {
       setExtractError(err instanceof Error ? err.message : 'CV extraction failed.');
     } finally {
@@ -109,11 +123,12 @@ export const PublicJobApplyPage: React.FC<PublicJobApplyPageProps> = ({ jobId, o
 
   const handleSubmitApplication = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (!job) return;
+    if (!job || submitting || submittedRef) return;
     setSubmitError('');
 
     const cleanName = fullName.trim().slice(0, 120);
     const cleanEmail = email.trim().slice(0, 140);
+    const normalizedEmail = cleanEmail.toLowerCase();
     if (cleanName.length < 2) {
       setSubmitError('Please enter your full name.');
       return;
@@ -121,6 +136,23 @@ export const PublicJobApplyPage: React.FC<PublicJobApplyPageProps> = ({ jobId, o
     if (!cleanEmail.includes('@') || cleanEmail.length < 5) {
       setSubmitError('Please enter a valid email address.');
       return;
+    }
+
+    const effectiveCvText = (cvText || pastedCv || summary).trim().slice(0, 12000);
+    if (effectiveCvText.length < 20) {
+      setSubmitError('Please upload a CV, paste your resume text, or write a brief summary (at least 20 characters).');
+      return;
+    }
+
+    const appliedStorageKey = `hireme_applied_${job.id}`;
+    try {
+      const priorList = JSON.parse(localStorage.getItem(appliedStorageKey) || '[]') as string[];
+      if (Array.isArray(priorList) && priorList.includes(normalizedEmail)) {
+        setSubmitError('An application with this email has already been submitted for this role from this browser.');
+        return;
+      }
+    } catch {
+      // Ignore storage read errors
     }
 
     const skills = skillsText
@@ -143,7 +175,7 @@ export const PublicJobApplyPage: React.FC<PublicJobApplyPageProps> = ({ jobId, o
         education: education.trim().slice(0, 240),
         skills,
         summary: summary.trim().slice(0, 1000),
-        cvText: (cvText || pastedCv || summary).trim().slice(0, 12000),
+        cvText: effectiveCvText,
         cvFileName: (cvFileName || selectedFile?.name || 'cv-submission.txt').slice(0, 140),
         status: 'submitted',
         aiScore: 0,
@@ -159,6 +191,13 @@ export const PublicJobApplyPage: React.FC<PublicJobApplyPageProps> = ({ jobId, o
         createdAt: serverTimestamp(),
         updatedAt: serverTimestamp(),
       });
+      try {
+        const priorList = JSON.parse(localStorage.getItem(appliedStorageKey) || '[]') as string[];
+        const nextList = Array.isArray(priorList) ? Array.from(new Set([...priorList, normalizedEmail])) : [normalizedEmail];
+        localStorage.setItem(appliedStorageKey, JSON.stringify(nextList));
+      } catch {
+        // Ignore storage write errors
+      }
       setSubmittedRef(appId);
     } catch (err) {
       try {
@@ -339,6 +378,11 @@ export const PublicJobApplyPage: React.FC<PublicJobApplyPageProps> = ({ jobId, o
                     <Loader2 className="w-4 h-4 animate-spin" />
                     <span>Reading CV document and extracting structured skills...</span>
                   </div>
+                )}
+                {extractNotice && (
+                  <p className="mt-3 text-xs text-blue-800 bg-blue-50 border border-blue-200 rounded-lg px-3 py-2 font-medium">
+                    {extractNotice}
+                  </p>
                 )}
                 {extractError && (
                   <p className="mt-3 text-xs text-red-700 font-medium">{extractError}</p>

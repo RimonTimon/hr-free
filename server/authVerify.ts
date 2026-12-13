@@ -3,7 +3,7 @@ import fs from 'fs';
 import path from 'path';
 import type { Request, Response, NextFunction } from 'express';
 
-export const SUPER_ADMIN_EMAIL = 'mdrimon01889@gmail.com';
+export const SUPER_ADMIN_EMAIL = (process.env.SUPER_ADMIN_EMAIL || 'mdrimon01889@gmail.com').trim().toLowerCase();
 
 interface CertCache {
   certs: Record<string, string>;

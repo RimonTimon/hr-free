@@ -1,5 +1,6 @@
 import 'dotenv/config';
 import express from 'express';
+import fs from 'fs';
 import multer from 'multer';
 import nodemailer from 'nodemailer';
 import path from 'path';
@@ -10,7 +11,7 @@ import { getPythonAgentTelemetry, runPythonAgent } from './server/pythonBridge.t
 import { requireFirebaseAuth, requireSuperAdmin } from './server/authVerify.ts';
 
 const PORT = 3000;
-const MODEL_PRIMARY = 'gemini-4-hydrogen';
+const MODEL_PRIMARY = (process.env.GEMINI_MODEL || 'gemini-2.5-flash').trim();
 
 const app = express();
 app.set('trust proxy', 1);
@@ -18,8 +19,22 @@ app.use(express.json({ limit: '4mb' }));
 
 // Lightweight in-memory rate limiter for public CV extraction endpoint
 const rateBucket = new Map<string, { count: number; resetAt: number }>();
+
+function pruneRateBucket(now = Date.now()): void {
+  for (const [key, entry] of rateBucket.entries()) {
+    if (now > entry.resetAt) {
+      rateBucket.delete(key);
+    }
+  }
+}
+
+setInterval(() => pruneRateBucket(), 15 * 60_000).unref();
+
 function checkPublicRateLimit(ip: string, maxRequests = 25, windowMs = 15 * 60_000): boolean {
   const now = Date.now();
+  if (rateBucket.size > 200) {
+    pruneRateBucket(now);
+  }
   const entry = rateBucket.get(ip);
   if (!entry || now > entry.resetAt) {
     rateBucket.set(ip, { count: 1, resetAt: now + windowMs });
@@ -147,7 +162,6 @@ app.post('/api/agents/extract-cv', upload.single('cvFile'), async (req, res) => 
       fileBase64,
     });
 
-    // Step 2: Gemini AI extracts structured CV fields (native PDF support for PDF files!)
     const isPdf = file && (fileName.toLowerCase().endsWith('.pdf') || mimeType.includes('pdf'));
     const contents = isPdf
       ? {
@@ -165,31 +179,7 @@ app.post('/api/agents/extract-cv', upload.single('cvFile'), async (req, res) => 
         }
       : `Extract this candidate CV into structured JSON (fullName, email, phone, yearsExperience, education, skills, summary, fullExtractedText):\n\n${parsedDoc.cleanedText}`;
 
-    const { response, usedSlotId } = await geminiRotator.generateContent({
-      model: MODEL_PRIMARY,
-      contents,
-      config: {
-        systemInstruction:
-          'You are HireMe CV Data Extraction Agent. Accurately extract structured candidate information without inventing facts.',
-        responseMimeType: 'application/json',
-        responseSchema: {
-          type: Type.OBJECT,
-          properties: {
-            fullName: { type: Type.STRING },
-            email: { type: Type.STRING },
-            phone: { type: Type.STRING },
-            yearsExperience: { type: Type.INTEGER },
-            education: { type: Type.STRING },
-            skills: { type: Type.ARRAY, items: { type: Type.STRING } },
-            summary: { type: Type.STRING },
-            fullExtractedText: { type: Type.STRING },
-          },
-          required: ['fullName', 'email', 'skills', 'summary'],
-        },
-      },
-    });
-
-    const aiData = parseGeminiJson<{
+    let aiData: {
       fullName?: string;
       email?: string;
       phone?: string;
@@ -198,7 +188,43 @@ app.post('/api/agents/extract-cv', upload.single('cvFile'), async (req, res) => 
       skills?: string[];
       summary?: string;
       fullExtractedText?: string;
-    }>(response.text, {});
+    } = {};
+    let usedSlotId = 'python-fallback';
+    let fallbackUsed = false;
+    let fallbackReason = '';
+
+    try {
+      const geminiResult = await geminiRotator.generateContent({
+        model: MODEL_PRIMARY,
+        contents,
+        config: {
+          systemInstruction:
+            'You are HireMe CV Data Extraction Agent. Accurately extract structured candidate information without inventing facts.',
+          responseMimeType: 'application/json',
+          responseSchema: {
+            type: Type.OBJECT,
+            properties: {
+              fullName: { type: Type.STRING },
+              email: { type: Type.STRING },
+              phone: { type: Type.STRING },
+              yearsExperience: { type: Type.INTEGER },
+              education: { type: Type.STRING },
+              skills: { type: Type.ARRAY, items: { type: Type.STRING } },
+              summary: { type: Type.STRING },
+              fullExtractedText: { type: Type.STRING },
+            },
+            required: ['fullName', 'email', 'skills', 'summary'],
+          },
+        },
+      });
+      usedSlotId = geminiResult.usedSlotId;
+      aiData = parseGeminiJson<typeof aiData>(geminiResult.response.text, {});
+    } catch (geminiErr) {
+      fallbackUsed = true;
+      fallbackReason = isPdf && parsedDoc.cleanedText.length < 30 ? 'pdf_requires_gemini' : 'gemini_unavailable';
+      const msg = geminiErr instanceof Error ? geminiErr.message : String(geminiErr);
+      console.warn('[extract-cv] Gemini unavailable, falling back to Python heuristics:', msg);
+    }
 
     const mergedSkills = Array.from(
       new Set([...(aiData.skills || []), ...(parsedDoc.heuristics?.skills || [])])
@@ -208,6 +234,9 @@ app.post('/api/agents/extract-cv', upload.single('cvFile'), async (req, res) => 
       .slice(0, 15);
 
     const finalText = (aiData.fullExtractedText || parsedDoc.cleanedText || rawTextInput).slice(0, 10000);
+    const fallbackSummary = finalText
+      ? finalText.replace(/\s+/g, ' ').trim().slice(0, 320)
+      : '';
 
     res.json({
       fullName: (aiData.fullName || parsedDoc.heuristics?.fullName || '').slice(0, 100),
@@ -219,12 +248,14 @@ app.post('/api/agents/extract-cv', upload.single('cvFile'), async (req, res) => 
       ),
       education: (aiData.education || '').slice(0, 200),
       skills: mergedSkills,
-      summary: (aiData.summary || '').slice(0, 700),
+      summary: (aiData.summary || fallbackSummary).slice(0, 700),
       cvText: finalText,
       cvFileName: fileName.slice(0, 120),
       meta: {
         sourceFormat: parsedDoc.sourceFormat,
         rotatedSlot: usedSlotId,
+        fallbackUsed,
+        ...(fallbackReason ? { fallbackReason } : {}),
       },
     });
   } catch (err) {
@@ -244,70 +275,81 @@ app.post('/api/agents/screen-candidates', requireFirebaseAuth, async (req, res) 
       return;
     }
 
-    const boundedCandidates = candidates.slice(0, 30);
+    const allCandidates = candidates.slice(0, 500) as Array<Record<string, unknown>>;
 
-    // Step 1: Python deterministic skill & responsibility coverage baseline
+    // Step 1: Python deterministic skill & responsibility coverage baseline across ALL applicants
     const baseline = await runPythonAgent<{ baselines: Record<string, unknown>[] }>(
       'compute_baseline_match',
-      { job, candidates: boundedCandidates }
+      { job, candidates: allCandidates }
     );
 
-    // Step 2: Gemini semantic match evaluation across responsibilities & skills
-    const screeningPrompt = JSON.stringify({
-      job: {
-        title: job.title,
-        department: job.department,
-        experienceLevel: job.experienceLevel,
-        responsibilities: job.responsibilities || [],
-        requiredSkills: job.requiredSkills || [],
-        qualifications: job.qualifications || [],
-      },
-      candidates: boundedCandidates.map((c: Record<string, unknown>) => ({
-        candidateId: c.id,
-        fullName: c.fullName,
-        yearsExperience: c.yearsExperience,
-        education: c.education,
-        skills: c.skills || [],
-        summary: c.summary || '',
-        cvExcerpt: String(c.cvText || '').slice(0, 1600),
-      })),
-    });
+    // Step 2: Batch Gemini semantic match evaluation in chunks of 20 so no applicant is skipped
+    const CHUNK_SIZE = 20;
+    const aiEvaluations: Record<string, unknown>[] = [];
+    let lastUsedSlotId = 'slot-1';
 
-    const { response, usedSlotId } = await geminiRotator.generateContent({
-      model: MODEL_PRIMARY,
-      contents: `Evaluate every candidate against the job responsibilities and required skills. Return a JSON array with one evaluation object per candidateId.\n\n${screeningPrompt}`,
-      config: {
-        systemInstruction:
-          'You are HireMe AI Screening & Ranking Agent. Score candidates objectively (0-100) based on real evidence of required skills, relevant responsibilities, and depth of experience.',
-        responseMimeType: 'application/json',
-        responseSchema: {
-          type: Type.ARRAY,
-          items: {
-            type: Type.OBJECT,
-            properties: {
-              candidateId: { type: Type.STRING },
-              aiScore: { type: Type.INTEGER },
-              skillMatchScore: { type: Type.INTEGER },
-              responsibilityMatchScore: { type: Type.INTEGER },
-              matchedSkills: { type: Type.ARRAY, items: { type: Type.STRING } },
-              missingSkills: { type: Type.ARRAY, items: { type: Type.STRING } },
-              reasoning: { type: Type.STRING },
-              recommendedShortlist: { type: Type.BOOLEAN },
+    for (let i = 0; i < allCandidates.length; i += CHUNK_SIZE) {
+      const chunk = allCandidates.slice(i, i + CHUNK_SIZE);
+      const screeningPrompt = JSON.stringify({
+        job: {
+          title: job.title,
+          department: job.department,
+          experienceLevel: job.experienceLevel,
+          responsibilities: job.responsibilities || [],
+          requiredSkills: job.requiredSkills || [],
+          qualifications: job.qualifications || [],
+        },
+        candidates: chunk.map((c) => ({
+          candidateId: c.id,
+          fullName: c.fullName,
+          yearsExperience: c.yearsExperience,
+          education: c.education,
+          skills: c.skills || [],
+          summary: c.summary || '',
+          cvExcerpt: String(c.cvText || '').slice(0, 1400),
+        })),
+      });
+
+      const { response, usedSlotId } = await geminiRotator.generateContent({
+        model: MODEL_PRIMARY,
+        contents: `Evaluate every candidate against the job responsibilities and required skills. Return a JSON array with one evaluation object per candidateId.\n\n${screeningPrompt}`,
+        config: {
+          systemInstruction:
+            'You are HireMe AI Screening & Ranking Agent. Score candidates objectively (0-100) based on real evidence of required skills, relevant responsibilities, and depth of experience.',
+          responseMimeType: 'application/json',
+          responseSchema: {
+            type: Type.ARRAY,
+            items: {
+              type: Type.OBJECT,
+              properties: {
+                candidateId: { type: Type.STRING },
+                aiScore: { type: Type.INTEGER },
+                skillMatchScore: { type: Type.INTEGER },
+                responsibilityMatchScore: { type: Type.INTEGER },
+                matchedSkills: { type: Type.ARRAY, items: { type: Type.STRING } },
+                missingSkills: { type: Type.ARRAY, items: { type: Type.STRING } },
+                reasoning: { type: Type.STRING },
+                recommendedShortlist: { type: Type.BOOLEAN },
+              },
+              required: [
+                'candidateId',
+                'aiScore',
+                'skillMatchScore',
+                'responsibilityMatchScore',
+                'reasoning',
+                'recommendedShortlist',
+              ],
             },
-            required: [
-              'candidateId',
-              'aiScore',
-              'skillMatchScore',
-              'responsibilityMatchScore',
-              'reasoning',
-              'recommendedShortlist',
-            ],
           },
         },
-      },
-    });
+      });
 
-    const aiEvaluations = parseGeminiJson<Record<string, unknown>[]>(response.text, []);
+      lastUsedSlotId = usedSlotId;
+      const chunkEvaluations = parseGeminiJson<Record<string, unknown>[]>(response.text, []);
+      if (Array.isArray(chunkEvaluations)) {
+        aiEvaluations.push(...chunkEvaluations);
+      }
+    }
 
     // Step 3: Python Agent blends deterministic coverage + AI evaluation and assigns strict rank
     const ranked = await runPythonAgent<{ rankedCandidates: Record<string, unknown>[] }>(
@@ -323,7 +365,7 @@ app.post('/api/agents/screen-candidates', requireFirebaseAuth, async (req, res) 
       rankedCandidates: ranked.rankedCandidates,
       meta: {
         model: MODEL_PRIMARY,
-        rotatedSlot: usedSlotId,
+        rotatedSlot: lastUsedSlotId,
       },
     });
   } catch (err) {
@@ -679,15 +721,99 @@ app.use((err: unknown, _req: express.Request, res: express.Response, next: expre
   next(err);
 });
 
+function escapeHtmlAttr(value: string): string {
+  return value
+    .replace(/&/g, '&amp;')
+    .replace(/"/g, '&quot;')
+    .replace(/</g, '&lt;')
+    .replace(/>/g, '&gt;');
+}
+
+function getFirebaseConfigMeta(): { projectId: string; databaseId: string } | null {
+  try {
+    const raw = fs.readFileSync(path.resolve(process.cwd(), 'firebase-applet-config.json'), 'utf8');
+    const parsed = JSON.parse(raw) as { projectId?: string; firestoreDatabaseId?: string };
+    if (!parsed.projectId || !parsed.firestoreDatabaseId) return null;
+    return { projectId: parsed.projectId, databaseId: parsed.firestoreDatabaseId };
+  } catch {
+    return null;
+  }
+}
+
+async function injectJobOgMeta(html: string, jobId: string): Promise<string> {
+  if (!/^[a-zA-Z0-9_-]{1,128}$/.test(jobId)) return html;
+  const fb = getFirebaseConfigMeta();
+  if (!fb) return html;
+
+  try {
+    const controller = new AbortController();
+    const timer = setTimeout(() => controller.abort(), 1500);
+    const url = `https://firestore.googleapis.com/v1/projects/${fb.projectId}/databases/${fb.databaseId}/documents/jobs/${jobId}`;
+    const resp = await fetch(url, { signal: controller.signal }).finally(() => clearTimeout(timer));
+    if (!resp.ok) return html;
+
+    const docData = (await resp.json()) as {
+      fields?: Record<string, { stringValue?: string }>;
+    };
+    const fields = docData.fields;
+    if (!fields || fields.status?.stringValue !== 'published') return html;
+
+    const title = fields.title?.stringValue || 'Open Role';
+    const companyName = fields.companyName?.stringValue || 'HireMe';
+    const location = fields.location?.stringValue || '';
+    const summary = fields.summary?.stringValue || '';
+
+    const pageTitle = escapeHtmlAttr(`${title} — ${companyName} | HireMe`);
+    const desc = escapeHtmlAttr(
+      `${companyName}${location ? ` (${location})` : ''} is hiring for ${title}. ${summary}`.slice(0, 220)
+    );
+
+    return html
+      .replace(/<title>[^<]*<\/title>/, `<title>${pageTitle}</title>`)
+      .replace(
+        /<meta name="description" content="[^"]*"\s*\/>/,
+        `<meta name="description" content="${desc}" />`
+      )
+      .replace(
+        /<meta property="og:title" content="[^"]*"\s*\/>/,
+        `<meta property="og:title" content="${pageTitle}" />`
+      )
+      .replace(
+        /<meta property="og:description" content="[^"]*"\s*\/>/,
+        `<meta property="og:description" content="${desc}" />`
+      );
+  } catch {
+    return html;
+  }
+}
+
 async function startServer() {
   if (process.env.NODE_ENV !== 'production') {
     const vite = await createViteServer({
       server: { middlewareMode: true },
       appType: 'spa',
     });
+
+    app.get('/apply/:jobId', async (req, res, next) => {
+      try {
+        const indexPath = path.resolve(process.cwd(), 'index.html');
+        const template = fs.readFileSync(indexPath, 'utf8');
+        const transformed = await vite.transformIndexHtml(req.originalUrl, template);
+        const withOg = await injectJobOgMeta(transformed, req.params.jobId);
+        res.status(200).set({ 'Content-Type': 'text/html' }).end(withOg);
+      } catch (err) {
+        next(err);
+      }
+    });
+
     app.use(vite.middlewares);
   } else {
     const distDir = path.resolve(process.cwd(), 'dist');
+    app.get('/apply/:jobId', async (req, res) => {
+      const indexHtml = fs.readFileSync(path.join(distDir, 'index.html'), 'utf8');
+      const withOg = await injectJobOgMeta(indexHtml, req.params.jobId);
+      res.status(200).set({ 'Content-Type': 'text/html' }).end(withOg);
+    });
     app.use(express.static(distDir));
     app.get('*', (_req, res) => {
       res.sendFile(path.join(distDir, 'index.html'));

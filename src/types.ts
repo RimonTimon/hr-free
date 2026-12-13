@@ -167,4 +167,8 @@ export interface SystemSettings {
   updatedAt: Timestamp;
 }
 
-export const SUPER_ADMIN_EMAIL = 'mdrimon01889@gmail.com';
+export const SUPER_ADMIN_EMAIL = (
+  (import.meta.env.VITE_SUPER_ADMIN_EMAIL as string | undefined) || 'mdrimon01889@gmail.com'
+)
+  .trim()
+  .toLowerCase();

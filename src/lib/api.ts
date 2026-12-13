@@ -71,7 +71,12 @@ export async function apiExtractCv(file: File | null, rawText: string) {
     summary: string;
     cvText: string;
     cvFileName: string;
-    meta: { sourceFormat: string; rotatedSlot: string };
+    meta: {
+      sourceFormat: string;
+      rotatedSlot: string;
+      fallbackUsed?: boolean;
+      fallbackReason?: string;
+    };
   }>(res);
 }
 

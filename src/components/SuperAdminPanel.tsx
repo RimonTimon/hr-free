@@ -10,6 +10,7 @@ import {
   serverTimestamp,
   setDoc,
   updateDoc,
+  where,
   writeBatch,
 } from 'firebase/firestore';
 import {
@@ -23,7 +24,7 @@ import {
   Loader2,
   Trash2,
 } from 'lucide-react';
-import { db, handleFirestoreError, OperationType } from '../lib/firebase';
+import { db } from '../lib/firebase';
 import {
   apiGetAdminAgentStatus,
   apiTestRotationPing,
@@ -65,10 +66,31 @@ export const SuperAdminPanel: React.FC<SuperAdminPanelProps> = ({ user, onNaviga
   const [pinging, setPinging] = useState(false);
   const [savingSettings, setSavingSettings] = useState(false);
   const [notice, setNotice] = useState<{ type: 'info' | 'error'; text: string } | null>(null);
+  const [isAdminDoc, setIsAdminDoc] = useState(false);
 
-  const isAuthorized =
+  const isEmailAdmin =
     Boolean(user.emailVerified) &&
     (user.email || '').toLowerCase() === SUPER_ADMIN_EMAIL.toLowerCase();
+  const isAuthorized = Boolean(user.emailVerified) && (isEmailAdmin || isAdminDoc);
+
+  useEffect(() => {
+    let active = true;
+    async function checkAdminDoc() {
+      if (!user.emailVerified || isEmailAdmin) return;
+      try {
+        const snap = await getDoc(doc(db, 'admins', user.uid));
+        if (active && snap.exists()) {
+          setIsAdminDoc(true);
+        }
+      } catch {
+        // Ignore if not admin
+      }
+    }
+    void checkAdminDoc();
+    return () => {
+      active = false;
+    };
+  }, [user.uid, user.emailVerified, isEmailAdmin]);
 
   const loadAllAdminData = useCallback(async () => {
     if (!isAuthorized) {
@@ -182,7 +204,8 @@ export const SuperAdminPanel: React.FC<SuperAdminPanelProps> = ({ user, onNaviga
       await apiUpdateRotationStrategy({ strategy: settings.rotationStrategy });
       setNotice({ type: 'info', text: 'Global HireMe platform settings saved.' });
     } catch (err) {
-      handleFirestoreError(err, OperationType.WRITE, 'system_settings/global');
+      console.error('Failed to save settings:', err);
+      setNotice({ type: 'error', text: err instanceof Error ? err.message : 'Unable to save platform settings.' });
     } finally {
       setSavingSettings(false);
     }
@@ -200,21 +223,57 @@ export const SuperAdminPanel: React.FC<SuperAdminPanelProps> = ({ user, onNaviga
       );
       setNotice({ type: 'info', text: `${target.companyName} marked as ${nextStatus}.` });
     } catch (err) {
-      handleFirestoreError(err, OperationType.UPDATE, `users/${target.uid}`);
+      console.error('Failed to update user status:', err);
+      setNotice({ type: 'error', text: err instanceof Error ? err.message : 'Unable to update company status.' });
     }
   };
 
   const handleAdminPurgeJob = async (job: JobPost) => {
     try {
-      const appSnap = await getDocs(query(collection(db, 'jobs', job.id, 'applications'), limit(100)));
-      const batch = writeBatch(db);
-      appSnap.docs.forEach((d) => batch.delete(d.ref));
-      await batch.commit();
+      let deletedApps = 0;
+      let deletedInterviews = 0;
+
+      while (true) {
+        const appSnap = await getDocs(query(collection(db, 'jobs', job.id, 'applications'), limit(100)));
+        if (appSnap.empty) break;
+        const batch = writeBatch(db);
+        appSnap.docs.forEach((d) => batch.delete(d.ref));
+        await batch.commit();
+        deletedApps += appSnap.size;
+      }
+
+      while (true) {
+        const intSnap = await getDocs(
+          query(collection(db, 'interviews'), where('jobId', '==', job.id), limit(100))
+        );
+        if (intSnap.empty) break;
+        const batch = writeBatch(db);
+        intSnap.docs.forEach((d) => batch.delete(d.ref));
+        await batch.commit();
+        deletedInterviews += intSnap.size;
+      }
+
       await updateDoc(doc(db, 'jobs', job.id), {
         status: 'purged',
         updatedAt: serverTimestamp(),
       });
-      setNotice({ type: 'info', text: `Super Admin purged ${appSnap.size} CV(s) for "${job.title}".` });
+
+      const histSnap = await getDocs(
+        query(collection(db, 'hiring_histories'), where('jobId', '==', job.id), limit(25))
+      );
+      for (const hDoc of histSnap.docs) {
+        if (hDoc.data()?.retentionStatus !== 'purged') {
+          await updateDoc(hDoc.ref, {
+            retentionStatus: 'purged',
+            purgedAt: serverTimestamp(),
+          });
+        }
+      }
+
+      setNotice({
+        type: 'info',
+        text: `Super Admin purged ${deletedApps} CV(s) and ${deletedInterviews} mock interview(s) for "${job.title}".`,
+      });
       await loadAllAdminData();
     } catch (err) {
       setNotice({ type: 'error', text: err instanceof Error ? err.message : 'Admin purge failed.' });

@@ -37,6 +37,7 @@ export const MockInterviewExamPage: React.FC<MockInterviewExamPageProps> = ({
   const [securityNotice, setSecurityNotice] = useState('');
   const examStartEpochRef = useRef<number>(Date.now());
   const wasFullscreenRef = useRef(false);
+  const draftKey = `hireme_exam_draft_${interviewId}`;
 
   useEffect(() => {
     let active = true;
@@ -54,8 +55,55 @@ export const MockInterviewExamPage: React.FC<MockInterviewExamPageProps> = ({
         setSession(data);
         if (data.status === 'submitted' || data.status === 'evaluated') {
           setSubmittedDone(true);
-        } else if (data.questions.length > 0) {
-          setRemainingSec(data.questions[0].timeLimitSec || 180);
+          try {
+            localStorage.removeItem(draftKey);
+          } catch {
+            // Ignore storage errors
+          }
+        } else {
+          let restored = false;
+          try {
+            const rawDraft = localStorage.getItem(draftKey);
+            if (rawDraft) {
+              const draft = JSON.parse(rawDraft) as {
+                started?: boolean;
+                currentIndex?: number;
+                answersMap?: Record<string, string>;
+                timeSpentMap?: Record<string, number>;
+                telemetry?: Partial<SecurityTelemetry>;
+                examStartEpoch?: number;
+              };
+              if (draft.answersMap) setAnswersMap(draft.answersMap);
+              if (draft.timeSpentMap) setTimeSpentMap(draft.timeSpentMap);
+              if (typeof draft.currentIndex === 'number' && draft.currentIndex >= 0 && draft.currentIndex < data.questions.length) {
+                setCurrentIndex(draft.currentIndex);
+              }
+              if (draft.telemetry) {
+                setTelemetry((prev) => ({
+                  ...prev,
+                  tabSwitches: Math.max(prev.tabSwitches, draft.telemetry?.tabSwitches || 0),
+                  focusLosses: Math.max(prev.focusLosses, draft.telemetry?.focusLosses || 0),
+                  pasteAttempts: Math.max(prev.pasteAttempts, draft.telemetry?.pasteAttempts || 0),
+                  fullscreenExits: Math.max(prev.fullscreenExits, draft.telemetry?.fullscreenExits || 0),
+                }));
+              }
+              if (typeof draft.examStartEpoch === 'number') {
+                examStartEpochRef.current = draft.examStartEpoch;
+              }
+              if (draft.started) {
+                setStarted(true);
+                restored = true;
+                const q = data.questions[draft.currentIndex || 0];
+                const spent = draft.timeSpentMap?.[q?.id || ''] || 0;
+                setRemainingSec(Math.max(0, (q?.timeLimitSec || 180) - spent));
+              }
+            }
+          } catch {
+            // Ignore malformed local draft
+          }
+          if (!restored && data.questions.length > 0) {
+            setRemainingSec(data.questions[0].timeLimitSec || 180);
+          }
         }
       } catch {
         if (!active) return;
@@ -68,7 +116,27 @@ export const MockInterviewExamPage: React.FC<MockInterviewExamPageProps> = ({
     return () => {
       active = false;
     };
-  }, [interviewId]);
+  }, [interviewId, draftKey]);
+
+  // Persist exam draft & proctoring telemetry locally while exam is active
+  useEffect(() => {
+    if (!started || submittedDone || !session) return;
+    try {
+      localStorage.setItem(
+        draftKey,
+        JSON.stringify({
+          started,
+          currentIndex,
+          answersMap,
+          timeSpentMap,
+          telemetry,
+          examStartEpoch: examStartEpochRef.current,
+        })
+      );
+    } catch {
+      // Ignore storage quota errors
+    }
+  }, [draftKey, started, submittedDone, session, currentIndex, answersMap, timeSpentMap, telemetry]);
 
   // Real proctoring monitors active while exam is running
   useEffect(() => {
@@ -188,6 +256,11 @@ export const MockInterviewExamPage: React.FC<MockInterviewExamPageProps> = ({
         submittedAt: serverTimestamp(),
         updatedAt: serverTimestamp(),
       });
+      try {
+        localStorage.removeItem(draftKey);
+      } catch {
+        // Ignore storage errors
+      }
       if (document.fullscreenElement && document.exitFullscreen) {
         await document.exitFullscreen().catch(() => undefined);
       }

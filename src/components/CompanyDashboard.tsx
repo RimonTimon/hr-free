@@ -33,7 +33,7 @@ import {
   SlidersHorizontal,
   Search,
 } from 'lucide-react';
-import { db, generateSafeId, handleFirestoreError, OperationType } from '../lib/firebase';
+import { db, generateSafeId } from '../lib/firebase';
 import {
   apiEvaluateInterview,
   apiGenerateInterview,
@@ -223,7 +223,8 @@ export const CompanyDashboard: React.FC<CompanyDashboardProps> = ({
         .sort((a, b) => (b.createdAt?.toMillis?.() || 0) - (a.createdAt?.toMillis?.() || 0));
       setDispatches(dispList);
     } catch (err) {
-      handleFirestoreError(err, OperationType.LIST, 'jobs');
+      console.error('Failed to load workspace data:', err);
+      showBanner(err instanceof Error ? err.message : 'Unable to load workspace data right now.', 'error');
     } finally {
       setLoadingData(false);
     }
@@ -258,7 +259,8 @@ export const CompanyDashboard: React.FC<CompanyDashboardProps> = ({
           });
         setApplications(list);
       } catch (err) {
-        handleFirestoreError(err, OperationType.LIST, path);
+        console.error(`Failed to load applications for ${path}:`, err);
+        showBanner(err instanceof Error ? err.message : 'Unable to load candidate applications.', 'error');
       } finally {
         setLoadingApps(false);
       }
@@ -317,35 +319,57 @@ export const CompanyDashboard: React.FC<CompanyDashboardProps> = ({
     async (job: JobPost) => {
       setRetentionBusyJobId(job.id);
       try {
-        // Delete all applications under this job
-        const appSnap = await getDocs(
-          query(collection(db, 'jobs', job.id, 'applications'), where('companyId', '==', user.uid), limit(100))
-        );
-        const intSnap = await getDocs(
-          query(
-            collection(db, 'interviews'),
-            where('companyId', '==', user.uid),
-            where('jobId', '==', job.id),
-            limit(100)
-          )
-        );
+        let deletedApps = 0;
+        let deletedInterviews = 0;
 
-        const batch = writeBatch(db);
-        appSnap.docs.forEach((d) => batch.delete(d.ref));
-        intSnap.docs.forEach((d) => batch.delete(d.ref));
-        await batch.commit();
+        // Loop in batches of 100 so jobs with >100 applications purge completely
+        while (true) {
+          const appSnap = await getDocs(
+            query(collection(db, 'jobs', job.id, 'applications'), where('companyId', '==', user.uid), limit(100))
+          );
+          if (appSnap.empty) break;
+          const batch = writeBatch(db);
+          appSnap.docs.forEach((d) => batch.delete(d.ref));
+          await batch.commit();
+          deletedApps += appSnap.size;
+        }
+
+        while (true) {
+          const intSnap = await getDocs(
+            query(
+              collection(db, 'interviews'),
+              where('companyId', '==', user.uid),
+              where('jobId', '==', job.id),
+              limit(100)
+            )
+          );
+          if (intSnap.empty) break;
+          const batch = writeBatch(db);
+          intSnap.docs.forEach((d) => batch.delete(d.ref));
+          await batch.commit();
+          deletedInterviews += intSnap.size;
+        }
 
         await updateDoc(doc(db, 'jobs', job.id), {
           status: 'purged',
           updatedAt: serverTimestamp(),
         });
 
-        const matchingHistory = histories.find((h) => h.jobId === job.id);
-        if (matchingHistory && matchingHistory.retentionStatus !== 'purged') {
-          await updateDoc(doc(db, 'hiring_histories', matchingHistory.id), {
-            retentionStatus: 'purged',
-            purgedAt: serverTimestamp(),
-          });
+        const histSnap = await getDocs(
+          query(
+            collection(db, 'hiring_histories'),
+            where('companyId', '==', user.uid),
+            where('jobId', '==', job.id),
+            limit(25)
+          )
+        );
+        for (const hDoc of histSnap.docs) {
+          if (hDoc.data()?.retentionStatus !== 'purged') {
+            await updateDoc(hDoc.ref, {
+              retentionStatus: 'purged',
+              purgedAt: serverTimestamp(),
+            });
+          }
         }
 
         await loadWorkspaceData();
@@ -353,7 +377,7 @@ export const CompanyDashboard: React.FC<CompanyDashboardProps> = ({
           setApplications([]);
         }
         showBanner(
-          `Purged ${appSnap.size} CV(s) and ${intSnap.size} mock interview record(s) for "${job.title}". Compact history preserved.`
+          `Purged ${deletedApps} CV(s) and ${deletedInterviews} mock interview record(s) for "${job.title}". Compact history preserved.`
         );
       } catch (err) {
         showBanner(err instanceof Error ? err.message : 'Unable to purge job data.', 'error');
@@ -361,7 +385,7 @@ export const CompanyDashboard: React.FC<CompanyDashboardProps> = ({
         setRetentionBusyJobId('');
       }
     },
-    [histories, loadWorkspaceData, selectedJobId, user.uid]
+    [loadWorkspaceData, selectedJobId, user.uid]
   );
 
   // Trigger automatic cleanup for any completed job whose 24h window has elapsed
@@ -387,7 +411,8 @@ export const CompanyDashboard: React.FC<CompanyDashboardProps> = ({
       }
       showBanner('Company name updated.');
     } catch (err) {
-      handleFirestoreError(err, OperationType.UPDATE, `users/${user.uid}`);
+      console.error('Failed to update company name:', err);
+      showBanner(err instanceof Error ? err.message : 'Unable to update company name.', 'error');
     }
   };
 
@@ -475,7 +500,8 @@ export const CompanyDashboard: React.FC<CompanyDashboardProps> = ({
       setActiveTab('overview');
       showBanner('Job published! Share it directly on Facebook or copy the public CV drop link.');
     } catch (err) {
-      handleFirestoreError(err, OperationType.CREATE, `jobs/${jobId}`);
+      console.error('Failed to publish job:', err);
+      showBanner(err instanceof Error ? err.message : 'Unable to publish job post.', 'error');
     } finally {
       setPublishingJob(false);
     }
@@ -668,7 +694,8 @@ export const CompanyDashboard: React.FC<CompanyDashboardProps> = ({
         setInspectedApp({ ...app, status });
       }
     } catch (err) {
-      handleFirestoreError(err, OperationType.UPDATE, `jobs/${selectedJob.id}/applications/${app.id}`);
+      console.error('Failed to update candidate status:', err);
+      showBanner(err instanceof Error ? err.message : 'Unable to update candidate status.', 'error');
     }
   };
 

@@ -16,13 +16,14 @@ import { CompanyDashboard } from './components/CompanyDashboard';
 import { PublicJobApplyPage } from './components/PublicJobApplyPage';
 import { MockInterviewExamPage } from './components/MockInterviewExamPage';
 import { SuperAdminPanel } from './components/SuperAdminPanel';
-import type { UserProfile } from './types';
+import { SUPER_ADMIN_EMAIL, type SystemSettings, type UserProfile } from './types';
 
 function AppShell() {
   const [pathname, setPathname] = useState<string>(() => window.location.pathname || '/');
   const [user, setUser] = useState<User | null>(null);
   const [profile, setProfile] = useState<UserProfile | null>(null);
   const [authReady, setAuthReady] = useState(false);
+  const [signupBlocked, setSignupBlocked] = useState(false);
 
   const navigate = useCallback((nextPath: string) => {
     if (window.location.pathname !== nextPath) {
@@ -42,6 +43,7 @@ function AppShell() {
   useEffect(() => {
     const unsubscribe = onAuthStateChanged(auth, async (firebaseUser) => {
       setUser(firebaseUser);
+      setSignupBlocked(false);
       if (firebaseUser) {
         try {
           const userRef = doc(db, 'users', firebaseUser.uid);
@@ -49,22 +51,44 @@ function AppShell() {
           if (snap.exists()) {
             setProfile(snap.data() as UserProfile);
           } else if (firebaseUser.emailVerified && firebaseUser.email) {
-            const displayName = (firebaseUser.displayName || 'Recruiter').slice(0, 120);
-            const defaultCompany = `${displayName.split(' ')[0]} Recruiting`.slice(0, 120);
-            const newProfilePayload = {
-              uid: firebaseUser.uid,
-              displayName,
-              email: firebaseUser.email.slice(0, 140),
-              companyName: defaultCompany,
-              role: 'company' as const,
-              status: 'active' as const,
-              createdAt: serverTimestamp(),
-              updatedAt: serverTimestamp(),
-            };
-            await setDoc(userRef, newProfilePayload);
-            const createdSnap = await getDoc(userRef);
-            if (createdSnap.exists()) {
-              setProfile(createdSnap.data() as UserProfile);
+            const isBootstrapAdmin =
+              firebaseUser.email.toLowerCase() === SUPER_ADMIN_EMAIL.toLowerCase();
+            let allowSignups = true;
+            if (!isBootstrapAdmin) {
+              try {
+                const settingsSnap = await getDoc(doc(db, 'system_settings', 'global'));
+                if (settingsSnap.exists()) {
+                  const settingsData = settingsSnap.data() as Partial<SystemSettings>;
+                  if (settingsData.allowPublicSignups === false) {
+                    allowSignups = false;
+                  }
+                }
+              } catch {
+                // Default allow if settings doc is missing
+              }
+            }
+
+            if (!allowSignups) {
+              setSignupBlocked(true);
+              setProfile(null);
+            } else {
+              const displayName = (firebaseUser.displayName || 'Recruiter').slice(0, 120);
+              const defaultCompany = `${displayName.split(' ')[0]} Recruiting`.slice(0, 120);
+              const newProfilePayload = {
+                uid: firebaseUser.uid,
+                displayName,
+                email: firebaseUser.email.slice(0, 140),
+                companyName: defaultCompany,
+                role: 'company' as const,
+                status: 'active' as const,
+                createdAt: serverTimestamp(),
+                updatedAt: serverTimestamp(),
+              };
+              await setDoc(userRef, newProfilePayload);
+              const createdSnap = await getDoc(userRef);
+              if (createdSnap.exists()) {
+                setProfile(createdSnap.data() as UserProfile);
+              }
             }
           }
         } catch (err) {
@@ -135,6 +159,25 @@ function AppShell() {
           onSignIn={handleSignIn}
           onNavigate={navigate}
         />
+      );
+    }
+    if (signupBlocked) {
+      return (
+        <div className="min-h-screen bg-slate-50 flex items-center justify-center p-6">
+          <div className="max-w-md w-full bg-white border border-slate-200 rounded-xl p-8 text-center">
+            <h1 className="font-display text-xl font-bold text-slate-950">New Signups Paused</h1>
+            <p className="mt-2 text-sm text-slate-600">
+              Public company onboarding is currently paused by the platform administrator. Please contact support or try again later.
+            </p>
+            <button
+              type="button"
+              onClick={() => void handleSignOut()}
+              className="mt-6 px-4 py-2 text-sm font-semibold text-white bg-slate-900 rounded-lg"
+            >
+              Sign Out
+            </button>
+          </div>
+        </div>
       );
     }
     if (profile?.status === 'suspended') {
