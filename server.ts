@@ -1,21 +1,28 @@
 import 'dotenv/config';
+import dns from 'dns';
 import express from 'express';
 import fs from 'fs';
 import multer from 'multer';
+import net from 'net';
 import nodemailer from 'nodemailer';
 import path from 'path';
 import { createServer as createViteServer } from 'vite';
 import { Type } from '@google/genai';
 import { geminiRotator, RotationStrategy } from './server/geminiRotator.ts';
 import { getPythonAgentTelemetry, runPythonAgent } from './server/pythonBridge.ts';
-import { requireFirebaseAuth, requireSuperAdmin } from './server/authVerify.ts';
+import {
+  clearAccountStateCache,
+  requireActiveCompanyAuth,
+  requireFirebaseAuth,
+  requireSuperAdmin,
+} from './server/authVerify.ts';
 
 const PORT = 3000;
 const MODEL_PRIMARY = (process.env.GEMINI_MODEL || 'gemini-2.5-flash').trim();
 
 const app = express();
 app.disable('x-powered-by');
-app.set('trust proxy', 1);
+app.set('trust proxy', true);
 app.use((_req, res, next) => {
   res.setHeader('X-Content-Type-Options', 'nosniff');
   res.setHeader('Referrer-Policy', 'strict-origin-when-cross-origin');
@@ -24,7 +31,23 @@ app.use((_req, res, next) => {
 });
 app.use(express.json({ limit: '4mb' }));
 
-// Lightweight in-memory rate limiter for public CV extraction endpoint
+// Extract real client IP cleanly behind Cloudflare + Google Cloud Run load balancers
+function getClientIp(req: express.Request): string {
+  const cfIp = req.headers['cf-connecting-ip'];
+  if (typeof cfIp === 'string' && net.isIP(cfIp.trim()) !== 0) {
+    return cfIp.trim();
+  }
+  const xff = req.headers['x-forwarded-for'];
+  if (typeof xff === 'string' && xff.trim()) {
+    const first = xff.split(',')[0].trim();
+    if (net.isIP(first) !== 0) {
+      return first;
+    }
+  }
+  return req.ip || 'unknown';
+}
+
+// Lightweight in-memory rate limiter for public & AI endpoints
 const rateBucket = new Map<string, { count: number; resetAt: number }>();
 
 function pruneRateBucket(now = Date.now()): void {
@@ -37,14 +60,14 @@ function pruneRateBucket(now = Date.now()): void {
 
 setInterval(() => pruneRateBucket(), 15 * 60_000).unref();
 
-function checkPublicRateLimit(ip: string, maxRequests = 25, windowMs = 15 * 60_000): boolean {
+function checkPublicRateLimit(key: string, maxRequests = 25, windowMs = 15 * 60_000): boolean {
   const now = Date.now();
-  if (rateBucket.size > 200) {
+  if (rateBucket.size > 400) {
     pruneRateBucket(now);
   }
-  const entry = rateBucket.get(ip);
+  const entry = rateBucket.get(key);
   if (!entry || now > entry.resetAt) {
-    rateBucket.set(ip, { count: 1, resetAt: now + windowMs });
+    rateBucket.set(key, { count: 1, resetAt: now + windowMs });
     return true;
   }
   if (entry.count >= maxRequests) return false;
@@ -209,10 +232,264 @@ function parseGeminiJson<T>(rawText: string | undefined, fallback: T): T {
 }
 
 // ---------------------------------------------------------------------------
-// 1. AI Job Post & Facebook Copy Generator (Company Authenticated)
+// 0. Health Probe & Global Company Onboarding Verification (Cloudflare / Cloud Run Ready)
 // ---------------------------------------------------------------------------
-app.post('/api/agents/generate-job', requireFirebaseAuth, async (req, res) => {
+app.get('/api/health', (_req, res) => {
+  res.json({ ok: true, service: 'hireme', timestamp: new Date().toISOString() });
+});
+
+const FREE_EMAIL_DOMAINS = new Set([
+  'gmail.com',
+  'googlemail.com',
+  'yahoo.com',
+  'yahoo.co.uk',
+  'outlook.com',
+  'hotmail.com',
+  'live.com',
+  'icloud.com',
+  'me.com',
+  'aol.com',
+  'proton.me',
+  'protonmail.com',
+  'zoho.com',
+  'gmx.com',
+]);
+
+const BLOCKED_DISPOSABLE_OR_SHORTENER_DOMAINS = new Set([
+  'mailinator.com',
+  'tempmail.com',
+  'temp-mail.org',
+  'guerrillamail.com',
+  '10minutemail.com',
+  'yopmail.com',
+  'trashmail.com',
+  'sharklasers.com',
+  'discard.email',
+  'bit.ly',
+  'tinyurl.com',
+  't.co',
+  'goo.gl',
+  'ow.ly',
+  'is.gd',
+  'rb.gy',
+  'example.com',
+  'example.org',
+  'example.net',
+  'test.com',
+]);
+
+function isPrivateOrReservedIp(ip: string): boolean {
+  const lower = ip.toLowerCase();
+  if (lower === '::1' || lower.startsWith('fe80:') || lower.startsWith('fc') || lower.startsWith('fd')) {
+    return true;
+  }
+  const parts = lower.split('.').map(Number);
+  if (parts.length !== 4 || parts.some((n) => Number.isNaN(n))) return false;
+  const [a, b] = parts;
+  if (a === 10 || a === 127 || a === 0) return true;
+  if (a === 169 && b === 254) return true;
+  if (a === 172 && b >= 16 && b <= 31) return true;
+  if (a === 192 && b === 168) return true;
+  if (a === 100 && b >= 64 && b <= 127) return true;
+  return false;
+}
+
+async function resolvePublicWebsiteHost(hostname: string): Promise<boolean> {
+  const withTimeout = <T,>(promise: Promise<T>, ms = 1800): Promise<T> =>
+    Promise.race([
+      promise,
+      new Promise<T>((_, reject) => setTimeout(() => reject(new Error('DNS timeout')), ms)),
+    ]);
+
   try {
+    const v4 = await withTimeout(dns.promises.resolve4(hostname));
+    if (v4.length > 0) {
+      return !v4.some(isPrivateOrReservedIp);
+    }
+  } catch {
+    // Try AAAA or MX next
+  }
+  try {
+    const v6 = await withTimeout(dns.promises.resolve6(hostname));
+    if (v6.length > 0) {
+      return !v6.some(isPrivateOrReservedIp);
+    }
+  } catch {
+    // Try MX next
+  }
+  try {
+    const mx = await withTimeout(dns.promises.resolveMx(hostname));
+    return mx.length > 0;
+  } catch {
+    return false;
+  }
+}
+
+function getRootDomain(hostname: string): string {
+  const clean = hostname.toLowerCase().replace(/^www\./, '');
+  const parts = clean.split('.').filter(Boolean);
+  if (parts.length <= 2) return clean;
+  return parts.slice(-2).join('.');
+}
+
+app.post('/api/onboarding/verify-company', requireFirebaseAuth, async (req, res) => {
+  try {
+    const user = req.firebaseUser!;
+    const clientIp = getClientIp(req);
+    if (!checkPublicRateLimit(`onboard:ip:${clientIp}`, 12, 15 * 60_000) ||
+        !checkPublicRateLimit(`onboard:uid:${user.uid}`, 8, 15 * 60_000)) {
+      res.status(429).json({ error: 'Too many verification attempts. Please wait a few minutes and try again.' });
+      return;
+    }
+
+    const body = req.body || {};
+    if (typeof body.websiteConfirm === 'string' && body.websiteConfirm.trim().length > 0) {
+      res.status(400).json({ error: 'Automated bot submission rejected.' });
+      return;
+    }
+
+    // Optional Cloudflare Turnstile verification when deployed behind Cloudflare
+    const turnstileSecret = (process.env.TURNSTILE_SECRET_KEY || '').trim();
+    if (turnstileSecret) {
+      const turnstileToken = typeof body.turnstileToken === 'string' ? body.turnstileToken.trim() : '';
+      if (!turnstileToken) {
+        res.status(400).json({ error: 'Please complete the Cloudflare security check first.' });
+        return;
+      }
+      const verifyBody = new URLSearchParams({
+        secret: turnstileSecret,
+        response: turnstileToken,
+        remoteip: clientIp === 'unknown' ? '' : clientIp,
+      });
+      const tsRes = await fetch('https://challenges.cloudflare.com/turnstile/v0/siteverify', {
+        method: 'POST',
+        body: verifyBody,
+      });
+      const tsJson = (await tsRes.json().catch(() => ({}))) as { success?: boolean };
+      if (!tsJson.success) {
+        res.status(403).json({ error: 'Cloudflare security verification failed. Please retry.' });
+        return;
+      }
+    }
+
+    const emailDomain = (user.email.split('@')[1] || '').toLowerCase();
+    if (!emailDomain || BLOCKED_DISPOSABLE_OR_SHORTENER_DOMAINS.has(emailDomain)) {
+      res.status(403).json({ error: 'Temporary or disposable email accounts cannot register a company workspace.' });
+      return;
+    }
+
+    const companyName = String(body.companyName || '').replace(/\s+/g, ' ').trim();
+    if (companyName.length < 2 || companyName.length > 120 || /[<>`{}]/.test(companyName)) {
+      res.status(400).json({ error: 'Please enter a valid registered company or organization name.' });
+      return;
+    }
+
+    const rawWebsite = String(body.companyWebsite || '').trim();
+    const normalizedInputUrl = /^https?:\/\//i.test(rawWebsite) ? rawWebsite : `https://${rawWebsite}`;
+    let parsedUrl: URL;
+    try {
+      parsedUrl = new URL(normalizedInputUrl);
+    } catch {
+      res.status(400).json({ error: 'Please enter a valid company website URL (e.g. https://yourcompany.com).' });
+      return;
+    }
+
+    if (parsedUrl.protocol !== 'https:' && parsedUrl.protocol !== 'http:') {
+      res.status(400).json({ error: 'Website URL must use https:// or http://.' });
+      return;
+    }
+
+    const host = parsedUrl.hostname.toLowerCase();
+    if (
+      !host ||
+      host === 'localhost' ||
+      host.endsWith('.local') ||
+      host.endsWith('.internal') ||
+      net.isIP(host) !== 0 ||
+      !host.includes('.') ||
+      BLOCKED_DISPOSABLE_OR_SHORTENER_DOMAINS.has(host) ||
+      BLOCKED_DISPOSABLE_OR_SHORTENER_DOMAINS.has(getRootDomain(host))
+    ) {
+      res.status(400).json({
+        error: 'Please enter your official public company domain (URL shorteners, IPs, and test domains are not accepted).',
+      });
+      return;
+    }
+
+    const dnsResolvable = await resolvePublicWebsiteHost(host);
+    if (!dnsResolvable) {
+      res.status(400).json({
+        error: `We could not verify an active public website at "${host}". Please check the domain spelling.`,
+      });
+      return;
+    }
+
+    const country = String(body.country || '').replace(/\s+/g, ' ').trim().slice(0, 80);
+    const allowedSizes = new Set(['1-10', '11-50', '51-200', '201-1000', '1000+']);
+    const companySize = String(body.companySize || '').trim();
+    const industry = String(body.industry || '').replace(/\s+/g, ' ').trim().slice(0, 80);
+    const recruiterRole = String(body.recruiterRole || '').replace(/\s+/g, ' ').trim().slice(0, 80);
+
+    if (country.length < 2 || !allowedSizes.has(companySize) || industry.length < 2 || recruiterRole.length < 2) {
+      res.status(400).json({ error: 'Please complete country, company size, industry, and your role.' });
+      return;
+    }
+
+    let linkedInUrl = String(body.linkedInUrl || '').trim().slice(0, 240);
+    if (linkedInUrl) {
+      try {
+        const li = new URL(/^https?:\/\//i.test(linkedInUrl) ? linkedInUrl : `https://${linkedInUrl}`);
+        if (!li.hostname.toLowerCase().endsWith('linkedin.com')) {
+          res.status(400).json({ error: 'LinkedIn URL must point to linkedin.com.' });
+          return;
+        }
+        linkedInUrl = `https://${li.hostname}${li.pathname}`.slice(0, 240);
+      } catch {
+        res.status(400).json({ error: 'Please enter a valid LinkedIn company page URL or leave it blank.' });
+        return;
+      }
+    }
+
+    const isFreeEmail = FREE_EMAIL_DOMAINS.has(emailDomain);
+    const websiteRoot = getRootDomain(host);
+    const emailRoot = getRootDomain(emailDomain);
+    const domainMatch = !isFreeEmail && (emailDomain === host || emailRoot === websiteRoot);
+
+    const verificationStatus: 'domain_verified' | 'website_verified' = domainMatch
+      ? 'domain_verified'
+      : 'website_verified';
+
+    clearAccountStateCache(user.uid);
+
+    res.json({
+      verified: true,
+      verificationStatus,
+      domainMatch,
+      normalized: {
+        companyName,
+        companyWebsite: `${parsedUrl.protocol}//${host}`,
+        country,
+        companySize,
+        industry,
+        recruiterRole,
+        linkedInUrl,
+      },
+    });
+  } catch (err) {
+    res.status(500).json({ error: sanitizeServerError(err, 'Unable to verify company details') });
+  }
+});
+
+// ---------------------------------------------------------------------------
+// 1. AI Job Post & Facebook Copy Generator (Active Onboarded Company)
+// ---------------------------------------------------------------------------
+app.post('/api/agents/generate-job', requireActiveCompanyAuth, async (req, res) => {
+  try {
+    const uid = req.firebaseUser!.uid;
+    if (!checkPublicRateLimit(`genjob:${uid}`, 25, 60 * 60_000)) {
+      res.status(429).json({ error: 'Hourly job drafting limit reached. Please wait a bit before generating more posts.' });
+      return;
+    }
     const body = req.body || {};
     if (!body.roleTitle || typeof body.roleTitle !== 'string' || body.roleTitle.trim().length < 2) {
       res.status(400).json({ error: 'Please provide a valid Role Title.' });
@@ -300,8 +577,8 @@ app.post('/api/agents/generate-job', requireFirebaseAuth, async (req, res) => {
 // ---------------------------------------------------------------------------
 app.post('/api/agents/extract-cv', upload.single('cvFile'), async (req, res) => {
   try {
-    const clientIp = req.ip || 'unknown';
-    if (!checkPublicRateLimit(clientIp)) {
+    const clientIp = getClientIp(req);
+    if (!checkPublicRateLimit(`extract:${clientIp}`, 25, 15 * 60_000)) {
       res.status(429).json({ error: 'Too many CV uploads. Please wait a few minutes and try again.' });
       return;
     }
@@ -448,8 +725,13 @@ app.post('/api/agents/extract-cv', upload.single('cvFile'), async (req, res) => 
 // ---------------------------------------------------------------------------
 // 3. AI CV Screening, Skill Matching & Ranking (Company Authenticated)
 // ---------------------------------------------------------------------------
-app.post('/api/agents/screen-candidates', requireFirebaseAuth, async (req, res) => {
+app.post('/api/agents/screen-candidates', requireActiveCompanyAuth, async (req, res) => {
   try {
+    const uid = req.firebaseUser!.uid;
+    if (!checkPublicRateLimit(`screen:${uid}`, 30, 60 * 60_000)) {
+      res.status(429).json({ error: 'Hourly AI screening limit reached. Please try again later.' });
+      return;
+    }
     const { job, candidates, shortlistThreshold = 70 } = req.body || {};
     if (!job || !Array.isArray(candidates) || candidates.length === 0) {
       res.status(400).json({ error: 'Job details and at least one candidate are required.' });
@@ -565,7 +847,7 @@ app.post('/api/agents/screen-candidates', requireFirebaseAuth, async (req, res) 
 // ---------------------------------------------------------------------------
 // 4. AI Mock Interview Question Generator (Company Authenticated + Python Fallback)
 // ---------------------------------------------------------------------------
-app.post('/api/agents/generate-interview', requireFirebaseAuth, async (req, res) => {
+app.post('/api/agents/generate-interview', requireActiveCompanyAuth, async (req, res) => {
   try {
     const {
       jobTitle,
@@ -682,7 +964,7 @@ Mix practical technical/role-specific questions, real-world scenario problem-sol
 // ---------------------------------------------------------------------------
 app.post('/api/agents/followup-question', async (req, res) => {
   try {
-    const clientIp = req.ip || 'unknown';
+    const clientIp = getClientIp(req);
     if (!checkPublicRateLimit(`followup:${clientIp}`, 90, 15 * 60_000)) {
       res.status(429).json({ error: 'Too many follow-up requests. Please wait a moment.' });
       return;
@@ -808,7 +1090,7 @@ Decide the next interviewer message:
 // ---------------------------------------------------------------------------
 // 5. AI Mock Interview + Proctoring Security Evaluator (Company Auth + Python Fallback)
 // ---------------------------------------------------------------------------
-app.post('/api/agents/evaluate-interview', requireFirebaseAuth, async (req, res) => {
+app.post('/api/agents/evaluate-interview', requireActiveCompanyAuth, async (req, res) => {
   try {
     const {
       jobTitle,
@@ -972,7 +1254,7 @@ function buildSmtpTransporter() {
 // ---------------------------------------------------------------------------
 // 6. Top-N Main Interview Email Dispatcher (Company Authenticated)
 // ---------------------------------------------------------------------------
-app.post('/api/agents/send-invites', requireFirebaseAuth, async (req, res) => {
+app.post('/api/agents/send-invites', requireActiveCompanyAuth, async (req, res) => {
   try {
     const { companyName, jobTitle, interviewDate, interviewTime, meetingLink, customMessage, recipients } =
       req.body || {};
@@ -1088,7 +1370,7 @@ app.post('/api/agents/send-invites', requireFirebaseAuth, async (req, res) => {
 // ---------------------------------------------------------------------------
 // 6b. Bulk AI Mock Exam Invite & Schedule Reminder Dispatcher
 // ---------------------------------------------------------------------------
-app.post('/api/agents/send-mock-invites', requireFirebaseAuth, async (req, res) => {
+app.post('/api/agents/send-mock-invites', requireActiveCompanyAuth, async (req, res) => {
   try {
     const { companyName, jobTitle, scheduledAtText = '', customMessage = '', recipients } = req.body || {};
     if (!Array.isArray(recipients) || recipients.length === 0) {
@@ -1206,7 +1488,7 @@ app.post('/api/agents/send-mock-invites', requireFirebaseAuth, async (req, res) 
 // ---------------------------------------------------------------------------
 // 6c. Constructive Rejection / Feedback Email Dispatcher (Non-Selected)
 // ---------------------------------------------------------------------------
-app.post('/api/agents/send-feedback', requireFirebaseAuth, async (req, res) => {
+app.post('/api/agents/send-feedback', requireActiveCompanyAuth, async (req, res) => {
   try {
     const { companyName, jobTitle, customMessage = '', recipients } = req.body || {};
     if (!Array.isArray(recipients) || recipients.length === 0) {
@@ -1337,7 +1619,7 @@ app.post('/api/agents/send-feedback', requireFirebaseAuth, async (req, res) => {
 // ---------------------------------------------------------------------------
 // 7. 24-Hour Auto-Cleanup & Compact History Planner (Company / Admin)
 // ---------------------------------------------------------------------------
-app.post('/api/agents/plan-retention', requireFirebaseAuth, async (req, res) => {
+app.post('/api/agents/plan-retention', requireActiveCompanyAuth, async (req, res) => {
   try {
     const plan = await runPythonAgent<Record<string, unknown>>('build_retention_plan', req.body || {});
     res.json(plan);

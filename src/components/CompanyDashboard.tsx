@@ -168,6 +168,7 @@ export const CompanyDashboard: React.FC<CompanyDashboardProps> = ({
     Boolean(user.emailVerified) &&
     ((user.email || '').toLowerCase() === SUPER_ADMIN_EMAIL.toLowerCase() ||
       profile?.role === 'super_admin');
+  const isPendingReview = !isSuperAdmin && profile?.verificationStatus === 'pending_review';
 
   useEffect(() => {
     if (profile?.companyName) {
@@ -478,6 +479,10 @@ export const CompanyDashboard: React.FC<CompanyDashboardProps> = ({
   // Generate AI Job Post via Python + Gemini
   const handleGenerateJob = async (e: React.FormEvent) => {
     e.preventDefault();
+    if (isPendingReview) {
+      showBanner('Your workspace is pending review. Job generation unlocks after admin verification.', 'error');
+      return;
+    }
     if (!roleTitle.trim()) {
       showBanner('Enter a role title to generate a job post.', 'error');
       return;
@@ -520,6 +525,10 @@ export const CompanyDashboard: React.FC<CompanyDashboardProps> = ({
 
   // Publish Job to Firestore & generate live Facebook / CV drop link
   const handlePublishJob = async () => {
+    if (isPendingReview) {
+      showBanner('Your workspace is pending review. Publishing jobs unlocks once verified.', 'error');
+      return;
+    }
     if (!generatedDraft || !roleTitle.trim()) return;
     setPublishingJob(true);
     const jobId = generateSafeId('job');
@@ -568,6 +577,10 @@ export const CompanyDashboard: React.FC<CompanyDashboardProps> = ({
 
   // Explicit one-click sample pipeline seeder
   const handleLoadSamplePipeline = async () => {
+    if (isPendingReview) {
+      showBanner('Your workspace is pending review. Publishing sample jobs unlocks once verified.', 'error');
+      return;
+    }
     setSeedingSample(true);
     setBannerMsg(null);
     const jobId = generateSafeId('job');
@@ -1415,6 +1428,20 @@ export const CompanyDashboard: React.FC<CompanyDashboardProps> = ({
         </header>
 
         <main className="flex-1 p-4 sm:p-6 lg:p-8 max-w-6xl w-full mx-auto space-y-6">
+          {isPendingReview && (
+            <div className="rounded-lg border border-amber-200/80 bg-amber-50/70 px-4 py-3 text-xs text-amber-900 flex items-center justify-between gap-4">
+              <div className="flex items-center gap-2.5">
+                <span className="w-1.5 h-1.5 rounded-full bg-amber-500 shrink-0" />
+                <span>
+                  Your company workspace is currently queued for verification review. Publishing new job posts and AI actions will unlock automatically once approved.
+                </span>
+              </div>
+              <span className="font-mono text-[11px] font-medium text-amber-800 whitespace-nowrap shrink-0">
+                Pending Review
+              </span>
+            </div>
+          )}
+
           {bannerMsg && (
             <div
               className={`rounded-lg border px-4 py-2.5 flex items-center justify-between gap-4 text-xs font-medium ${
@@ -1487,38 +1514,99 @@ export const CompanyDashboard: React.FC<CompanyDashboardProps> = ({
                     </div>
                   </div>
 
-                  {/* Company Profile & Sample Pipeline Bar */}
-                  <div className="saas-surface rounded-xl p-5 flex flex-col sm:flex-row sm:items-end justify-between gap-4">
-                    <div className="flex-1 max-w-md">
-                      <label className="block text-xs font-medium text-neutral-600 mb-1.5">
-                        Company Name (shown on social shares & candidate CV portal)
-                      </label>
-                      <div className="flex items-center gap-2">
-                        <input
-                          type="text"
-                          maxLength={120}
-                          value={companyNameInput}
-                          onChange={(e) => setCompanyNameInput(e.target.value)}
-                          className="saas-input"
-                        />
-                        <button
-                          type="button"
-                          onClick={() => void handleSaveCompanyName()}
-                          className="px-3.5 py-2 text-xs font-medium text-neutral-800 bg-neutral-100 hover:bg-neutral-200 rounded-lg transition-colors whitespace-nowrap shrink-0"
-                        >
-                          Save
-                        </button>
+                  {/* Company Profile & Verification Summary Bar */}
+                  <div className="saas-surface rounded-xl p-5 space-y-4">
+                    <div className="flex flex-col sm:flex-row sm:items-end justify-between gap-4">
+                      <div className="flex-1 max-w-md">
+                        <label className="block text-xs font-medium text-neutral-600 mb-1.5">
+                          Company Name (shown on social shares & candidate CV portal)
+                        </label>
+                        <div className="flex items-center gap-2">
+                          <input
+                            type="text"
+                            maxLength={120}
+                            value={companyNameInput}
+                            onChange={(e) => setCompanyNameInput(e.target.value)}
+                            className="saas-input"
+                          />
+                          <button
+                            type="button"
+                            onClick={() => void handleSaveCompanyName()}
+                            className="px-3.5 py-2 text-xs font-medium text-neutral-800 bg-neutral-100 hover:bg-neutral-200 rounded-lg transition-colors whitespace-nowrap shrink-0"
+                          >
+                            Save
+                          </button>
+                        </div>
                       </div>
+
+                      <button
+                        type="button"
+                        disabled={seedingSample || isPendingReview}
+                        onClick={() => void handleLoadSamplePipeline()}
+                        className="px-3.5 py-2 text-xs font-medium text-neutral-700 bg-white border border-black/[0.1] rounded-lg hover:bg-neutral-50 hover:border-black/[0.18] transition-colors disabled:opacity-50 whitespace-nowrap shrink-0"
+                      >
+                        {seedingSample ? 'Loading sample...' : t(lang, 'loadSample')}
+                      </button>
                     </div>
 
-                    <button
-                      type="button"
-                      disabled={seedingSample}
-                      onClick={() => void handleLoadSamplePipeline()}
-                      className="px-3.5 py-2 text-xs font-medium text-neutral-700 bg-white border border-black/[0.1] rounded-lg hover:bg-neutral-50 hover:border-black/[0.18] transition-colors disabled:opacity-50 whitespace-nowrap shrink-0"
-                    >
-                      {seedingSample ? 'Loading sample...' : t(lang, 'loadSample')}
-                    </button>
+                    <div className="pt-3 border-t border-black/[0.05] flex flex-wrap items-center justify-between gap-3 text-xs text-neutral-500">
+                      <div className="flex flex-wrap items-center gap-x-3 gap-y-1">
+                        <span className="inline-flex items-center gap-1.5 font-medium text-neutral-800">
+                          <span
+                            className={`w-1.5 h-1.5 rounded-full ${
+                              profile?.verificationStatus === 'domain_verified'
+                                ? 'bg-emerald-500'
+                                : profile?.verificationStatus === 'website_verified'
+                                  ? 'bg-blue-600'
+                                  : profile?.verificationStatus === 'pending_review'
+                                    ? 'bg-amber-500'
+                                    : 'bg-neutral-400'
+                            }`}
+                          />
+                          <span>
+                            {profile?.verificationStatus === 'domain_verified'
+                              ? 'Domain Verified'
+                              : profile?.verificationStatus === 'website_verified'
+                                ? 'Website Verified'
+                                : profile?.verificationStatus === 'pending_review'
+                                  ? 'Pending Review'
+                                  : 'Verified Workspace'}
+                          </span>
+                        </span>
+                        {profile?.country && (
+                          <>
+                            <span aria-hidden="true">·</span>
+                            <span>{profile.country}</span>
+                          </>
+                        )}
+                        {profile?.industry && (
+                          <>
+                            <span aria-hidden="true">·</span>
+                            <span>{profile.industry}</span>
+                          </>
+                        )}
+                        {profile?.companySize && (
+                          <>
+                            <span aria-hidden="true">·</span>
+                            <span>{profile.companySize} employees</span>
+                          </>
+                        )}
+                      </div>
+
+                      {profile?.companyWebsite && /^https?:\/\//i.test(profile.companyWebsite) && (
+                        <a
+                          href={profile.companyWebsite}
+                          target="_blank"
+                          rel="noopener noreferrer"
+                          className="inline-flex items-center gap-1 text-neutral-600 hover:text-neutral-950 transition-colors"
+                        >
+                          <span className="truncate max-w-[220px]">
+                            {profile.companyWebsite.replace(/^https?:\/\//i, '')}
+                          </span>
+                          <ExternalLink className="w-3 h-3 shrink-0" />
+                        </a>
+                      )}
+                    </div>
                   </div>
 
                   {/* Jobs Ledger Table */}
@@ -1826,7 +1914,7 @@ export const CompanyDashboard: React.FC<CompanyDashboardProps> = ({
 
                     <button
                       type="submit"
-                      disabled={generatingJob}
+                      disabled={generatingJob || isPendingReview}
                       className="w-full py-2.5 px-4 text-xs font-medium text-white bg-neutral-950 rounded-lg hover:bg-neutral-800 transition-colors disabled:opacity-50"
                     >
                       {generatingJob ? 'Generating with Python AI Agent...' : 'Generate Job & Social Post'}
@@ -1856,7 +1944,7 @@ export const CompanyDashboard: React.FC<CompanyDashboardProps> = ({
                           </div>
                           <button
                             type="button"
-                            disabled={publishingJob}
+                            disabled={publishingJob || isPendingReview}
                             onClick={() => void handlePublishJob()}
                             className="px-4 py-2 text-xs font-medium text-white bg-neutral-950 rounded-lg hover:bg-neutral-800 disabled:opacity-50 whitespace-nowrap shrink-0"
                           >

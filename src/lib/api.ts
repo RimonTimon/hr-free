@@ -20,6 +20,39 @@ async function parseResponse<T>(res: Response): Promise<T> {
   return data;
 }
 
+export async function apiVerifyCompanyOnboarding(payload: {
+  companyName: string;
+  companyWebsite: string;
+  country: string;
+  companySize: '1-10' | '11-50' | '51-200' | '201-1000' | '1000+';
+  industry: string;
+  recruiterRole: string;
+  linkedInUrl?: string;
+  websiteConfirm?: string;
+  turnstileToken?: string;
+}) {
+  const headers = await getAuthHeaders();
+  const res = await fetch('/api/onboarding/verify-company', {
+    method: 'POST',
+    headers,
+    body: JSON.stringify(payload),
+  });
+  return parseResponse<{
+    verified: boolean;
+    verificationStatus: 'domain_verified' | 'website_verified';
+    domainMatch: boolean;
+    normalized: {
+      companyName: string;
+      companyWebsite: string;
+      country: string;
+      companySize: '1-10' | '11-50' | '51-200' | '201-1000' | '1000+';
+      industry: string;
+      recruiterRole: string;
+      linkedInUrl: string;
+    };
+  }>(res);
+}
+
 export async function apiGenerateJobPost(payload: {
   companyName: string;
   roleTitle: string;

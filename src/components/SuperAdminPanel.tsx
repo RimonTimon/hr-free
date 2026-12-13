@@ -15,6 +15,7 @@ import {
 } from 'firebase/firestore';
 import {
   ArrowLeft,
+  ExternalLink,
   RefreshCw,
   Loader2,
   Trash2,
@@ -220,6 +221,31 @@ export const SuperAdminPanel: React.FC<SuperAdminPanelProps> = ({ user, onNaviga
     } catch (err) {
       console.error('Failed to update user status:', err);
       setNotice({ type: 'error', text: err instanceof Error ? err.message : 'Unable to update company status.' });
+    }
+  };
+
+  const handleUpdateVerificationStatus = async (
+    target: UserProfile,
+    nextVerification: 'domain_verified' | 'website_verified' | 'pending_review'
+  ) => {
+    try {
+      await updateDoc(doc(db, 'users', target.uid), {
+        verificationStatus: nextVerification,
+        updatedAt: serverTimestamp(),
+      });
+      setUsersList((prev) =>
+        prev.map((u) => (u.uid === target.uid ? { ...u, verificationStatus: nextVerification } : u))
+      );
+      setNotice({
+        type: 'info',
+        text: `${target.companyName} verification updated to ${nextVerification.replace('_', ' ')}.`,
+      });
+    } catch (err) {
+      console.error('Failed to update verification status:', err);
+      setNotice({
+        type: 'error',
+        text: err instanceof Error ? err.message : 'Unable to update verification status.',
+      });
     }
   };
 
@@ -606,30 +632,116 @@ export const SuperAdminPanel: React.FC<SuperAdminPanelProps> = ({ user, onNaviga
                   </span>
                 </div>
                 <div className="divide-y divide-black/[0.05] text-xs">
-                  {usersList.map((u) => (
-                    <div
-                      key={u.uid}
-                      className="group px-6 py-3.5 flex items-center justify-between gap-4 hover:bg-neutral-50/70 transition-colors"
-                    >
-                      <div className="min-w-0">
-                        <p className="font-medium text-neutral-950 text-[13px] truncate">{u.companyName}</p>
-                        <p className="text-neutral-500 truncate mt-0.5">
-                          {u.displayName} · {u.email}
-                        </p>
-                      </div>
-                      <button
-                        type="button"
-                        onClick={() => void handleToggleUserStatus(u)}
-                        className={`font-medium whitespace-nowrap shrink-0 transition-colors ${
-                          u.status === 'active'
-                            ? 'text-neutral-500 hover:text-red-600'
-                            : 'text-red-600 hover:text-emerald-700'
-                        }`}
+                  {usersList.map((u) => {
+                    const safeWebsite =
+                      u.companyWebsite && /^https?:\/\//i.test(u.companyWebsite)
+                        ? u.companyWebsite
+                        : '';
+                    const safeLinkedIn =
+                      u.linkedInUrl && /^https?:\/\//i.test(u.linkedInUrl) ? u.linkedInUrl : '';
+                    const vStatus = u.verificationStatus;
+
+                    return (
+                      <div
+                        key={u.uid}
+                        className="group px-6 py-4 flex flex-col sm:flex-row sm:items-center justify-between gap-3 hover:bg-neutral-50/70 transition-colors"
                       >
-                        {u.status === 'active' ? 'Suspend' : 'Suspended · Activate'}
-                      </button>
-                    </div>
-                  ))}
+                        <div className="min-w-0 space-y-1">
+                          <div className="flex flex-wrap items-center gap-2">
+                            <p className="font-medium text-neutral-950 text-[13px] truncate">
+                              {u.companyName}
+                            </p>
+                            <span className="inline-flex items-center gap-1.5 text-[11px] font-medium text-neutral-600">
+                              <span
+                                className={`w-1.5 h-1.5 rounded-full ${
+                                  vStatus === 'domain_verified'
+                                    ? 'bg-emerald-500'
+                                    : vStatus === 'website_verified'
+                                      ? 'bg-blue-600'
+                                      : vStatus === 'pending_review'
+                                        ? 'bg-amber-500'
+                                        : 'bg-neutral-300'
+                                }`}
+                              />
+                              <span>
+                                {vStatus === 'domain_verified'
+                                  ? 'Domain Verified'
+                                  : vStatus === 'website_verified'
+                                    ? 'Website Verified'
+                                    : vStatus === 'pending_review'
+                                      ? 'Pending Review'
+                                      : 'Standard'}
+                              </span>
+                            </span>
+                          </div>
+                          <p className="text-neutral-500 truncate">
+                            {u.displayName}
+                            {u.recruiterRole ? ` (${u.recruiterRole})` : ''} · {u.email}
+                          </p>
+                          {(u.country || u.industry || u.companySize || safeWebsite || safeLinkedIn) && (
+                            <div className="flex flex-wrap items-center gap-x-2.5 gap-y-0.5 text-[11px] text-neutral-400">
+                              {u.country && <span>{u.country}</span>}
+                              {u.industry && <span>· {u.industry}</span>}
+                              {u.companySize && <span>· {u.companySize}</span>}
+                              {safeWebsite && (
+                                <a
+                                  href={safeWebsite}
+                                  target="_blank"
+                                  rel="noopener noreferrer"
+                                  className="inline-flex items-center gap-0.5 text-neutral-600 hover:text-neutral-950 underline"
+                                >
+                                  <span>{safeWebsite.replace(/^https?:\/\//i, '')}</span>
+                                  <ExternalLink className="w-2.5 h-2.5" />
+                                </a>
+                              )}
+                              {safeLinkedIn && (
+                                <a
+                                  href={safeLinkedIn}
+                                  target="_blank"
+                                  rel="noopener noreferrer"
+                                  className="inline-flex items-center gap-0.5 text-neutral-600 hover:text-neutral-950 underline"
+                                >
+                                  <span>LinkedIn</span>
+                                  <ExternalLink className="w-2.5 h-2.5" />
+                                </a>
+                              )}
+                            </div>
+                          )}
+                        </div>
+
+                        <div className="flex items-center gap-3 shrink-0">
+                          {vStatus === 'pending_review' ? (
+                            <button
+                              type="button"
+                              onClick={() => void handleUpdateVerificationStatus(u, 'website_verified')}
+                              className="font-medium text-emerald-700 hover:text-emerald-900 whitespace-nowrap transition-colors"
+                            >
+                              Approve
+                            </button>
+                          ) : (
+                            <button
+                              type="button"
+                              onClick={() => void handleUpdateVerificationStatus(u, 'pending_review')}
+                              className="font-medium text-neutral-500 hover:text-amber-700 whitespace-nowrap transition-colors"
+                            >
+                              Flag Pending
+                            </button>
+                          )}
+                          <button
+                            type="button"
+                            onClick={() => void handleToggleUserStatus(u)}
+                            className={`font-medium whitespace-nowrap transition-colors ${
+                              u.status === 'active'
+                                ? 'text-neutral-500 hover:text-red-600'
+                                : 'text-red-600 hover:text-emerald-700'
+                            }`}
+                          >
+                            {u.status === 'active' ? 'Suspend' : 'Suspended · Activate'}
+                          </button>
+                        </div>
+                      </div>
+                    );
+                  })}
                 </div>
               </div>
 

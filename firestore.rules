@@ -37,6 +37,17 @@ service cloud.firestore {
       );
     }
 
+    function isActiveCompany() {
+      return isVerifiedUser() && (
+        isAdmin() || (
+          exists(/databases/$(database)/documents/users/$(request.auth.uid))
+          && get(/databases/$(database)/documents/users/$(request.auth.uid)).data.status == 'active'
+          && (!('verificationStatus' in get(/databases/$(database)/documents/users/$(request.auth.uid)).data)
+              || get(/databases/$(database)/documents/users/$(request.auth.uid)).data.verificationStatus != 'pending_review')
+        )
+      );
+    }
+
     function isValidString(val, minLen, maxLen) {
       return val is string && val.size() >= minLen && val.size() <= maxLen;
     }
@@ -50,11 +61,24 @@ service cloud.firestore {
     // -------------------------------------------------------------------------
     function isValidUser(data) {
       return data.keys().hasAll(['uid', 'displayName', 'email', 'companyName', 'role', 'status', 'createdAt', 'updatedAt'])
-        && data.keys().hasOnly(['uid', 'displayName', 'email', 'companyName', 'role', 'status', 'createdAt', 'updatedAt'])
+        && data.keys().hasOnly([
+          'uid', 'displayName', 'email', 'companyName',
+          'companyWebsite', 'country', 'companySize', 'industry',
+          'recruiterRole', 'linkedInUrl', 'verificationStatus', 'onboardingCompleted',
+          'role', 'status', 'createdAt', 'updatedAt'
+        ])
         && isValidId(data.uid)
         && isValidString(data.displayName, 1, 120)
         && isValidString(data.email, 5, 140)
-        && isValidString(data.companyName, 1, 120)
+        && isValidString(data.companyName, 2, 120)
+        && (!('companyWebsite' in data) || isValidString(data.companyWebsite, 0, 200))
+        && (!('country' in data) || isValidString(data.country, 0, 80))
+        && (!('companySize' in data) || data.companySize in ['1-10', '11-50', '51-200', '201-1000', '1000+'])
+        && (!('industry' in data) || isValidString(data.industry, 0, 80))
+        && (!('recruiterRole' in data) || isValidString(data.recruiterRole, 0, 80))
+        && (!('linkedInUrl' in data) || isValidString(data.linkedInUrl, 0, 240))
+        && (!('verificationStatus' in data) || data.verificationStatus in ['domain_verified', 'website_verified', 'pending_review'])
+        && (!('onboardingCompleted' in data) || data.onboardingCompleted is bool)
         && data.role in ['company', 'super_admin']
         && data.status in ['active', 'suspended']
         && data.createdAt is timestamp
@@ -243,7 +267,7 @@ service cloud.firestore {
     // Collection Rules
     // -------------------------------------------------------------------------
 
-    // 1. Users (Strict PII Isolation)
+    // 1. Users (Strict PII Isolation & Company Onboarding Enforcement)
     match /users/{userId} {
       allow get: if isValidId(userId) && isSignedIn() && (request.auth.uid == userId || isAdmin());
       allow list: if isAdmin();
@@ -254,8 +278,17 @@ service cloud.firestore {
         && incoming().uid == userId
         && incoming().role == 'company'
         && incoming().status == 'active'
+        && incoming().onboardingCompleted == true
+        && incoming().verificationStatus in ['domain_verified', 'website_verified', 'pending_review']
+        && isValidString(incoming().companyWebsite, 4, 200)
+        && isValidString(incoming().country, 2, 80)
+        && isValidString(incoming().industry, 2, 80)
+        && isValidString(incoming().recruiterRole, 2, 80)
         && incoming().createdAt == request.time
-        && incoming().updatedAt == request.time;
+        && incoming().updatedAt == request.time
+        && (!exists(/databases/$(database)/documents/system_settings/global)
+            || get(/databases/$(database)/documents/system_settings/global).data.allowPublicSignups == true
+            || isAdmin());
       allow update: if isValidId(userId)
         && isVerifiedUser()
         && isValidUser(incoming())
@@ -266,7 +299,11 @@ service cloud.firestore {
         && (
           isAdmin() ||
           (request.auth.uid == userId
-            && incoming().diff(existing()).affectedKeys().hasOnly(['displayName', 'companyName', 'updatedAt']))
+            && incoming().diff(existing()).affectedKeys().hasOnly([
+              'displayName', 'companyName', 'companyWebsite', 'country',
+              'companySize', 'industry', 'recruiterRole', 'linkedInUrl',
+              'onboardingCompleted', 'updatedAt'
+            ]))
         );
       allow delete: if isValidId(userId) && isAdmin();
     }
@@ -293,7 +330,8 @@ service cloud.firestore {
         && incoming().companyId == request.auth.uid
         && incoming().status in ['draft', 'published']
         && incoming().createdAt == request.time
-        && incoming().updatedAt == request.time;
+        && incoming().updatedAt == request.time
+        && isActiveCompany();
       allow update: if isValidId(jobId)
         && isVerifiedUser()
         && isValidJob(incoming())
@@ -302,7 +340,7 @@ service cloud.firestore {
         && incoming().updatedAt == request.time
         && (
           isAdmin() ||
-          (existing().companyId == request.auth.uid && existing().status != 'purged' && (
+          (existing().companyId == request.auth.uid && existing().status != 'purged' && isActiveCompany() && (
             (incoming().diff(existing()).affectedKeys().hasOnly([
               'companyName', 'title', 'department', 'location', 'employmentType',
               'experienceLevel', 'salaryRange', 'summary', 'responsibilities',

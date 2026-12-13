@@ -6,6 +6,7 @@ import { SUPER_ADMIN_EMAIL } from '../types';
 interface LandingPageProps {
   user: User | null;
   authLoading: boolean;
+  authError?: string;
   onSignIn: () => Promise<void>;
   onNavigate: (path: string) => void;
 }
@@ -56,12 +57,14 @@ const WORKFLOW_STAGES = [
 export const LandingPage: React.FC<LandingPageProps> = ({
   user,
   authLoading,
+  authError: externalAuthError,
   onSignIn,
   onNavigate,
 }) => {
   const [signingIn, setSigningIn] = useState(false);
-  const [authError, setAuthError] = useState('');
+  const [localAuthError, setLocalAuthError] = useState('');
   const [imgErr, setImgErr] = useState<Record<string, boolean>>({});
+  const displayedAuthError = localAuthError || externalAuthError || '';
 
   const isSuperAdmin =
     Boolean(user?.emailVerified) &&
@@ -72,13 +75,13 @@ export const LandingPage: React.FC<LandingPageProps> = ({
       onNavigate('/dashboard');
       return;
     }
-    setAuthError('');
+    setLocalAuthError('');
     setSigningIn(true);
     try {
       await onSignIn();
       onNavigate('/dashboard');
     } catch (err) {
-      setAuthError(err instanceof Error ? err.message : 'Unable to sign in right now.');
+      setLocalAuthError(err instanceof Error ? err.message : 'Unable to sign in right now.');
     } finally {
       setSigningIn(false);
     }
@@ -134,7 +137,7 @@ export const LandingPage: React.FC<LandingPageProps> = ({
           <div className="grid grid-cols-1 lg:grid-cols-12 gap-10 lg:gap-14 items-stretch">
             <div className="lg:col-span-6 flex flex-col justify-center">
               <p className="text-[13px] font-medium text-neutral-500">
-                AI Recruitment Pipeline · Social Distribution · 24h Auto-Purge
+                Global AI Hiring Pipeline · Verified Organizations · 24h Auto-Purge
               </p>
               <h1 className="mt-4 font-display text-4xl sm:text-[48px] font-bold tracking-[-0.03em] text-neutral-950 leading-[1.07] max-w-xl">
                 Shortlist your top candidates without sorting hundreds of CVs.
@@ -143,8 +146,10 @@ export const LandingPage: React.FC<LandingPageProps> = ({
                 Write role specs with AI, publish straight to Facebook and LinkedIn, parse every resume automatically, run proctored conversational interviews, and invite your top finalists from one focused workspace.
               </p>
 
-              {authError && (
-                <p className="mt-4 text-sm text-red-600 font-medium">{authError}</p>
+              {displayedAuthError && (
+                <p className="mt-4 rounded-lg border border-red-200 bg-red-50/80 px-3.5 py-2.5 text-xs text-red-700 font-medium">
+                  {displayedAuthError}
+                </p>
               )}
 
               <div className="mt-8 flex flex-wrap items-center gap-3">
@@ -170,9 +175,9 @@ export const LandingPage: React.FC<LandingPageProps> = ({
               </div>
 
               <div className="mt-7 flex flex-wrap items-center gap-x-3 gap-y-1 text-xs text-neutral-500">
-                <span>No candidate sign-up required</span>
+                <span>Worldwide remote & local hiring</span>
                 <span aria-hidden="true">·</span>
-                <span>Python 3.11 + Gemini backend</span>
+                <span>No candidate sign-up required</span>
                 <span aria-hidden="true">·</span>
                 <span>English & বাংলা</span>
               </div>

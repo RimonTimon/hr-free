@@ -1,18 +1,17 @@
 import { useCallback, useEffect, useState } from 'react';
 import { onAuthStateChanged, type User } from 'firebase/auth';
-import { doc, getDoc, serverTimestamp, setDoc } from 'firebase/firestore';
+import { doc, getDoc } from 'firebase/firestore';
 import { Loader2 } from 'lucide-react';
 import {
   auth,
   db,
-  handleFirestoreError,
-  OperationType,
   signInWithGoogle,
   signOutUser,
 } from './lib/firebase';
 import { ErrorBoundary } from './components/ErrorBoundary';
 import { LandingPage } from './components/LandingPage';
 import { CompanyDashboard } from './components/CompanyDashboard';
+import { CompanyOnboardingPage } from './components/CompanyOnboardingPage';
 import { PublicJobApplyPage } from './components/PublicJobApplyPage';
 import { MockInterviewExamPage } from './components/MockInterviewExamPage';
 import { SuperAdminPanel } from './components/SuperAdminPanel';
@@ -24,6 +23,7 @@ function AppShell() {
   const [profile, setProfile] = useState<UserProfile | null>(null);
   const [authReady, setAuthReady] = useState(false);
   const [signupBlocked, setSignupBlocked] = useState(false);
+  const [authError, setAuthError] = useState('');
 
   const navigate = useCallback((nextPath: string) => {
     if (window.location.pathname !== nextPath) {
@@ -39,7 +39,7 @@ function AppShell() {
     return () => window.removeEventListener('popstate', onPop);
   }, []);
 
-  // Auth Readiness Gate + Automatic User Profile Bootstrap
+  // Auth Readiness Gate + Onboarding / Policy Check
   useEffect(() => {
     const unsubscribe = onAuthStateChanged(auth, async (firebaseUser) => {
       setUser(firebaseUser);
@@ -70,29 +70,19 @@ function AppShell() {
 
             if (!allowSignups) {
               setSignupBlocked(true);
-              setProfile(null);
-            } else {
-              const displayName = (firebaseUser.displayName || 'Recruiter').slice(0, 120);
-              const defaultCompany = `${displayName.split(' ')[0]} Recruiting`.slice(0, 120);
-              const newProfilePayload = {
-                uid: firebaseUser.uid,
-                displayName,
-                email: firebaseUser.email.slice(0, 140),
-                companyName: defaultCompany,
-                role: 'company' as const,
-                status: 'active' as const,
-                createdAt: serverTimestamp(),
-                updatedAt: serverTimestamp(),
-              };
-              await setDoc(userRef, newProfilePayload);
-              const createdSnap = await getDoc(userRef);
-              if (createdSnap.exists()) {
-                setProfile(createdSnap.data() as UserProfile);
-              }
             }
+            setProfile(null);
+          } else {
+            setProfile(null);
           }
         } catch (err) {
-          handleFirestoreError(err, OperationType.GET, `users/${firebaseUser.uid}`);
+          console.error('Auth profile check failed:', err);
+          setAuthError(
+            err instanceof Error
+              ? err.message
+              : 'Unable to load workspace permissions right now. Please refresh.'
+          );
+          setProfile(null);
         }
       } else {
         setProfile(null);
@@ -103,10 +93,27 @@ function AppShell() {
   }, []);
 
   const handleSignIn = async () => {
-    await signInWithGoogle();
+    setAuthError('');
+    try {
+      await signInWithGoogle();
+    } catch (err: unknown) {
+      const code = (err as { code?: string })?.code || '';
+      let message = err instanceof Error ? err.message : 'Unable to sign in right now.';
+      if (code === 'auth/unauthorized-domain') {
+        message =
+          'This custom domain is not yet authorized in Firebase Authentication. Add your domain in Firebase Console → Authentication → Settings → Authorized domains.';
+      } else if (code === 'auth/popup-closed-by-user') {
+        message = 'Google sign-in popup was closed before finishing. Please try again.';
+      } else if (code === 'auth/popup-blocked') {
+        message = 'Browser blocked the sign-in popup. Please allow popups for this site and retry.';
+      }
+      setAuthError(message);
+      throw new Error(message);
+    }
   };
 
   const handleSignOut = async () => {
+    setAuthError('');
     await signOutUser();
     navigate('/');
   };
@@ -141,6 +148,7 @@ function AppShell() {
         <LandingPage
           user={null}
           authLoading={false}
+          authError={authError}
           onSignIn={handleSignIn}
           onNavigate={navigate}
         />
@@ -156,9 +164,31 @@ function AppShell() {
         <LandingPage
           user={null}
           authLoading={false}
+          authError={authError}
           onSignIn={handleSignIn}
           onNavigate={navigate}
         />
+      );
+    }
+    if (!user.emailVerified) {
+      return (
+        <div className="min-h-screen bg-[#FAFAFA] flex items-center justify-center p-6">
+          <div className="max-w-md w-full bg-white border border-black/[0.07] rounded-xl p-8 text-center">
+            <h1 className="font-display text-xl font-semibold tracking-tight text-neutral-950">
+              Email Verification Required
+            </h1>
+            <p className="mt-2 text-sm text-neutral-600 leading-relaxed">
+              Please sign in with a verified Google account email before creating or managing a company workspace.
+            </p>
+            <button
+              type="button"
+              onClick={() => void handleSignOut()}
+              className="mt-6 px-4 py-2 text-sm font-medium text-white bg-neutral-900 rounded-lg hover:bg-neutral-800 transition-colors"
+            >
+              Sign Out
+            </button>
+          </div>
+        </div>
       );
     }
     if (signupBlocked) {
@@ -203,6 +233,17 @@ function AppShell() {
         </div>
       );
     }
+    if (!profile || profile.onboardingCompleted === false) {
+      return (
+        <CompanyOnboardingPage
+          user={user}
+          existingProfile={profile}
+          onComplete={(verifiedProfile) => setProfile(verifiedProfile)}
+          onSignOut={handleSignOut}
+          onNavigate={navigate}
+        />
+      );
+    }
     return (
       <CompanyDashboard
         user={user}
@@ -219,6 +260,7 @@ function AppShell() {
     <LandingPage
       user={user}
       authLoading={!authReady}
+      authError={authError}
       onSignIn={handleSignIn}
       onNavigate={navigate}
     />

@@ -7,6 +7,14 @@ export interface UserProfile {
   displayName: string;
   email: string;
   companyName: string;
+  companyWebsite?: string;
+  country?: string;
+  companySize?: '1-10' | '11-50' | '51-200' | '201-1000' | '1000+';
+  industry?: string;
+  recruiterRole?: string;
+  linkedInUrl?: string;
+  verificationStatus?: 'domain_verified' | 'website_verified' | 'pending_review';
+  onboardingCompleted?: boolean;
   role: 'company' | 'super_admin';
   status: 'active' | 'suspended';
   createdAt: Timestamp;

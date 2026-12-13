@@ -1,0 +1,476 @@
+import React, { useEffect, useRef, useState } from 'react';
+import type { User } from 'firebase/auth';
+import { doc, getDoc, serverTimestamp, setDoc, updateDoc } from 'firebase/firestore';
+import { Building2, CheckCircle2, Globe, Loader2, LogOut, ShieldCheck } from 'lucide-react';
+import { db } from '../lib/firebase';
+import { apiVerifyCompanyOnboarding } from '../lib/api';
+import type { UserProfile } from '../types';
+
+interface CompanyOnboardingPageProps {
+  user: User;
+  existingProfile?: UserProfile | null;
+  onComplete: (profile: UserProfile) => void;
+  onSignOut: () => Promise<void>;
+  onNavigate: (path: string) => void;
+}
+
+const COUNTRIES = [
+  'Bangladesh',
+  'United States',
+  'United Kingdom',
+  'Canada',
+  'India',
+  'Singapore',
+  'United Arab Emirates',
+  'Germany',
+  'Australia',
+  'Netherlands',
+  'Japan',
+  'Malaysia',
+  'Indonesia',
+  'Global / Remote-First',
+];
+
+const INDUSTRIES = [
+  'Software & Technology',
+  'Finance & Fintech',
+  'E-commerce & Retail',
+  'Healthcare & Biotech',
+  'Education & EdTech',
+  'Marketing & Agency',
+  'Manufacturing & Logistics',
+  'Consulting & Services',
+  'Other',
+];
+
+const SIZES: Array<'1-10' | '11-50' | '51-200' | '201-1000' | '1000+'> = [
+  '1-10',
+  '11-50',
+  '51-200',
+  '201-1000',
+  '1000+',
+];
+
+declare global {
+  interface Window {
+    turnstile?: {
+      render: (
+        container: HTMLElement,
+        options: {
+          sitekey: string;
+          callback: (token: string) => void;
+          'expired-callback'?: () => void;
+          theme?: 'light' | 'dark' | 'auto';
+        }
+      ) => string;
+      remove?: (widgetId: string) => void;
+    };
+  }
+}
+
+export const CompanyOnboardingPage: React.FC<CompanyOnboardingPageProps> = ({
+  user,
+  existingProfile,
+  onComplete,
+  onSignOut,
+  onNavigate,
+}) => {
+  const turnstileSiteKey = ((import.meta.env.VITE_TURNSTILE_SITE_KEY as string | undefined) || '').trim();
+  const turnstileRef = useRef<HTMLDivElement | null>(null);
+
+  const [companyName, setCompanyName] = useState(
+    existingProfile?.companyName || ''
+  );
+  const [companyWebsite, setCompanyWebsite] = useState(
+    existingProfile?.companyWebsite || ''
+  );
+  const [country, setCountry] = useState(existingProfile?.country || 'Bangladesh');
+  const [companySize, setCompanySize] = useState<'1-10' | '11-50' | '51-200' | '201-1000' | '1000+'>(
+    existingProfile?.companySize || '11-50'
+  );
+  const [industry, setIndustry] = useState(existingProfile?.industry || 'Software & Technology');
+  const [recruiterRole, setRecruiterRole] = useState(
+    existingProfile?.recruiterRole || 'HR / Talent Acquisition'
+  );
+  const [linkedInUrl, setLinkedInUrl] = useState(existingProfile?.linkedInUrl || '');
+  const [confirmedAuthentic, setConfirmedAuthentic] = useState(false);
+
+  // Invisible honeypot field against automated bots
+  const [websiteConfirm, setWebsiteConfirm] = useState('');
+  const [turnstileToken, setTurnstileToken] = useState('');
+
+  const [submitting, setSubmitting] = useState(false);
+  const [errorMsg, setErrorMsg] = useState('');
+
+  useEffect(() => {
+    if (!turnstileSiteKey || !turnstileRef.current) return;
+    let widgetId: string | null = null;
+    let mounted = true;
+
+    const renderWidget = () => {
+      if (!mounted || !turnstileRef.current || !window.turnstile) return;
+      widgetId = window.turnstile.render(turnstileRef.current, {
+        sitekey: turnstileSiteKey,
+        theme: 'light',
+        callback: (token: string) => {
+          if (mounted) setTurnstileToken(token);
+        },
+        'expired-callback': () => {
+          if (mounted) setTurnstileToken('');
+        },
+      });
+    };
+
+    if (window.turnstile) {
+      renderWidget();
+    } else {
+      const existingScript = document.querySelector<HTMLScriptElement>(
+        'script[src*="challenges.cloudflare.com/turnstile"]'
+      );
+      if (!existingScript) {
+        const script = document.createElement('script');
+        script.src = 'https://challenges.cloudflare.com/turnstile/v0/api.js?render=explicit';
+        script.async = true;
+        script.defer = true;
+        script.onload = renderWidget;
+        document.head.appendChild(script);
+      } else {
+        existingScript.addEventListener('load', renderWidget);
+      }
+    }
+
+    return () => {
+      mounted = false;
+      if (widgetId && window.turnstile?.remove) {
+        window.turnstile.remove(widgetId);
+      }
+    };
+  }, [turnstileSiteKey]);
+
+  const handleSubmit = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (submitting) return;
+    setErrorMsg('');
+
+    if (!confirmedAuthentic) {
+      setErrorMsg('Please confirm that you represent a legitimate hiring organization.');
+      return;
+    }
+    if (turnstileSiteKey && !turnstileToken) {
+      setErrorMsg('Please complete the security verification check.');
+      return;
+    }
+
+    setSubmitting(true);
+    try {
+      const result = await apiVerifyCompanyOnboarding({
+        companyName: companyName.trim(),
+        companyWebsite: companyWebsite.trim(),
+        country,
+        companySize,
+        industry,
+        recruiterRole: recruiterRole.trim(),
+        linkedInUrl: linkedInUrl.trim(),
+        websiteConfirm,
+        turnstileToken,
+      });
+
+      const userRef = doc(db, 'users', user.uid);
+      const displayName = (user.displayName || 'Recruiter').slice(0, 120);
+
+      if (existingProfile) {
+        await updateDoc(userRef, {
+          displayName,
+          companyName: result.normalized.companyName,
+          companyWebsite: result.normalized.companyWebsite,
+          country: result.normalized.country,
+          companySize: result.normalized.companySize,
+          industry: result.normalized.industry,
+          recruiterRole: result.normalized.recruiterRole,
+          linkedInUrl: result.normalized.linkedInUrl,
+          onboardingCompleted: true,
+          updatedAt: serverTimestamp(),
+        });
+      } else {
+        await setDoc(userRef, {
+          uid: user.uid,
+          displayName,
+          email: (user.email || '').slice(0, 140),
+          companyName: result.normalized.companyName,
+          companyWebsite: result.normalized.companyWebsite,
+          country: result.normalized.country,
+          companySize: result.normalized.companySize,
+          industry: result.normalized.industry,
+          recruiterRole: result.normalized.recruiterRole,
+          linkedInUrl: result.normalized.linkedInUrl,
+          verificationStatus: result.verificationStatus,
+          onboardingCompleted: true,
+          role: 'company' as const,
+          status: 'active' as const,
+          createdAt: serverTimestamp(),
+          updatedAt: serverTimestamp(),
+        });
+      }
+
+      const freshSnap = await getDoc(userRef);
+      if (freshSnap.exists()) {
+        onComplete(freshSnap.data() as UserProfile);
+      } else {
+        onComplete({
+          uid: user.uid,
+          displayName,
+          email: (user.email || '').slice(0, 140),
+          companyName: result.normalized.companyName,
+          companyWebsite: result.normalized.companyWebsite,
+          country: result.normalized.country,
+          companySize: result.normalized.companySize,
+          industry: result.normalized.industry,
+          recruiterRole: result.normalized.recruiterRole,
+          linkedInUrl: result.normalized.linkedInUrl,
+          verificationStatus: result.verificationStatus,
+          onboardingCompleted: true,
+          role: 'company',
+          status: 'active',
+          createdAt: existingProfile?.createdAt || null,
+          updatedAt: null,
+        } as unknown as UserProfile);
+      }
+    } catch (err) {
+      setErrorMsg(
+        err instanceof Error
+          ? err.message
+          : 'Unable to verify your company workspace. Please check your website URL and try again.'
+      );
+    } finally {
+      setSubmitting(false);
+    }
+  };
+
+  return (
+    <div className="min-h-screen bg-[#FAFAFA] text-neutral-900 flex flex-col">
+      <header className="h-14 border-b border-black/[0.06] bg-white/85 backdrop-blur-md px-4 sm:px-6 lg:px-8 flex items-center justify-between">
+        <button
+          type="button"
+          onClick={() => onNavigate('/')}
+          className="font-display text-sm font-bold tracking-tight text-neutral-950 flex items-center gap-2"
+        >
+          <span className="inline-flex h-5 w-5 items-center justify-center rounded bg-neutral-950 text-[11px] font-bold text-white">
+            H
+          </span>
+          <span>HireMe</span>
+        </button>
+
+        <div className="flex items-center gap-4 text-xs">
+          <span className="hidden sm:inline-flex items-center gap-1.5 text-neutral-500">
+            <CheckCircle2 className="w-3.5 h-3.5 text-emerald-600" />
+            <span>{user.email}</span>
+          </span>
+          <button
+            type="button"
+            onClick={() => void onSignOut()}
+            className="inline-flex items-center gap-1.5 font-medium text-neutral-600 hover:text-neutral-950 transition-colors"
+          >
+            <LogOut className="w-3.5 h-3.5" />
+            <span>Sign Out</span>
+          </button>
+        </div>
+      </header>
+
+      <main className="flex-1 flex items-center justify-center p-4 sm:p-8">
+        <div className="w-full max-w-2xl grid grid-cols-1 gap-6">
+          <div>
+            <p className="text-xs font-medium text-blue-600">Company Workspace Setup</p>
+            <h1 className="mt-1 font-display text-2xl sm:text-3xl font-bold tracking-tight text-neutral-950">
+              Verify your organization
+            </h1>
+            <p className="mt-1.5 text-sm text-neutral-600 leading-relaxed">
+              Provide basic details about your company so candidates worldwide know your job posts are authentic and verified.
+            </p>
+          </div>
+
+          <form onSubmit={handleSubmit} className="saas-surface rounded-xl p-6 sm:p-8 space-y-5">
+            {/* Hidden honeypot for automated bots */}
+            <div className="hidden" aria-hidden="true">
+              <label htmlFor="websiteConfirm">Leave blank</label>
+              <input
+                id="websiteConfirm"
+                type="text"
+                tabIndex={-1}
+                autoComplete="off"
+                value={websiteConfirm}
+                onChange={(e) => setWebsiteConfirm(e.target.value)}
+              />
+            </div>
+
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+              <div>
+                <label className="block text-xs font-medium text-neutral-700 mb-1.5">
+                  Company / Organization Name *
+                </label>
+                <div className="relative">
+                  <Building2 className="w-3.5 h-3.5 text-neutral-400 absolute left-3 top-1/2 -translate-y-1/2" />
+                  <input
+                    type="text"
+                    required
+                    minLength={2}
+                    maxLength={120}
+                    value={companyName}
+                    onChange={(e) => setCompanyName(e.target.value)}
+                    placeholder="e.g. Northstar Digital Ltd."
+                    className="saas-input pl-8"
+                  />
+                </div>
+              </div>
+
+              <div>
+                <label className="block text-xs font-medium text-neutral-700 mb-1.5">
+                  Official Company Website *
+                </label>
+                <div className="relative">
+                  <Globe className="w-3.5 h-3.5 text-neutral-400 absolute left-3 top-1/2 -translate-y-1/2" />
+                  <input
+                    type="text"
+                    required
+                    maxLength={200}
+                    value={companyWebsite}
+                    onChange={(e) => setCompanyWebsite(e.target.value)}
+                    placeholder="https://yourcompany.com"
+                    className="saas-input pl-8"
+                  />
+                </div>
+                <p className="mt-1 text-[11px] text-neutral-400">
+                  We verify that your domain is live on the public web.
+                </p>
+              </div>
+            </div>
+
+            <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">
+              <div>
+                <label className="block text-xs font-medium text-neutral-700 mb-1.5">
+                  Country / Region *
+                </label>
+                <select
+                  value={country}
+                  onChange={(e) => setCountry(e.target.value)}
+                  className="saas-input"
+                >
+                  {COUNTRIES.map((c) => (
+                    <option key={c} value={c}>
+                      {c}
+                    </option>
+                  ))}
+                </select>
+              </div>
+
+              <div>
+                <label className="block text-xs font-medium text-neutral-700 mb-1.5">
+                  Company Size *
+                </label>
+                <select
+                  value={companySize}
+                  onChange={(e) => setCompanySize(e.target.value as typeof companySize)}
+                  className="saas-input"
+                >
+                  {SIZES.map((s) => (
+                    <option key={s} value={s}>
+                      {s} employees
+                    </option>
+                  ))}
+                </select>
+              </div>
+
+              <div>
+                <label className="block text-xs font-medium text-neutral-700 mb-1.5">
+                  Industry *
+                </label>
+                <select
+                  value={industry}
+                  onChange={(e) => setIndustry(e.target.value)}
+                  className="saas-input"
+                >
+                  {INDUSTRIES.map((ind) => (
+                    <option key={ind} value={ind}>
+                      {ind}
+                    </option>
+                  ))}
+                </select>
+              </div>
+            </div>
+
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+              <div>
+                <label className="block text-xs font-medium text-neutral-700 mb-1.5">
+                  Your Role / Designation *
+                </label>
+                <input
+                  type="text"
+                  required
+                  minLength={2}
+                  maxLength={80}
+                  value={recruiterRole}
+                  onChange={(e) => setRecruiterRole(e.target.value)}
+                  placeholder="e.g. Head of Talent / CTO / Founder"
+                  className="saas-input"
+                />
+              </div>
+
+              <div>
+                <label className="block text-xs font-medium text-neutral-700 mb-1.5">
+                  LinkedIn Company Page (Optional)
+                </label>
+                <input
+                  type="text"
+                  maxLength={240}
+                  value={linkedInUrl}
+                  onChange={(e) => setLinkedInUrl(e.target.value)}
+                  placeholder="https://linkedin.com/company/..."
+                  className="saas-input"
+                />
+              </div>
+            </div>
+
+            {turnstileSiteKey && (
+              <div className="pt-1">
+                <div ref={turnstileRef} />
+              </div>
+            )}
+
+            <label className="flex items-start gap-2.5 pt-2 border-t border-black/[0.06] cursor-pointer">
+              <input
+                type="checkbox"
+                checked={confirmedAuthentic}
+                onChange={(e) => setConfirmedAuthentic(e.target.checked)}
+                className="mt-0.5 rounded border-neutral-300 text-neutral-950 focus:ring-neutral-900"
+              />
+              <span className="text-xs text-neutral-600 leading-relaxed">
+                I confirm that I represent an authentic organization hiring for real roles, and I understand spam or fraudulent listings result in workspace suspension.
+              </span>
+            </label>
+
+            {errorMsg && (
+              <div className="rounded-lg border border-red-200 bg-red-50/80 px-3.5 py-2.5 text-xs text-red-700 font-medium">
+                {errorMsg}
+              </div>
+            )}
+
+            <div className="pt-2 flex flex-col sm:flex-row sm:items-center justify-between gap-4">
+              <div className="flex items-center gap-1.5 text-[11px] text-neutral-500">
+                <ShieldCheck className="w-3.5 h-3.5 text-neutral-400 shrink-0" />
+                <span>Corporate email matching website earns instant Domain Verified status.</span>
+              </div>
+
+              <button
+                type="submit"
+                disabled={submitting}
+                className="inline-flex items-center justify-center gap-2 px-5 py-2.5 text-xs font-medium text-white bg-neutral-950 rounded-lg hover:bg-neutral-800 disabled:opacity-50 transition-colors whitespace-nowrap shrink-0"
+              >
+                {submitting && <Loader2 className="w-3.5 h-3.5 animate-spin" />}
+                <span>{submitting ? 'Verifying Domain...' : 'Verify & Launch Workspace'}</span>
+              </button>
+            </div>
+          </form>
+        </div>
+      </main>
+    </div>
+  );
+};

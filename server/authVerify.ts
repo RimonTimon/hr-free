@@ -53,15 +53,23 @@ function getFirebaseProjectId(): string {
   return getFirebaseMeta().projectId;
 }
 
-async function isAccountSuspended(uid: string, bearerToken: string): Promise<boolean> {
+const accountStateCache = new Map<
+  string,
+  { exists: boolean; suspended: boolean; pendingReview: boolean; expiresAt: number }
+>();
+
+async function getAccountState(
+  uid: string,
+  bearerToken: string
+): Promise<{ exists: boolean; suspended: boolean; pendingReview: boolean }> {
   const now = Date.now();
-  const cached = suspendedStatusCache.get(uid);
+  const cached = accountStateCache.get(uid);
   if (cached && now < cached.expiresAt) {
-    return cached.suspended;
+    return cached;
   }
-  if (suspendedStatusCache.size > 500) {
-    for (const [k, v] of suspendedStatusCache.entries()) {
-      if (now >= v.expiresAt) suspendedStatusCache.delete(k);
+  if (accountStateCache.size > 500) {
+    for (const [k, v] of accountStateCache.entries()) {
+      if (now >= v.expiresAt) accountStateCache.delete(k);
     }
   }
 
@@ -75,16 +83,29 @@ async function isAccountSuspended(uid: string, bearerToken: string): Promise<boo
       signal: controller.signal,
     }).finally(() => clearTimeout(timer));
 
+    if (resp.status === 404) {
+      const state = { exists: false, suspended: false, pendingReview: false };
+      accountStateCache.set(uid, { ...state, expiresAt: now + 10_000 });
+      return state;
+    }
     if (!resp.ok) {
-      return false;
+      return { exists: true, suspended: false, pendingReview: false };
     }
     const docData = (await resp.json()) as { fields?: Record<string, { stringValue?: string }> };
-    const suspended = docData.fields?.status?.stringValue === 'suspended';
-    suspendedStatusCache.set(uid, { suspended, expiresAt: now + 30_000 });
-    return suspended;
+    const state = {
+      exists: true,
+      suspended: docData.fields?.status?.stringValue === 'suspended',
+      pendingReview: docData.fields?.verificationStatus?.stringValue === 'pending_review',
+    };
+    accountStateCache.set(uid, { ...state, expiresAt: now + 30_000 });
+    return state;
   } catch {
-    return false;
+    return { exists: true, suspended: false, pendingReview: false };
   }
+}
+
+export function clearAccountStateCache(uid: string): void {
+  accountStateCache.delete(uid);
 }
 
 async function getGoogleCerts(): Promise<Record<string, string>> {
@@ -211,9 +232,12 @@ export async function requireFirebaseAuth(
       res.status(403).json({ error: 'Verified email account required.' });
       return;
     }
-    if (!user.isSuperAdmin && (await isAccountSuspended(user.uid, token))) {
-      res.status(403).json({ error: 'Your company workspace has been suspended by the platform administrator.' });
-      return;
+    if (!user.isSuperAdmin) {
+      const state = await getAccountState(user.uid, token);
+      if (state.suspended) {
+        res.status(403).json({ error: 'Your company workspace has been suspended by the platform administrator.' });
+        return;
+      }
     }
     req.firebaseUser = user;
     next();
@@ -221,6 +245,32 @@ export async function requireFirebaseAuth(
     const msg = err instanceof Error ? err.message : 'Unauthorized';
     res.status(401).json({ error: `Invalid or expired session: ${msg}` });
   }
+}
+
+export async function requireActiveCompanyAuth(
+  req: Request,
+  res: Response,
+  next: NextFunction
+): Promise<void> {
+  await requireFirebaseAuth(req, res, async () => {
+    const user = req.firebaseUser;
+    if (!user) return;
+    if (user.isSuperAdmin) {
+      next();
+      return;
+    }
+    const token = req.headers.authorization?.slice(7).trim() || '';
+    const state = await getAccountState(user.uid, token);
+    if (!state.exists) {
+      res.status(403).json({ error: 'Please complete your company profile verification first.' });
+      return;
+    }
+    if (state.pendingReview) {
+      res.status(403).json({ error: 'Your company workspace is pending verification review.' });
+      return;
+    }
+    next();
+  });
 }
 
 export async function requireSuperAdmin(
