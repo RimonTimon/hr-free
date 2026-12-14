@@ -174,16 +174,21 @@ export interface EmailDispatchRecord {
   createdAt: Timestamp;
 }
 
+export type AIProviderType = 'gemini' | 'groq' | 'openai_compatible';
+
 export interface SystemSettings {
   retentionHours: number;
   maxAppsPerJob: number;
   rotationStrategy: 'round_robin' | 'least_used' | 'failover';
   allowPublicSignups: boolean;
+  aiProvider?: AIProviderType;
+  aiModel?: string;
+  aiBaseUrl?: string;
   updatedAt: Timestamp;
 }
 
 export const SUPER_ADMIN_EMAIL = (
-  (import.meta.env.VITE_SUPER_ADMIN_EMAIL as string | undefined) || 'mdrimon01889@gmail.com'
+  (import.meta.env.VITE_SUPER_ADMIN_EMAIL as string | undefined) || 'humaira.n@uttarauniversity.edu.bd'
 )
   .trim()
   .toLowerCase();

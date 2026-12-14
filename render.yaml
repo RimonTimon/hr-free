@@ -8,17 +8,29 @@ services:
     envVars:
       - key: NODE_ENV
         value: production
-      - key: GEMINI_MODEL
-        value: gemini-2.5-flash
       - key: FIREBASE_PROJECT_ID
         value: lithe-arbor-fc62s
       - key: FIREBASE_DATABASE_ID
         value: ai-studio-c4d47a92-960c-4f8e-883f-7122a832c0a0
+      - key: SUPER_ADMIN_EMAIL
+        value: humaira.n@uttarauniversity.edu.bd
+      - key: VITE_SUPER_ADMIN_EMAIL
+        value: humaira.n@uttarauniversity.edu.bd
+      - key: AI_PROVIDER
+        value: groq
+      - key: AI_MODEL
+        value: llama-3.3-70b-versatile
+      - key: GROQ_API_KEY
+        sync: false
+      - key: GROQ_API_KEY_2
+        sync: false
       - key: GEMINI_API_KEY
         sync: false
       - key: GEMINI_API_KEY_2
         sync: false
-      - key: SUPER_ADMIN_EMAIL
+      - key: OPENAI_API_KEY
+        sync: false
+      - key: OPENAI_BASE_URL
         sync: false
       - key: SMTP_HOST
         sync: false

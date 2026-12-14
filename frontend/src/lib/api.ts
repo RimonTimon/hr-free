@@ -364,18 +364,34 @@ export async function apiPlanRetention(payload: {
   }>(res);
 }
 
+export type AIProvider = 'gemini' | 'groq' | 'openai_compatible';
+
+export interface AdminProviderMeta {
+  id: AIProvider;
+  label: string;
+  defaultModel: string;
+  presetModels: string[];
+  configuredKeys: number;
+  envHint: string;
+}
+
 export interface AdminAgentStatusResponse {
   pythonRuntime: string;
   pythonOk: boolean;
   agents: string[];
   agentTelemetry: Record<string, { calls: number; lastRunAt: string | null; lastError: string | null }>;
   keyRotation: {
+    provider: AIProvider;
+    model: string;
+    customBaseUrl: string;
+    providers: AdminProviderMeta[];
     strategy: 'round_robin' | 'least_used' | 'failover';
     totalConfiguredSlots: number;
     activeSlots: number;
     totalRequests: number;
     slots: Array<{
       slotId: string;
+      provider: AIProvider;
       envVarName: string;
       status: 'active' | 'cooldown' | 'disabled';
       requestsHandled: number;
@@ -395,6 +411,9 @@ export async function apiGetAdminAgentStatus() {
 
 export async function apiUpdateRotationStrategy(payload: {
   strategy?: 'round_robin' | 'least_used' | 'failover';
+  provider?: AIProvider;
+  model?: string;
+  customBaseUrl?: string;
   toggleSlotId?: string;
   enabled?: boolean;
   resetCooldowns?: boolean;
@@ -419,6 +438,8 @@ export async function apiTestRotationPing() {
     reply: string;
     usedSlotId: string;
     usedEnvVar: string;
+    usedProvider: AIProvider;
+    usedModel: string;
     latencyMs: number;
     keyRotation: AdminAgentStatusResponse['keyRotation'];
   }>(res);

@@ -191,6 +191,9 @@
         "maxAppsPerJob": { "type": "number" },
         "rotationStrategy": { "type": "string", "enum": ["round_robin", "least_used", "failover"] },
         "allowPublicSignups": { "type": "boolean" },
+        "aiProvider": { "type": "string", "enum": ["gemini", "groq", "openai_compatible"] },
+        "aiModel": { "type": "string", "maxLength": 120 },
+        "aiBaseUrl": { "type": "string", "maxLength": 240 },
         "updatedAt": { "type": "string", "format": "date-time" }
       },
       "required": ["retentionHours", "maxAppsPerJob", "rotationStrategy", "allowPublicSignups", "updatedAt"]

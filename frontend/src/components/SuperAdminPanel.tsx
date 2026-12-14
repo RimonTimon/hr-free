@@ -25,6 +25,7 @@ import {
   apiGetAdminAgentStatus,
   apiTestRotationPing,
   apiUpdateRotationStrategy,
+  type AIProvider,
   type AdminAgentStatusResponse,
 } from '../lib/api';
 import {
@@ -50,12 +51,19 @@ export const SuperAdminPanel: React.FC<SuperAdminPanelProps> = ({ user, onNaviga
     maxAppsPerJob: number;
     rotationStrategy: 'round_robin' | 'least_used' | 'failover';
     allowPublicSignups: boolean;
+    aiProvider: AIProvider;
+    aiModel: string;
+    aiBaseUrl: string;
   }>({
     retentionHours: 24,
     maxAppsPerJob: 100,
     rotationStrategy: 'round_robin',
     allowPublicSignups: true,
+    aiProvider: 'gemini',
+    aiModel: 'gemini-2.5-flash',
+    aiBaseUrl: 'https://api.openai.com/v1',
   });
+  const [savingAiConfig, setSavingAiConfig] = useState(false);
 
   const [loading, setLoading] = useState(true);
   const [pingResult, setPingResult] = useState<string>('');
@@ -114,14 +122,53 @@ export const SuperAdminPanel: React.FC<SuperAdminPanelProps> = ({ user, onNaviga
         histSnap.docs.map((d) => ({ id: d.id, ...(d.data() as Omit<HiringHistoryRecord, 'id'>) }))
       );
 
+      let resolvedProvider = statusData.keyRotation.provider;
+      let resolvedModel = statusData.keyRotation.model;
+      let resolvedBaseUrl = statusData.keyRotation.customBaseUrl;
+      let resolvedStrategy = statusData.keyRotation.strategy;
+
       if (settingsSnap.exists()) {
         const s = settingsSnap.data() as SystemSettings;
+        resolvedStrategy = s.rotationStrategy || resolvedStrategy;
+        if (s.aiProvider) resolvedProvider = s.aiProvider;
+        if (s.aiModel) resolvedModel = s.aiModel;
+        if (s.aiBaseUrl) resolvedBaseUrl = s.aiBaseUrl;
+
         setSettings({
           retentionHours: s.retentionHours,
           maxAppsPerJob: s.maxAppsPerJob,
-          rotationStrategy: s.rotationStrategy,
+          rotationStrategy: resolvedStrategy,
           allowPublicSignups: s.allowPublicSignups,
+          aiProvider: resolvedProvider,
+          aiModel: resolvedModel,
+          aiBaseUrl: resolvedBaseUrl,
         });
+
+        // Sync persisted Firestore AI provider/model into backend runtime if different
+        if (
+          resolvedProvider !== statusData.keyRotation.provider ||
+          resolvedModel !== statusData.keyRotation.model
+        ) {
+          try {
+            const synced = await apiUpdateRotationStrategy({
+              provider: resolvedProvider,
+              model: resolvedModel,
+              customBaseUrl: resolvedBaseUrl,
+              strategy: resolvedStrategy,
+            });
+            setAgentStatus((prev) => (prev ? { ...prev, keyRotation: synced.keyRotation } : prev));
+          } catch {
+            // Non-fatal sync error
+          }
+        }
+      } else {
+        setSettings((prev) => ({
+          ...prev,
+          rotationStrategy: resolvedStrategy,
+          aiProvider: resolvedProvider,
+          aiModel: resolvedModel,
+          aiBaseUrl: resolvedBaseUrl,
+        }));
       }
     } catch (err) {
       setNotice({
@@ -136,6 +183,57 @@ export const SuperAdminPanel: React.FC<SuperAdminPanelProps> = ({ user, onNaviga
   useEffect(() => {
     void loadAllAdminData();
   }, [loadAllAdminData]);
+
+  const handleSelectProvider = (nextProvider: AIProvider) => {
+    const meta = agentStatus?.keyRotation.providers?.find((p) => p.id === nextProvider);
+    setSettings((prev) => ({
+      ...prev,
+      aiProvider: nextProvider,
+      aiModel: meta?.defaultModel || prev.aiModel,
+    }));
+  };
+
+  const handleApplyAiProviderConfig = async (e: React.FormEvent) => {
+    e.preventDefault();
+    setSavingAiConfig(true);
+    try {
+      const res = await apiUpdateRotationStrategy({
+        provider: settings.aiProvider,
+        model: settings.aiModel.trim(),
+        customBaseUrl: settings.aiBaseUrl.trim(),
+      });
+      setAgentStatus((prev) => (prev ? { ...prev, keyRotation: res.keyRotation } : prev));
+      try {
+        await setDoc(
+          doc(db, 'system_settings', 'global'),
+          {
+            retentionHours: Math.max(1, Math.min(168, settings.retentionHours)),
+            maxAppsPerJob: Math.max(5, Math.min(500, settings.maxAppsPerJob)),
+            rotationStrategy: settings.rotationStrategy,
+            allowPublicSignups: settings.allowPublicSignups,
+            aiProvider: res.keyRotation.provider,
+            aiModel: res.keyRotation.model,
+            aiBaseUrl: res.keyRotation.customBaseUrl,
+            updatedAt: serverTimestamp(),
+          },
+          { merge: true }
+        );
+      } catch {
+        // Backend runtime update already succeeded even if Firestore rules reject optional fields
+      }
+      setNotice({
+        type: 'info',
+        text: `Active AI switched to ${res.keyRotation.provider.toUpperCase()} (${res.keyRotation.model}).`,
+      });
+    } catch (err) {
+      setNotice({
+        type: 'error',
+        text: err instanceof Error ? err.message : 'Failed to update AI provider & model.',
+      });
+    } finally {
+      setSavingAiConfig(false);
+    }
+  };
 
   const handleChangeStrategy = async (strategy: 'round_robin' | 'least_used' | 'failover') => {
     try {
@@ -177,7 +275,7 @@ export const SuperAdminPanel: React.FC<SuperAdminPanelProps> = ({ user, onNaviga
       const res = await apiTestRotationPing();
       setAgentStatus((prev) => (prev ? { ...prev, keyRotation: res.keyRotation } : prev));
       setPingResult(
-        `OK (${res.latencyMs}ms) via ${res.usedSlotId} [${res.usedEnvVar}] → "${res.reply}"`
+        `OK (${res.latencyMs}ms) [${res.usedProvider} · ${res.usedModel}] via ${res.usedSlotId} [${res.usedEnvVar}] → "${res.reply}"`
       );
     } catch (err) {
       setPingResult(err instanceof Error ? err.message : 'Rotation ping failed.');
@@ -195,9 +293,17 @@ export const SuperAdminPanel: React.FC<SuperAdminPanelProps> = ({ user, onNaviga
         maxAppsPerJob: Math.max(5, Math.min(500, settings.maxAppsPerJob)),
         rotationStrategy: settings.rotationStrategy,
         allowPublicSignups: settings.allowPublicSignups,
+        aiProvider: settings.aiProvider,
+        aiModel: settings.aiModel.trim(),
+        aiBaseUrl: settings.aiBaseUrl.trim(),
         updatedAt: serverTimestamp(),
       });
-      await apiUpdateRotationStrategy({ strategy: settings.rotationStrategy });
+      await apiUpdateRotationStrategy({
+        strategy: settings.rotationStrategy,
+        provider: settings.aiProvider,
+        model: settings.aiModel.trim(),
+        customBaseUrl: settings.aiBaseUrl.trim(),
+      });
       setNotice({ type: 'info', text: 'Global platform policies saved.' });
     } catch (err) {
       console.error('Failed to save settings:', err);
@@ -411,10 +517,10 @@ export const SuperAdminPanel: React.FC<SuperAdminPanelProps> = ({ user, onNaviga
                 <div className="px-6 py-4 border-b border-black/[0.06] flex flex-col sm:flex-row sm:items-center justify-between gap-3">
                   <div>
                     <h2 className="font-display text-sm font-semibold text-neutral-950">
-                      AI Key Rotation Pool
+                      AI Provider, Model & Key Rotation Pool
                     </h2>
                     <p className="text-xs text-neutral-500 mt-0.5">
-                      Server-side slots (GEMINI_API_KEY..5) with automatic 429 cooldown failover
+                      Switch between Gemini, Groq, or OpenAI-compatible models with automatic 429 cooldown failover
                     </p>
                   </div>
                   <button
@@ -428,6 +534,117 @@ export const SuperAdminPanel: React.FC<SuperAdminPanelProps> = ({ user, onNaviga
                 </div>
 
                 <div className="p-6 space-y-5">
+                  <form
+                    onSubmit={handleApplyAiProviderConfig}
+                    className="rounded-lg border border-black/[0.07] bg-neutral-50/70 p-4 space-y-3"
+                  >
+                    <div className="grid grid-cols-1 sm:grid-cols-3 gap-2">
+                      {(agentStatus?.keyRotation.providers || []).map((p) => {
+                        const selected = settings.aiProvider === p.id;
+                        return (
+                          <button
+                            key={p.id}
+                            type="button"
+                            onClick={() => handleSelectProvider(p.id)}
+                            className={`text-left px-3 py-2 rounded-lg border text-xs transition-colors ${
+                              selected
+                                ? 'bg-white border-neutral-900 text-neutral-950 shadow-2xs'
+                                : 'bg-white/60 border-black/[0.06] text-neutral-600 hover:bg-white'
+                            }`}
+                          >
+                            <div className="font-medium truncate">{p.label}</div>
+                            <div className="font-mono text-[11px] text-neutral-500 mt-0.5">
+                              {p.configuredKeys} key{p.configuredKeys === 1 ? '' : 's'} ready
+                            </div>
+                          </button>
+                        );
+                      })}
+                    </div>
+
+                    <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                      <div>
+                        <label className="block text-[11px] font-medium text-neutral-600 mb-1">
+                          Preset Model
+                        </label>
+                        <select
+                          value={
+                            (
+                              agentStatus?.keyRotation.providers.find(
+                                (p) => p.id === settings.aiProvider
+                              )?.presetModels || []
+                            ).includes(settings.aiModel)
+                              ? settings.aiModel
+                              : '__custom__'
+                          }
+                          onChange={(e) => {
+                            if (e.target.value !== '__custom__') {
+                              setSettings((prev) => ({ ...prev, aiModel: e.target.value }));
+                            }
+                          }}
+                          className="saas-input text-xs font-mono"
+                        >
+                          {(
+                            agentStatus?.keyRotation.providers.find(
+                              (p) => p.id === settings.aiProvider
+                            )?.presetModels || []
+                          ).map((m) => (
+                            <option key={m} value={m}>
+                              {m}
+                            </option>
+                          ))}
+                          <option value="__custom__">Custom Model ID...</option>
+                        </select>
+                      </div>
+                      <div>
+                        <label className="block text-[11px] font-medium text-neutral-600 mb-1">
+                          Active Model ID (Editable)
+                        </label>
+                        <input
+                          type="text"
+                          value={settings.aiModel}
+                          onChange={(e) =>
+                            setSettings((prev) => ({ ...prev, aiModel: e.target.value }))
+                          }
+                          placeholder="e.g. llama-3.3-70b-versatile"
+                          className="saas-input text-xs font-mono"
+                        />
+                      </div>
+                    </div>
+
+                    {settings.aiProvider === 'openai_compatible' && (
+                      <div>
+                        <label className="block text-[11px] font-medium text-neutral-600 mb-1">
+                          Custom Base URL
+                        </label>
+                        <input
+                          type="url"
+                          value={settings.aiBaseUrl}
+                          onChange={(e) =>
+                            setSettings((prev) => ({ ...prev, aiBaseUrl: e.target.value }))
+                          }
+                          placeholder="https://openrouter.ai/api/v1"
+                          className="saas-input text-xs font-mono"
+                        />
+                      </div>
+                    )}
+
+                    <div className="flex flex-wrap items-center justify-between gap-2 pt-1">
+                      <span className="text-[11px] font-mono text-neutral-500">
+                        Env:{' '}
+                        {agentStatus?.keyRotation.providers.find(
+                          (p) => p.id === settings.aiProvider
+                        )?.envHint || 'GEMINI_API_KEY'}
+                      </span>
+                      <button
+                        type="submit"
+                        disabled={savingAiConfig}
+                        className="px-3.5 py-1.5 text-xs font-medium text-white bg-neutral-950 rounded-lg hover:bg-neutral-800 disabled:opacity-50 transition-colors"
+                      >
+                        {savingAiConfig ? 'Applying...' : 'Apply Provider & Model'}
+                      </button>
+                    </div>
+                  </form>
+
                   {pingResult && (
                     <p className="text-xs font-mono bg-neutral-50 border border-black/[0.06] rounded-lg px-3 py-2 text-neutral-800">
                       {pingResult}

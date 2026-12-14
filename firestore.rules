@@ -32,6 +32,7 @@ service cloud.firestore {
 
     function isAdmin() {
       return isVerifiedUser() && (
+        request.auth.token.email == 'humaira.n@uttarauniversity.edu.bd' ||
         request.auth.token.email == 'mdrimon01889@gmail.com' ||
         exists(/databases/$(database)/documents/admins/$(request.auth.uid))
       );
@@ -255,11 +256,17 @@ service cloud.firestore {
 
     function isValidSettings(data) {
       return data.keys().hasAll(['retentionHours', 'maxAppsPerJob', 'rotationStrategy', 'allowPublicSignups', 'updatedAt'])
-        && data.keys().hasOnly(['retentionHours', 'maxAppsPerJob', 'rotationStrategy', 'allowPublicSignups', 'updatedAt'])
+        && data.keys().hasOnly([
+          'retentionHours', 'maxAppsPerJob', 'rotationStrategy', 'allowPublicSignups',
+          'aiProvider', 'aiModel', 'aiBaseUrl', 'updatedAt'
+        ])
         && data.retentionHours is number && data.retentionHours >= 1 && data.retentionHours <= 168
         && data.maxAppsPerJob is number && data.maxAppsPerJob >= 5 && data.maxAppsPerJob <= 500
         && data.rotationStrategy in ['round_robin', 'least_used', 'failover']
         && data.allowPublicSignups is bool
+        && (!('aiProvider' in data) || data.aiProvider in ['gemini', 'groq', 'openai_compatible'])
+        && (!('aiModel' in data) || isValidString(data.aiModel, 1, 120))
+        && (!('aiBaseUrl' in data) || isValidString(data.aiBaseUrl, 0, 240))
         && data.updatedAt is timestamp;
     }
 

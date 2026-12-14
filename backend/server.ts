@@ -7,7 +7,7 @@ import net from 'net';
 import nodemailer from 'nodemailer';
 import path from 'path';
 import { Type } from '@google/genai';
-import { geminiRotator, type RotationStrategy } from './geminiRotator.ts';
+import { geminiRotator, type AIProvider, type RotationStrategy } from './geminiRotator.ts';
 import { getPythonAgentTelemetry, runPythonAgent } from './pythonBridge.ts';
 import {
   clearAccountStateCache,
@@ -536,10 +536,11 @@ app.post('/api/agents/generate-job', requireActiveCompanyAuth, async (req, res) 
 
     let parsed: Record<string, unknown> = {};
     let usedSlotId = 'python-fallback';
+    let usedModel = 'python-fallback';
 
     try {
       const geminiRes = await geminiRotator.generateContent({
-        model: MODEL_PRIMARY,
+        model: geminiRotator.getActiveModel(),
         contents: prepared.prompt,
         config: {
           systemInstruction:
@@ -559,10 +560,11 @@ app.post('/api/agents/generate-job', requireActiveCompanyAuth, async (req, res) 
         },
       });
       usedSlotId = geminiRes.usedSlotId;
+      usedModel = geminiRes.usedModel;
       parsed = parseGeminiJson<Record<string, unknown>>(geminiRes.response.text, {});
     } catch (geminiErr) {
       console.warn(
-        '[generate-job] Gemini unavailable, using deterministic template:',
+        '[generate-job] AI provider unavailable, using deterministic template:',
         geminiErr instanceof Error ? geminiErr.message : String(geminiErr)
       );
       const companyName = String(body.companyName || 'Our Company').trim();
@@ -596,7 +598,7 @@ app.post('/api/agents/generate-job', requireActiveCompanyAuth, async (req, res) 
     res.json({
       ...finalized,
       meta: {
-        model: usedSlotId === 'python-fallback' ? 'python-fallback' : MODEL_PRIMARY,
+        model: usedModel,
         rotatedSlot: usedSlotId,
       },
     });
@@ -654,8 +656,13 @@ app.post('/api/agents/extract-cv', upload.single('cvFile'), async (req, res) => 
       fileBase64,
     });
 
-    const isPdf = file && (fileName.toLowerCase().endsWith('.pdf') || mimeType.includes('pdf'));
-    const contents = isPdf
+    const isPdf = Boolean(file && (fileName.toLowerCase().endsWith('.pdf') || mimeType.includes('pdf')));
+    const useGeminiPdfMultimodal =
+      isPdf &&
+      (geminiRotator.getProvider() === 'gemini' ||
+        (parsedDoc.cleanedText.length < 40 && geminiRotator.hasConfiguredKeysFor('gemini')));
+
+    const contents = useGeminiPdfMultimodal
       ? {
           parts: [
             {
@@ -686,8 +693,14 @@ app.post('/api/agents/extract-cv', upload.single('cvFile'), async (req, res) => 
     let fallbackReason = '';
 
     try {
+      if (isPdf && !useGeminiPdfMultimodal && parsedDoc.cleanedText.length < 30) {
+        throw new Error('Scanned PDF requires Gemini OCR or pasted CV text.');
+      }
       const geminiResult = await geminiRotator.generateContent({
-        model: MODEL_PRIMARY,
+        model: geminiRotator.getActiveModel(),
+        ...(useGeminiPdfMultimodal && geminiRotator.getProvider() !== 'gemini'
+          ? { forceProvider: 'gemini' as AIProvider }
+          : {}),
         contents,
         config: {
           systemInstruction:
@@ -713,9 +726,9 @@ app.post('/api/agents/extract-cv', upload.single('cvFile'), async (req, res) => 
       aiData = parseGeminiJson<typeof aiData>(geminiResult.response.text, {});
     } catch (geminiErr) {
       fallbackUsed = true;
-      fallbackReason = isPdf && parsedDoc.cleanedText.length < 30 ? 'pdf_requires_gemini' : 'gemini_unavailable';
+      fallbackReason = isPdf && parsedDoc.cleanedText.length < 30 ? 'pdf_requires_gemini' : 'ai_unavailable';
       const msg = geminiErr instanceof Error ? geminiErr.message : String(geminiErr);
-      console.warn('[extract-cv] Gemini unavailable, falling back to Python heuristics:', msg);
+      console.warn('[extract-cv] AI unavailable, falling back to Python heuristics:', msg);
     }
 
     const mergedSkills = Array.from(
@@ -783,6 +796,7 @@ app.post('/api/agents/screen-candidates', requireActiveCompanyAuth, async (req, 
     const CHUNK_SIZE = 20;
     const aiEvaluations: Record<string, unknown>[] = [];
     let lastUsedSlotId = 'python-fallback';
+    let lastUsedModel = 'python-fallback';
 
     for (let i = 0; i < allCandidates.length; i += CHUNK_SIZE) {
       const chunk = allCandidates.slice(i, i + CHUNK_SIZE);
@@ -807,8 +821,8 @@ app.post('/api/agents/screen-candidates', requireActiveCompanyAuth, async (req, 
       });
 
       try {
-        const { response, usedSlotId } = await geminiRotator.generateContent({
-          model: MODEL_PRIMARY,
+        const { response, usedSlotId, usedModel } = await geminiRotator.generateContent({
+          model: geminiRotator.getActiveModel(),
           contents: `Evaluate every candidate against the job responsibilities and required skills. Return a JSON array with one evaluation object per candidateId.\n\n${screeningPrompt}`,
           config: {
             systemInstruction:
@@ -842,13 +856,14 @@ app.post('/api/agents/screen-candidates', requireActiveCompanyAuth, async (req, 
         });
 
         lastUsedSlotId = usedSlotId;
+        lastUsedModel = usedModel;
         const chunkEvaluations = parseGeminiJson<Record<string, unknown>[]>(response.text, []);
         if (Array.isArray(chunkEvaluations)) {
           aiEvaluations.push(...chunkEvaluations);
         }
       } catch (geminiErr) {
         console.warn(
-          '[screen-candidates] Gemini unavailable for chunk, falling back to Python deterministic ranking:',
+          '[screen-candidates] AI unavailable for chunk, falling back to Python deterministic ranking:',
           geminiErr instanceof Error ? geminiErr.message : String(geminiErr)
         );
         break;
@@ -868,7 +883,7 @@ app.post('/api/agents/screen-candidates', requireActiveCompanyAuth, async (req, 
     res.json({
       rankedCandidates: ranked.rankedCandidates,
       meta: {
-        model: lastUsedSlotId === 'python-fallback' ? 'python-fallback' : MODEL_PRIMARY,
+        model: lastUsedModel,
         rotatedSlot: lastUsedSlotId,
       },
     });
@@ -910,11 +925,12 @@ app.post('/api/agents/generate-interview', requireActiveCompanyAuth, async (req,
       timeLimitSec: number;
     }> = [];
     let usedSlotId = 'python-fallback';
+    let usedModel = 'python-fallback';
     let fallbackUsed = false;
 
     try {
       const geminiRes = await geminiRotator.generateContent({
-        model: MODEL_PRIMARY,
+        model: geminiRotator.getActiveModel(),
         contents: `${langHint}
 Create ${count} high-signal mock interview questions for the role "${jobTitle}".
 Key Responsibilities: ${JSON.stringify(responsibilities.slice(0, 8))}
@@ -944,6 +960,7 @@ Mix practical technical/role-specific questions, real-world scenario problem-sol
       });
 
       usedSlotId = geminiRes.usedSlotId;
+      usedModel = geminiRes.usedModel;
       questions = parseGeminiJson<Record<string, unknown>[]>(geminiRes.response.text, []).map((q, idx) => ({
         id: `q-${idx + 1}`,
         category: String(q.category || 'Technical').slice(0, 40),
@@ -954,7 +971,7 @@ Mix practical technical/role-specific questions, real-world scenario problem-sol
     } catch (geminiErr) {
       fallbackUsed = true;
       console.warn(
-        '[generate-interview] Gemini unavailable, using Python fallback:',
+        '[generate-interview] AI unavailable, using Python fallback:',
         geminiErr instanceof Error ? geminiErr.message : String(geminiErr)
       );
     }
@@ -962,6 +979,7 @@ Mix practical technical/role-specific questions, real-world scenario problem-sol
     if (questions.length === 0) {
       fallbackUsed = true;
       usedSlotId = 'python-fallback';
+      usedModel = 'python-fallback';
       const pyFallback = await runPythonAgent<{
         questions: Array<{
           id: string;
@@ -982,7 +1000,7 @@ Mix practical technical/role-specific questions, real-world scenario problem-sol
     res.json({
       questions,
       meta: {
-        model: fallbackUsed ? 'python-fallback' : MODEL_PRIMARY,
+        model: fallbackUsed ? 'python-fallback' : usedModel,
         rotatedSlot: usedSlotId,
         fallbackUsed,
       },
@@ -1040,6 +1058,7 @@ app.post('/api/agents/followup-question', async (req, res) => {
       timeLimitSec?: number;
     } = {};
     let usedSlotId = 'python-fallback';
+    let usedModel = 'python-fallback';
     let fallbackUsed = false;
 
     const langHint =
@@ -1049,7 +1068,7 @@ app.post('/api/agents/followup-question', async (req, res) => {
 
     try {
       const geminiRes = await geminiRotator.generateContent({
-        model: MODEL_PRIMARY,
+        model: geminiRotator.getActiveModel(),
         contents: `${langHint}
 You are conducting a conversational mock interview for "${String(jobTitle)}".
 Required Skills: ${JSON.stringify(Array.isArray(requiredSkills) ? requiredSkills.slice(0, 10) : [])}
@@ -1080,11 +1099,12 @@ Decide the next interviewer message:
         },
       });
       usedSlotId = geminiRes.usedSlotId;
+      usedModel = geminiRes.usedModel;
       result = parseGeminiJson<typeof result>(geminiRes.response.text, {});
     } catch (geminiErr) {
       fallbackUsed = true;
       console.warn(
-        '[followup-question] Gemini unavailable, using Python fallback:',
+        '[followup-question] AI unavailable, using Python fallback:',
         geminiErr instanceof Error ? geminiErr.message : String(geminiErr)
       );
     }
@@ -1092,6 +1112,7 @@ Decide the next interviewer message:
     if (!result.question || !String(result.question).trim()) {
       fallbackUsed = true;
       usedSlotId = 'python-fallback';
+      usedModel = 'python-fallback';
       result = await runPythonAgent<typeof result>('generate_followup', {
         jobTitle,
         requiredSkills,
@@ -1110,7 +1131,7 @@ Decide the next interviewer message:
       rubric: String(result.rubric || '').slice(0, 400),
       timeLimitSec: Math.max(90, Math.min(300, Number(result.timeLimitSec) || 150)),
       meta: {
-        model: fallbackUsed ? 'python-fallback' : MODEL_PRIMARY,
+        model: fallbackUsed ? 'python-fallback' : usedModel,
         rotatedSlot: usedSlotId,
         fallbackUsed,
       },
@@ -1192,11 +1213,12 @@ app.post('/api/agents/evaluate-interview', requireActiveCompanyAuth, async (req,
 
     let aiEvaluation: Record<string, unknown> = {};
     let usedSlotId = 'python-fallback';
+    let usedModel = 'python-fallback';
     let fallbackUsed = false;
 
     try {
       const geminiRes = await geminiRotator.generateContent({
-        model: MODEL_PRIMARY,
+        model: geminiRotator.getActiveModel(),
         contents: `Grade this mock interview for "${jobTitle || 'Role'}". Evaluate every answer strictly against its rubric.\n\n${JSON.stringify(qaPairs)}`,
         config: {
           systemInstruction:
@@ -1228,11 +1250,12 @@ app.post('/api/agents/evaluate-interview', requireActiveCompanyAuth, async (req,
         },
       });
       usedSlotId = geminiRes.usedSlotId;
+      usedModel = geminiRes.usedModel;
       aiEvaluation = parseGeminiJson<Record<string, unknown>>(geminiRes.response.text, {});
     } catch (geminiErr) {
       fallbackUsed = true;
       console.warn(
-        '[evaluate-interview] Gemini unavailable, using Python fallback:',
+        '[evaluate-interview] AI unavailable, using Python fallback:',
         geminiErr instanceof Error ? geminiErr.message : String(geminiErr)
       );
     }
@@ -1240,6 +1263,7 @@ app.post('/api/agents/evaluate-interview', requireActiveCompanyAuth, async (req,
     if (typeof aiEvaluation.technicalScore !== 'number') {
       fallbackUsed = true;
       usedSlotId = 'python-fallback';
+      usedModel = 'python-fallback';
       aiEvaluation = await runPythonAgent<Record<string, unknown>>('fallback_evaluate_answers', {
         jobTitle: jobTitle || 'Role',
         qaPairs,
@@ -1258,7 +1282,7 @@ app.post('/api/agents/evaluate-interview', requireActiveCompanyAuth, async (req,
     res.json({
       report,
       meta: {
-        model: fallbackUsed ? 'python-fallback' : MODEL_PRIMARY,
+        model: fallbackUsed ? 'python-fallback' : usedModel,
         rotatedSlot: usedSlotId,
         fallbackUsed,
       },
@@ -1681,7 +1705,14 @@ app.get('/api/admin/agent-status', requireSuperAdmin, async (_req, res) => {
 });
 
 app.post('/api/admin/rotation-strategy', requireSuperAdmin, (req, res) => {
-  const { strategy, toggleSlotId, enabled, resetCooldowns } = req.body || {};
+  const { strategy, provider, model, customBaseUrl, toggleSlotId, enabled, resetCooldowns } = req.body || {};
+  if (provider || model || customBaseUrl) {
+    geminiRotator.setProviderConfig({
+      provider: provider as AIProvider | undefined,
+      model: typeof model === 'string' ? model : undefined,
+      customBaseUrl: typeof customBaseUrl === 'string' ? customBaseUrl : undefined,
+    });
+  }
   if (strategy) {
     geminiRotator.setStrategy(strategy as RotationStrategy);
   }
@@ -1697,15 +1728,18 @@ app.post('/api/admin/rotation-strategy', requireSuperAdmin, (req, res) => {
 app.post('/api/admin/test-rotation', requireSuperAdmin, async (_req, res) => {
   try {
     const start = Date.now();
-    const { response, usedSlotId, usedEnvVar } = await geminiRotator.generateContent({
-      model: MODEL_PRIMARY,
-      contents: 'Respond with exactly the word READY.',
-    });
+    const { response, usedSlotId, usedEnvVar, usedProvider, usedModel } =
+      await geminiRotator.generateContent({
+        model: geminiRotator.getActiveModel(),
+        contents: 'Respond with exactly the word READY.',
+      });
     res.json({
       ok: true,
       reply: (response.text || '').trim().slice(0, 40),
       usedSlotId,
       usedEnvVar,
+      usedProvider,
+      usedModel,
       latencyMs: Date.now() - start,
       keyRotation: geminiRotator.getPublicStatus(),
     });

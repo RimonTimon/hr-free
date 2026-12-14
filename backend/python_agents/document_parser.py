@@ -11,6 +11,7 @@ import io
 import re
 import xml.etree.ElementTree as ET
 import zipfile
+import zlib
 from typing import Any
 
 EMAIL_RE = re.compile(r"[a-zA-Z0-9._%+\-]+@[a-zA-Z0-9.\-]+\.[a-zA-Z]{2,}")
@@ -63,6 +64,34 @@ def _extract_docx_text(raw_bytes: bytes) -> str:
     return "\n".join(paragraphs)
 
 
+def _extract_pdf_text_stdlib(raw_bytes: bytes) -> str:
+    """Lightweight pure-stdlib PDF text extractor for compressed FlateDecode text streams."""
+    chunks: list[str] = []
+    total_chars = 0
+    for m in re.finditer(rb"stream\r?\n(.*?)\r?\nendstream", raw_bytes[:MAX_UPLOAD_BYTES], re.DOTALL):
+        stream_data = m.group(1)
+        if len(stream_data) > 2 * 1024 * 1024:
+            continue
+        decoded = stream_data
+        try:
+            decoded = zlib.decompress(stream_data)
+        except Exception:
+            pass
+        # Extract literal strings inside PDF text operators (Tj / TJ)
+        for lit in re.findall(rb"\(([^()\\]*(?:\\.[^()\\]*)*)\)", decoded[:512 * 1024]):
+            s = lit.replace(rb"\(", b"(").replace(rb"\)", b")").replace(rb"\\", b"\\")
+            text = s.decode("latin1", errors="ignore").strip()
+            if len(text) >= 2 and any(ch.isalnum() for ch in text):
+                chunks.append(text)
+                total_chars += len(text) + 1
+                if total_chars >= 11000:
+                    return " ".join(chunks)
+    if chunks:
+        return " ".join(chunks)
+    ascii_chunks = re.findall(rb"[A-Za-z0-9@.,:;+\-/() \n]{6,}", raw_bytes[: 2 * 1024 * 1024])
+    return " ".join(chunk.decode("ascii", errors="ignore") for chunk in ascii_chunks[:400])
+
+
 def _clean_text(text: str) -> str:
     # Remove NUL and non-printable control characters except newline/tab
     text = re.sub(r"[\x00-\x08\x0b\x0c\x0e-\x1f\x7f]", "", text)
@@ -99,10 +128,8 @@ def parse_document(payload: dict[str, Any]) -> dict[str, Any]:
             extracted = raw_bytes.decode("utf-8", errors="ignore")
         elif lower_name.endswith(".pdf") or "pdf" in mime_type:
             source_format = "pdf_needs_multimodal"
-            # Attempt lightweight text fallback if plain PDF strings exist; server uses Gemini PDF OCR
-            ascii_chunks = re.findall(rb"[A-Za-z0-9@.,:;+\-/() \n]{6,}", raw_bytes[: 2 * 1024 * 1024])
-            fallback = " ".join(chunk.decode("ascii", errors="ignore") for chunk in ascii_chunks[:400])
-            extracted = raw_text or fallback[:4000]
+            fallback = _extract_pdf_text_stdlib(raw_bytes)
+            extracted = raw_text or fallback[:10000]
 
     cleaned = _clean_text(extracted)
     email_match = EMAIL_RE.search(cleaned)
