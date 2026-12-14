@@ -9,6 +9,13 @@ import {
 
 export type RotationStrategy = 'round_robin' | 'least_used' | 'failover';
 export type AIProvider = 'gemini' | 'groq' | 'openai_compatible';
+export type AgentId =
+  | 'job_post'
+  | 'cv_extract'
+  | 'cv_screening'
+  | 'interview_design'
+  | 'interview_followup'
+  | 'interview_eval';
 
 export interface ProviderMetadata {
   id: AIProvider;
@@ -19,10 +26,40 @@ export interface ProviderMetadata {
   envHint: string;
 }
 
+export interface AgentConfigPublic {
+  id: AgentId;
+  name: string;
+  description: string;
+  enabled: boolean;
+  providerOverride: AIProvider | '';
+  modelOverride: string;
+  temperature: number;
+  systemInstruction: string;
+  defaultInstruction: string;
+  isCustomized: boolean;
+}
+
+interface AgentOverrideStored {
+  enabled?: boolean;
+  providerOverride?: AIProvider | '';
+  modelOverride?: string;
+  temperature?: number;
+  customInstruction?: string;
+}
+
+interface CustomKeyStored {
+  slotId: string;
+  provider: AIProvider;
+  label: string;
+  apiKey: string;
+}
+
 interface KeySlotInternal {
   slotId: string;
   provider: AIProvider;
   envVarName: string;
+  keyHint: string;
+  source: 'env' | 'admin';
   apiKey: string;
   requestsHandled: number;
   errorCount: number;
@@ -35,11 +72,20 @@ export interface KeySlotPublicStatus {
   slotId: string;
   provider: AIProvider;
   envVarName: string;
+  keyHint: string;
+  source: 'env' | 'admin';
   status: 'active' | 'cooldown' | 'disabled';
   requestsHandled: number;
   errorCount: number;
   cooldownRemainingSec: number;
   lastUsedAt: string | null;
+}
+
+export class AgentPausedError extends Error {
+  constructor(agentName: string) {
+    super(`Agent "${agentName}" is currently paused by the Super Admin.`);
+    this.name = 'AgentPausedError';
+  }
 }
 
 const PROVIDER_ENV_KEYS: Record<AIProvider, string[]> = {
@@ -95,7 +141,65 @@ export const PROVIDER_CATALOG: Record<
   },
 };
 
-const RUNTIME_CONFIG_PATH = path.resolve('/tmp', 'hireme-ai-runtime.json');
+export const AGENT_CATALOG: Record<
+  AgentId,
+  { name: string; description: string; defaultInstruction: string; defaultTemperature: number }
+> = {
+  job_post: {
+    name: 'Job Post & Facebook Architect',
+    description: 'Generates structured job descriptions, required skills, and Facebook hiring posts.',
+    defaultInstruction:
+      'You are HireMe AI Job Architect. Return strictly structured JSON matching the requested schema with clear, authentic hiring copy.',
+    defaultTemperature: 0.3,
+  },
+  cv_extract: {
+    name: 'CV & Resume Extractor',
+    description: 'Extracts candidate profile, skills, experience, and summary from uploaded CVs.',
+    defaultInstruction:
+      'You are HireMe CV Data Extraction Agent. Accurately extract structured candidate information without inventing facts.',
+    defaultTemperature: 0.1,
+  },
+  cv_screening: {
+    name: 'CV Screening & Ranking Agent',
+    description: 'Scores and ranks applicants against job skills, responsibilities, and experience.',
+    defaultInstruction:
+      'You are HireMe AI Screening & Ranking Agent. Score candidates objectively (0-100) based on real evidence of required skills, relevant responsibilities, and depth of experience.',
+    defaultTemperature: 0.15,
+  },
+  interview_design: {
+    name: 'Mock Interview Designer',
+    description: 'Creates role-specific interview questions, grading rubrics, and time limits.',
+    defaultInstruction:
+      'You are HireMe AI Interview Designer. Produce concise, non-generic role assessment questions with clear evaluation criteria.',
+    defaultTemperature: 0.3,
+  },
+  interview_followup: {
+    name: 'Live Follow-up Interviewer',
+    description: 'Asks adaptive conversational follow-up questions during live mock interviews.',
+    defaultInstruction:
+      'You are HireMe Conversational Interviewer. Keep questions concise (1-2 sentences), realistic, and directly grounded in what the candidate wrote.',
+    defaultTemperature: 0.35,
+  },
+  interview_eval: {
+    name: 'Interview Grading Evaluator',
+    description: 'Evaluates submitted interview answers against rubrics and drafts verdict reports.',
+    defaultInstruction:
+      'You are HireMe AI Interview Evaluator. Grade rigorously and fairly (0-100) for technical accuracy and communication clarity, citing concrete evidence from the candidate answers.',
+    defaultTemperature: 0.15,
+  },
+};
+
+function getRuntimeConfigPath(): string {
+  const custom = (process.env.RUNTIME_CONFIG_PATH || '').trim();
+  if (custom) return path.resolve(custom);
+  return path.resolve('/tmp', 'hireme-ai-runtime.json');
+}
+
+function maskApiKey(key: string): string {
+  const trimmed = key.trim();
+  if (trimmed.length <= 8) return '••••••••';
+  return `${trimmed.slice(0, 4)}••••${trimmed.slice(-4)}`;
+}
 
 function redactSecrets(msg: string): string {
   return msg
@@ -114,8 +218,18 @@ function summarizeSchema(schema: unknown): string {
   }
 }
 
+function isValidProvider(p: unknown): p is AIProvider {
+  return p === 'gemini' || p === 'groq' || p === 'openai_compatible';
+}
+
+function isValidAgentId(id: unknown): id is AgentId {
+  return typeof id === 'string' && id in AGENT_CATALOG;
+}
+
 class MultiProviderAIRouter {
   private slots: KeySlotInternal[] = [];
+  private customKeys: CustomKeyStored[] = [];
+  private agentOverrides: Partial<Record<AgentId, AgentOverrideStored>> = {};
   private strategy: RotationStrategy = 'round_robin';
   private provider: AIProvider = 'gemini';
   private model: string = PROVIDER_CATALOG.gemini.defaultModel;
@@ -123,13 +237,41 @@ class MultiProviderAIRouter {
   private rrCursor = 0;
 
   constructor() {
+    this.loadRuntimeConfigEarly();
     this.reloadFromEnv();
     this.initDefaults();
   }
 
+  private loadRuntimeConfigEarly(): void {
+    const cfgPath = getRuntimeConfigPath();
+    try {
+      if (fs.existsSync(cfgPath)) {
+        const saved = JSON.parse(fs.readFileSync(cfgPath, 'utf8')) as {
+          customKeys?: CustomKeyStored[];
+          agentOverrides?: Partial<Record<AgentId, AgentOverrideStored>>;
+        };
+        if (Array.isArray(saved.customKeys)) {
+          this.customKeys = saved.customKeys.filter(
+            (k) =>
+              k &&
+              typeof k.slotId === 'string' &&
+              isValidProvider(k.provider) &&
+              typeof k.apiKey === 'string' &&
+              k.apiKey.trim().length >= 8
+          );
+        }
+        if (saved.agentOverrides && typeof saved.agentOverrides === 'object') {
+          this.agentOverrides = saved.agentOverrides;
+        }
+      }
+    } catch {
+      // Ignore corrupt tmp config
+    }
+  }
+
   private initDefaults(): void {
     const envProvider = (process.env.AI_PROVIDER || '').trim().toLowerCase();
-    if (envProvider === 'gemini' || envProvider === 'groq' || envProvider === 'openai_compatible') {
+    if (isValidProvider(envProvider)) {
       this.provider = envProvider;
     } else {
       const geminiCount = this.slots.filter((s) => s.provider === 'gemini').length;
@@ -159,21 +301,16 @@ class MultiProviderAIRouter {
     ).trim();
     this.model = envModel || PROVIDER_CATALOG[this.provider].defaultModel;
 
-    // Load persisted runtime override if saved from Super Admin Panel
+    const cfgPath = getRuntimeConfigPath();
     try {
-      if (fs.existsSync(RUNTIME_CONFIG_PATH)) {
-        const saved = JSON.parse(fs.readFileSync(RUNTIME_CONFIG_PATH, 'utf8')) as {
+      if (fs.existsSync(cfgPath)) {
+        const saved = JSON.parse(fs.readFileSync(cfgPath, 'utf8')) as {
           provider?: AIProvider;
           model?: string;
           customBaseUrl?: string;
           strategy?: RotationStrategy;
         };
-        if (
-          saved.provider &&
-          (saved.provider === 'gemini' ||
-            saved.provider === 'groq' ||
-            saved.provider === 'openai_compatible')
-        ) {
+        if (isValidProvider(saved.provider)) {
           this.provider = saved.provider;
         }
         if (saved.model && typeof saved.model === 'string' && saved.model.trim()) {
@@ -197,14 +334,17 @@ class MultiProviderAIRouter {
   }
 
   private persistRuntimeConfig(): void {
+    const cfgPath = getRuntimeConfigPath();
     try {
       fs.writeFileSync(
-        RUNTIME_CONFIG_PATH,
+        cfgPath,
         JSON.stringify({
           provider: this.provider,
           model: this.model,
           customBaseUrl: this.customBaseUrl,
           strategy: this.strategy,
+          customKeys: this.customKeys,
+          agentOverrides: this.agentOverrides,
         }),
         'utf8'
       );
@@ -214,18 +354,21 @@ class MultiProviderAIRouter {
   }
 
   public reloadFromEnv(): void {
-    const existingStats = new Map(this.slots.map((s) => [`${s.provider}:${s.envVarName}`, s]));
+    const existingStats = new Map(this.slots.map((s) => [`${s.provider}:${s.slotId}`, s]));
     const loaded: KeySlotInternal[] = [];
 
     (Object.keys(PROVIDER_ENV_KEYS) as AIProvider[]).forEach((provider) => {
       PROVIDER_ENV_KEYS[provider].forEach((envVarName, idx) => {
         const val = (process.env[envVarName] || '').trim();
         if (!val || val === 'MY_GEMINI_API_KEY') return;
-        const prev = existingStats.get(`${provider}:${envVarName}`);
+        const slotId = `${provider}-${idx + 1}`;
+        const prev = existingStats.get(`${provider}:${slotId}`);
         loaded.push({
-          slotId: `${provider}-${idx + 1}`,
+          slotId,
           provider,
           envVarName,
+          keyHint: maskApiKey(val),
+          source: 'env',
           apiKey: val,
           requestsHandled: prev?.requestsHandled ?? 0,
           errorCount: prev?.errorCount ?? 0,
@@ -236,7 +379,165 @@ class MultiProviderAIRouter {
       });
     });
 
+    this.customKeys.forEach((ck) => {
+      const prev = existingStats.get(`${ck.provider}:${ck.slotId}`);
+      loaded.push({
+        slotId: ck.slotId,
+        provider: ck.provider,
+        envVarName: ck.label || 'Admin Added Key',
+        keyHint: maskApiKey(ck.apiKey),
+        source: 'admin',
+        apiKey: ck.apiKey,
+        requestsHandled: prev?.requestsHandled ?? 0,
+        errorCount: prev?.errorCount ?? 0,
+        cooldownUntil: prev?.cooldownUntil ?? 0,
+        lastUsedAt: prev?.lastUsedAt ?? null,
+        enabled: prev?.enabled ?? true,
+      });
+    });
+
     this.slots = loaded;
+  }
+
+  public addCustomKey(opts: { provider: AIProvider; apiKey: string; label?: string }): KeySlotPublicStatus {
+    if (!isValidProvider(opts.provider)) {
+      throw new Error('Invalid AI provider specified.');
+    }
+    const cleanKey = (opts.apiKey || '').trim();
+    if (cleanKey.length < 10 || cleanKey.length > 300) {
+      throw new Error('Please enter a valid API key.');
+    }
+    if (/[\r\n\s]/.test(cleanKey)) {
+      throw new Error('API key must not contain spaces or newlines.');
+    }
+
+    const dup = this.slots.find((s) => s.provider === opts.provider && s.apiKey === cleanKey);
+    if (dup) {
+      throw new Error('This API key is already registered in the pool.');
+    }
+
+    const slotId = `${opts.provider}-admin-${Date.now().toString(36)}`;
+    const cleanLabel = (opts.label || '').trim().slice(0, 48) || 'Admin Key';
+    this.customKeys.push({
+      slotId,
+      provider: opts.provider,
+      label: cleanLabel,
+      apiKey: cleanKey,
+    });
+    this.reloadFromEnv();
+    this.persistRuntimeConfig();
+
+    const created = this.slots.find((s) => s.slotId === slotId)!;
+    return {
+      slotId: created.slotId,
+      provider: created.provider,
+      envVarName: created.envVarName,
+      keyHint: created.keyHint,
+      source: created.source,
+      status: 'active',
+      requestsHandled: created.requestsHandled,
+      errorCount: created.errorCount,
+      cooldownRemainingSec: 0,
+      lastUsedAt: created.lastUsedAt,
+    };
+  }
+
+  public removeCustomKey(slotId: string): boolean {
+    const idx = this.customKeys.findIndex((k) => k.slotId === slotId);
+    if (idx === -1) return false;
+    this.customKeys.splice(idx, 1);
+    this.reloadFromEnv();
+    this.persistRuntimeConfig();
+    return true;
+  }
+
+  public getAgentConfigs(): AgentConfigPublic[] {
+    return (Object.keys(AGENT_CATALOG) as AgentId[]).map((id) => {
+      const def = AGENT_CATALOG[id];
+      const ov = this.agentOverrides[id] || {};
+      const systemInstruction =
+        typeof ov.customInstruction === 'string' && ov.customInstruction.trim()
+          ? ov.customInstruction.trim()
+          : def.defaultInstruction;
+      const providerOverride = isValidProvider(ov.providerOverride) ? ov.providerOverride : '';
+      const modelOverride = typeof ov.modelOverride === 'string' ? ov.modelOverride.trim() : '';
+      const temperature =
+        typeof ov.temperature === 'number' && !Number.isNaN(ov.temperature)
+          ? Math.max(0, Math.min(1, ov.temperature))
+          : def.defaultTemperature;
+      const enabled = ov.enabled !== false;
+
+      const isCustomized =
+        !enabled ||
+        Boolean(providerOverride) ||
+        Boolean(modelOverride) ||
+        temperature !== def.defaultTemperature ||
+        systemInstruction !== def.defaultInstruction;
+
+      return {
+        id,
+        name: def.name,
+        description: def.description,
+        enabled,
+        providerOverride,
+        modelOverride,
+        temperature,
+        systemInstruction,
+        defaultInstruction: def.defaultInstruction,
+        isCustomized,
+      };
+    });
+  }
+
+  public getAgentRuntime(agentId: AgentId): AgentConfigPublic {
+    const found = this.getAgentConfigs().find((a) => a.id === agentId);
+    if (!found) {
+      throw new Error(`Unknown agent: ${agentId}`);
+    }
+    return found;
+  }
+
+  public updateAgentConfig(
+    agentId: string,
+    patch: {
+      enabled?: boolean;
+      providerOverride?: AIProvider | '';
+      modelOverride?: string;
+      temperature?: number;
+      customInstruction?: string;
+      reset?: boolean;
+    }
+  ): AgentConfigPublic {
+    if (!isValidAgentId(agentId)) {
+      throw new Error('Unknown AI agent ID.');
+    }
+
+    if (patch.reset) {
+      delete this.agentOverrides[agentId];
+      this.persistRuntimeConfig();
+      return this.getAgentRuntime(agentId);
+    }
+
+    const next: AgentOverrideStored = { ...(this.agentOverrides[agentId] || {}) };
+    if (typeof patch.enabled === 'boolean') {
+      next.enabled = patch.enabled;
+    }
+    if (patch.providerOverride !== undefined) {
+      next.providerOverride = isValidProvider(patch.providerOverride) ? patch.providerOverride : '';
+    }
+    if (typeof patch.modelOverride === 'string') {
+      next.modelOverride = patch.modelOverride.trim().slice(0, 120);
+    }
+    if (typeof patch.temperature === 'number' && Number.isFinite(patch.temperature)) {
+      next.temperature = Math.max(0, Math.min(1, Number(patch.temperature.toFixed(2))));
+    }
+    if (typeof patch.customInstruction === 'string') {
+      next.customInstruction = patch.customInstruction.trim().slice(0, 2000);
+    }
+
+    this.agentOverrides[agentId] = next;
+    this.persistRuntimeConfig();
+    return this.getAgentRuntime(agentId);
   }
 
   public getProvider(): AIProvider {
@@ -256,10 +557,7 @@ class MultiProviderAIRouter {
     model?: string;
     customBaseUrl?: string;
   }): void {
-    if (
-      opts.provider &&
-      (opts.provider === 'gemini' || opts.provider === 'groq' || opts.provider === 'openai_compatible')
-    ) {
+    if (isValidProvider(opts.provider)) {
       const changedProvider = opts.provider !== this.provider;
       this.provider = opts.provider;
       if (changedProvider && (!opts.model || !opts.model.trim())) {
@@ -328,9 +626,8 @@ class MultiProviderAIRouter {
       this.reloadFromEnv();
     }
     const now = Date.now();
-    const providerSlots = this.slots.filter((s) => s.provider === this.provider);
 
-    const slots: KeySlotPublicStatus[] = providerSlots.map((s) => {
+    const slots: KeySlotPublicStatus[] = this.slots.map((s) => {
       const remaining = Math.max(0, Math.ceil((s.cooldownUntil - now) / 1000));
       const status: KeySlotPublicStatus['status'] = !s.enabled
         ? 'disabled'
@@ -341,6 +638,8 @@ class MultiProviderAIRouter {
         slotId: s.slotId,
         provider: s.provider,
         envVarName: s.envVarName,
+        keyHint: s.keyHint,
+        source: s.source,
         status,
         requestsHandled: s.requestsHandled,
         errorCount: s.errorCount,
@@ -348,6 +647,8 @@ class MultiProviderAIRouter {
         lastUsedAt: s.lastUsedAt,
       };
     });
+
+    const activeProviderSlots = slots.filter((s) => s.provider === this.provider);
 
     const providers: ProviderMetadata[] = (Object.keys(PROVIDER_CATALOG) as AIProvider[]).map((id) => ({
       id,
@@ -364,8 +665,8 @@ class MultiProviderAIRouter {
       customBaseUrl: this.getCustomBaseUrl(),
       providers,
       strategy: this.strategy,
-      totalConfiguredSlots: slots.length,
-      activeSlots: slots.filter((s) => s.status === 'active').length,
+      totalConfiguredSlots: activeProviderSlots.length,
+      activeSlots: activeProviderSlots.filter((s) => s.status === 'active').length,
       totalRequests: slots.reduce((sum, s) => sum + s.requestsHandled, 0),
       slots,
     };
@@ -452,6 +753,8 @@ class MultiProviderAIRouter {
     }
 
     const userText = this.extractTextPrompt(params.contents);
+    const temperature =
+      typeof params.config?.temperature === 'number' ? params.config.temperature : 0.2;
     const bodyPayload: Record<string, unknown> = {
       model,
       messages: [
@@ -460,7 +763,7 @@ class MultiProviderAIRouter {
           : []),
         { role: 'user', content: userText },
       ],
-      temperature: 0.2,
+      temperature,
     };
 
     if (wantsJson) {
@@ -511,6 +814,37 @@ class MultiProviderAIRouter {
     return { text } as GenerateContentResponse;
   }
 
+  public async generateForAgent(
+    agentId: AgentId,
+    params: Omit<GenerateContentParameters, 'model'> & { forceProvider?: AIProvider }
+  ) {
+    const cfg = this.getAgentRuntime(agentId);
+    if (!cfg.enabled) {
+      throw new AgentPausedError(cfg.name);
+    }
+
+    const effectiveProvider =
+      params.forceProvider || cfg.providerOverride || this.provider;
+
+    let effectiveModel = this.getActiveModel();
+    if (cfg.modelOverride) {
+      effectiveModel = cfg.modelOverride;
+    } else if (effectiveProvider !== this.provider) {
+      effectiveModel = PROVIDER_CATALOG[effectiveProvider].defaultModel;
+    }
+
+    return this.generateContent({
+      ...params,
+      model: effectiveModel,
+      forceProvider: effectiveProvider,
+      config: {
+        ...params.config,
+        temperature: cfg.temperature,
+        systemInstruction: cfg.systemInstruction,
+      },
+    });
+  }
+
   public async generateContent(
     params: GenerateContentParameters & { forceProvider?: AIProvider }
   ): Promise<{
@@ -526,20 +860,22 @@ class MultiProviderAIRouter {
 
     const activeProvider = params.forceProvider || this.provider;
     const activeModel =
-      params.forceProvider && params.forceProvider !== this.provider
-        ? PROVIDER_CATALOG[params.forceProvider].defaultModel
-        : this.getActiveModel();
+      params.model && params.model.trim()
+        ? params.model.trim()
+        : params.forceProvider && params.forceProvider !== this.provider
+          ? PROVIDER_CATALOG[params.forceProvider].defaultModel
+          : this.getActiveModel();
 
     const providerSlots = this.slots.filter((s) => s.provider === activeProvider);
     if (providerSlots.length === 0) {
       throw new Error(
-        `No API key configured for ${PROVIDER_CATALOG[activeProvider].label}. Set ${PROVIDER_CATALOG[activeProvider].envHint} in environment variables.`
+        `No API key configured for ${PROVIDER_CATALOG[activeProvider].label}. Add one in Admin Panel or set ${PROVIDER_CATALOG[activeProvider].envHint}.`
       );
     }
 
     const attempted = new Set<string>();
     let lastError: unknown = null;
-    const maxAttempts = Math.min(Math.max(providerSlots.length, 1), 5);
+    const maxAttempts = Math.min(Math.max(providerSlots.length, 1), 8);
 
     for (let attempt = 0; attempt < maxAttempts; attempt++) {
       const slot = this.pickSlot(activeProvider, attempted);

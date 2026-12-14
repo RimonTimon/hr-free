@@ -7,7 +7,12 @@ import net from 'net';
 import nodemailer from 'nodemailer';
 import path from 'path';
 import { Type } from '@google/genai';
-import { geminiRotator, type AIProvider, type RotationStrategy } from './geminiRotator.ts';
+import {
+  AgentPausedError,
+  geminiRotator,
+  type AIProvider,
+  type RotationStrategy,
+} from './geminiRotator.ts';
 import { getPythonAgentTelemetry, runPythonAgent } from './pythonBridge.ts';
 import {
   clearAccountStateCache,
@@ -541,12 +546,9 @@ app.post('/api/agents/generate-job', requireActiveCompanyAuth, async (req, res) 
     let usedModel = 'python-fallback';
 
     try {
-      const geminiRes = await geminiRotator.generateContent({
-        model: geminiRotator.getActiveModel(),
+      const geminiRes = await geminiRotator.generateForAgent('job_post', {
         contents: prepared.prompt,
         config: {
-          systemInstruction:
-            'You are HireMe AI Job Architect. Return strictly structured JSON matching the requested schema with clear, authentic hiring copy.',
           responseMimeType: 'application/json',
           responseSchema: {
             type: Type.OBJECT,
@@ -565,6 +567,10 @@ app.post('/api/agents/generate-job', requireActiveCompanyAuth, async (req, res) 
       usedModel = geminiRes.usedModel;
       parsed = parseGeminiJson<Record<string, unknown>>(geminiRes.response.text, {});
     } catch (geminiErr) {
+      if (geminiErr instanceof AgentPausedError) {
+        res.status(503).json({ error: geminiErr.message });
+        return;
+      }
       console.warn(
         '[generate-job] AI provider unavailable, using deterministic template:',
         geminiErr instanceof Error ? geminiErr.message : String(geminiErr)
@@ -698,15 +704,12 @@ app.post('/api/agents/extract-cv', upload.single('cvFile'), async (req, res) => 
       if (isPdf && !useGeminiPdfMultimodal && parsedDoc.cleanedText.length < 30) {
         throw new Error('Scanned PDF requires Gemini OCR or pasted CV text.');
       }
-      const geminiResult = await geminiRotator.generateContent({
-        model: geminiRotator.getActiveModel(),
+      const geminiResult = await geminiRotator.generateForAgent('cv_extract', {
         ...(useGeminiPdfMultimodal && geminiRotator.getProvider() !== 'gemini'
           ? { forceProvider: 'gemini' as AIProvider }
           : {}),
         contents,
         config: {
-          systemInstruction:
-            'You are HireMe CV Data Extraction Agent. Accurately extract structured candidate information without inventing facts.',
           responseMimeType: 'application/json',
           responseSchema: {
             type: Type.OBJECT,
@@ -727,6 +730,10 @@ app.post('/api/agents/extract-cv', upload.single('cvFile'), async (req, res) => 
       usedSlotId = geminiResult.usedSlotId;
       aiData = parseGeminiJson<typeof aiData>(geminiResult.response.text, {});
     } catch (geminiErr) {
+      if (geminiErr instanceof AgentPausedError) {
+        res.status(503).json({ error: geminiErr.message });
+        return;
+      }
       fallbackUsed = true;
       fallbackReason = isPdf && parsedDoc.cleanedText.length < 30 ? 'pdf_requires_gemini' : 'ai_unavailable';
       const msg = geminiErr instanceof Error ? geminiErr.message : String(geminiErr);
@@ -823,12 +830,9 @@ app.post('/api/agents/screen-candidates', requireActiveCompanyAuth, async (req, 
       });
 
       try {
-        const { response, usedSlotId, usedModel } = await geminiRotator.generateContent({
-          model: geminiRotator.getActiveModel(),
+        const { response, usedSlotId, usedModel } = await geminiRotator.generateForAgent('cv_screening', {
           contents: `Evaluate every candidate against the job responsibilities and required skills. Return a JSON array with one evaluation object per candidateId.\n\n${screeningPrompt}`,
           config: {
-            systemInstruction:
-              'You are HireMe AI Screening & Ranking Agent. Score candidates objectively (0-100) based on real evidence of required skills, relevant responsibilities, and depth of experience.',
             responseMimeType: 'application/json',
             responseSchema: {
               type: Type.ARRAY,
@@ -864,6 +868,10 @@ app.post('/api/agents/screen-candidates', requireActiveCompanyAuth, async (req, 
           aiEvaluations.push(...chunkEvaluations);
         }
       } catch (geminiErr) {
+        if (geminiErr instanceof AgentPausedError) {
+          res.status(503).json({ error: geminiErr.message });
+          return;
+        }
         console.warn(
           '[screen-candidates] AI unavailable for chunk, falling back to Python deterministic ranking:',
           geminiErr instanceof Error ? geminiErr.message : String(geminiErr)
@@ -931,8 +939,7 @@ app.post('/api/agents/generate-interview', requireActiveCompanyAuth, async (req,
     let fallbackUsed = false;
 
     try {
-      const geminiRes = await geminiRotator.generateContent({
-        model: geminiRotator.getActiveModel(),
+      const geminiRes = await geminiRotator.generateForAgent('interview_design', {
         contents: `${langHint}
 Create ${count} high-signal mock interview questions for the role "${jobTitle}".
 Key Responsibilities: ${JSON.stringify(responsibilities.slice(0, 8))}
@@ -941,8 +948,6 @@ Candidate Background: ${String(candidateSummary).slice(0, 500)}
 
 Mix practical technical/role-specific questions, real-world scenario problem-solving, and structured behavioral questions. Include a short grading rubric and recommended time limit (in seconds, between 120 and 240) for each question.`,
         config: {
-          systemInstruction:
-            'You are HireMe AI Interview Designer. Produce concise, non-generic role assessment questions with clear evaluation criteria.',
           responseMimeType: 'application/json',
           responseSchema: {
             type: Type.ARRAY,
@@ -971,6 +976,10 @@ Mix practical technical/role-specific questions, real-world scenario problem-sol
         timeLimitSec: Math.max(90, Math.min(300, Number(q.timeLimitSec) || 180)),
       }));
     } catch (geminiErr) {
+      if (geminiErr instanceof AgentPausedError) {
+        res.status(503).json({ error: geminiErr.message });
+        return;
+      }
       fallbackUsed = true;
       console.warn(
         '[generate-interview] AI unavailable, using Python fallback:',
@@ -1069,8 +1078,7 @@ app.post('/api/agents/followup-question', async (req, res) => {
         : 'Respond in clear, natural conversational English.';
 
     try {
-      const geminiRes = await geminiRotator.generateContent({
-        model: geminiRotator.getActiveModel(),
+      const geminiRes = await geminiRotator.generateForAgent('interview_followup', {
         contents: `${langHint}
 You are conducting a conversational mock interview for "${String(jobTitle)}".
 Required Skills: ${JSON.stringify(Array.isArray(requiredSkills) ? requiredSkills.slice(0, 10) : [])}
@@ -1084,8 +1092,6 @@ Decide the next interviewer message:
 - If turnIndex is 1 or 3, OR the candidate's answer was brief or mentioned a skill worth probing, set isFollowUp=true and ask ONE focused follow-up question digging into their real implementation, trade-off, or edge case tied to requiredSkills/responsibilities.
 - Otherwise, if Next Planned Question is provided, set isFollowUp=false and introduce/ask that planned topic cleanly.`,
         config: {
-          systemInstruction:
-            'You are HireMe Conversational Interviewer. Keep questions concise (1-2 sentences), realistic, and directly grounded in what the candidate wrote.',
           responseMimeType: 'application/json',
           responseSchema: {
             type: Type.OBJECT,
@@ -1104,6 +1110,10 @@ Decide the next interviewer message:
       usedModel = geminiRes.usedModel;
       result = parseGeminiJson<typeof result>(geminiRes.response.text, {});
     } catch (geminiErr) {
+      if (geminiErr instanceof AgentPausedError) {
+        res.status(503).json({ error: geminiErr.message });
+        return;
+      }
       fallbackUsed = true;
       console.warn(
         '[followup-question] AI unavailable, using Python fallback:',
@@ -1219,12 +1229,9 @@ app.post('/api/agents/evaluate-interview', requireActiveCompanyAuth, async (req,
     let fallbackUsed = false;
 
     try {
-      const geminiRes = await geminiRotator.generateContent({
-        model: geminiRotator.getActiveModel(),
+      const geminiRes = await geminiRotator.generateForAgent('interview_eval', {
         contents: `Grade this mock interview for "${jobTitle || 'Role'}". Evaluate every answer strictly against its rubric.\n\n${JSON.stringify(qaPairs)}`,
         config: {
-          systemInstruction:
-            'You are HireMe AI Interview Evaluator. Grade rigorously and fairly (0-100) for technical accuracy and communication clarity, citing concrete evidence from the candidate answers.',
           responseMimeType: 'application/json',
           responseSchema: {
             type: Type.OBJECT,
@@ -1255,6 +1262,10 @@ app.post('/api/agents/evaluate-interview', requireActiveCompanyAuth, async (req,
       usedModel = geminiRes.usedModel;
       aiEvaluation = parseGeminiJson<Record<string, unknown>>(geminiRes.response.text, {});
     } catch (geminiErr) {
+      if (geminiErr instanceof AgentPausedError) {
+        res.status(503).json({ error: geminiErr.message });
+        return;
+      }
       fallbackUsed = true;
       console.warn(
         '[evaluate-interview] AI unavailable, using Python fallback:',
@@ -1698,6 +1709,7 @@ app.get('/api/admin/agent-status', requireSuperAdmin, async (_req, res) => {
       pythonOk: pythonHealth.ok,
       agents: pythonHealth.agents,
       agentTelemetry: getPythonAgentTelemetry(),
+      agentConfigs: geminiRotator.getAgentConfigs(),
       keyRotation: geminiRotator.getPublicStatus(),
       smtpConfigured: Boolean(process.env.SMTP_HOST && process.env.SMTP_USER && process.env.SMTP_PASS),
     });
@@ -1725,6 +1737,61 @@ app.post('/api/admin/rotation-strategy', requireSuperAdmin, (req, res) => {
     geminiRotator.resetCooldowns();
   }
   res.json({ keyRotation: geminiRotator.getPublicStatus() });
+});
+
+app.post('/api/admin/api-keys', requireSuperAdmin, (req, res) => {
+  try {
+    const { provider, apiKey, label } = req.body || {};
+    const slot = geminiRotator.addCustomKey({
+      provider: provider as AIProvider,
+      apiKey: typeof apiKey === 'string' ? apiKey : '',
+      label: typeof label === 'string' ? label : undefined,
+    });
+    res.json({
+      slot,
+      keyRotation: geminiRotator.getPublicStatus(),
+    });
+  } catch (err) {
+    res.status(400).json({ error: sanitizeServerError(err, 'Failed to register API key') });
+  }
+});
+
+app.delete('/api/admin/api-keys/:slotId', requireSuperAdmin, (req, res) => {
+  const removed = geminiRotator.removeCustomKey(String(req.params.slotId || ''));
+  if (!removed) {
+    res.status(404).json({ error: 'Only runtime-added API keys can be deleted from the console.' });
+    return;
+  }
+  res.json({ keyRotation: geminiRotator.getPublicStatus() });
+});
+
+app.post('/api/admin/agents/:agentId', requireSuperAdmin, (req, res) => {
+  try {
+    const { enabled, providerOverride, modelOverride, temperature, customInstruction, reset } = req.body || {};
+    const updated = geminiRotator.updateAgentConfig(String(req.params.agentId || ''), {
+      enabled: typeof enabled === 'boolean' ? enabled : undefined,
+      providerOverride:
+        typeof providerOverride === 'string' ? (providerOverride as AIProvider | '') : undefined,
+      modelOverride: typeof modelOverride === 'string' ? modelOverride : undefined,
+      temperature: typeof temperature === 'number' ? temperature : undefined,
+      customInstruction: typeof customInstruction === 'string' ? customInstruction : undefined,
+      reset: Boolean(reset),
+    });
+    res.json({
+      agentConfig: updated,
+      agentConfigs: geminiRotator.getAgentConfigs(),
+    });
+  } catch (err) {
+    res.status(400).json({ error: sanitizeServerError(err, 'Failed to update AI agent configuration') });
+  }
+});
+
+app.post('/api/admin/users/:uid/clear-cache', requireSuperAdmin, (req, res) => {
+  const uid = String(req.params.uid || '').trim();
+  if (/^[a-zA-Z0-9_-]{1,128}$/.test(uid)) {
+    clearAccountStateCache(uid);
+  }
+  res.json({ ok: true });
 });
 
 app.post('/api/admin/test-rotation', requireSuperAdmin, async (_req, res) => {

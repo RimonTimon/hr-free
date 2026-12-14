@@ -6,8 +6,8 @@ frontend/dist
 .env
 .env.*
 !.env.example
-!.env.example
 .git
+bun.lock
 *.log
 __pycache__
 backend/python_agents/__pycache__

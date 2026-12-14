@@ -365,6 +365,13 @@ export async function apiPlanRetention(payload: {
 }
 
 export type AIProvider = 'gemini' | 'groq' | 'openai_compatible';
+export type AgentId =
+  | 'job_post'
+  | 'cv_extract'
+  | 'cv_screening'
+  | 'interview_design'
+  | 'interview_followup'
+  | 'interview_eval';
 
 export interface AdminProviderMeta {
   id: AIProvider;
@@ -375,11 +382,25 @@ export interface AdminProviderMeta {
   envHint: string;
 }
 
+export interface AdminAgentConfig {
+  id: AgentId;
+  name: string;
+  description: string;
+  enabled: boolean;
+  providerOverride: AIProvider | '';
+  modelOverride: string;
+  temperature: number;
+  systemInstruction: string;
+  defaultInstruction: string;
+  isCustomized: boolean;
+}
+
 export interface AdminAgentStatusResponse {
   pythonRuntime: string;
   pythonOk: boolean;
   agents: string[];
   agentTelemetry: Record<string, { calls: number; lastRunAt: string | null; lastError: string | null }>;
+  agentConfigs: AdminAgentConfig[];
   keyRotation: {
     provider: AIProvider;
     model: string;
@@ -393,6 +414,8 @@ export interface AdminAgentStatusResponse {
       slotId: string;
       provider: AIProvider;
       envVarName: string;
+      keyHint: string;
+      source: 'env' | 'admin';
       status: 'active' | 'cooldown' | 'disabled';
       requestsHandled: number;
       errorCount: number;
@@ -425,6 +448,64 @@ export async function apiUpdateRotationStrategy(payload: {
     body: JSON.stringify(payload),
   });
   return parseResponse<{ keyRotation: AdminAgentStatusResponse['keyRotation'] }>(res);
+}
+
+export async function apiAddRuntimeApiKey(payload: {
+  provider: AIProvider;
+  apiKey: string;
+  label?: string;
+}) {
+  const headers = await getAuthHeaders();
+  const res = await fetch(apiUrl('/api/admin/api-keys'), {
+    method: 'POST',
+    headers,
+    body: JSON.stringify(payload),
+  });
+  return parseResponse<{
+    slot: AdminAgentStatusResponse['keyRotation']['slots'][number];
+    keyRotation: AdminAgentStatusResponse['keyRotation'];
+  }>(res);
+}
+
+export async function apiDeleteRuntimeApiKey(slotId: string) {
+  const headers = await getAuthHeaders();
+  const res = await fetch(apiUrl(`/api/admin/api-keys/${encodeURIComponent(slotId)}`), {
+    method: 'DELETE',
+    headers,
+  });
+  return parseResponse<{ keyRotation: AdminAgentStatusResponse['keyRotation'] }>(res);
+}
+
+export async function apiUpdateAgentConfig(
+  agentId: AgentId,
+  payload: {
+    enabled?: boolean;
+    providerOverride?: AIProvider | '';
+    modelOverride?: string;
+    temperature?: number;
+    customInstruction?: string;
+    reset?: boolean;
+  }
+) {
+  const headers = await getAuthHeaders();
+  const res = await fetch(apiUrl(`/api/admin/agents/${encodeURIComponent(agentId)}`), {
+    method: 'POST',
+    headers,
+    body: JSON.stringify(payload),
+  });
+  return parseResponse<{
+    agentConfig: AdminAgentConfig;
+    agentConfigs: AdminAgentConfig[];
+  }>(res);
+}
+
+export async function apiClearUserAuthCache(uid: string) {
+  const headers = await getAuthHeaders();
+  const res = await fetch(apiUrl(`/api/admin/users/${encodeURIComponent(uid)}/clear-cache`), {
+    method: 'POST',
+    headers,
+  });
+  return parseResponse<{ ok: boolean }>(res);
 }
 
 export async function apiTestRotationPing() {

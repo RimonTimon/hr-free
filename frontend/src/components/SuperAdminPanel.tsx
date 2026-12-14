@@ -2,6 +2,7 @@ import React, { useCallback, useEffect, useState } from 'react';
 import type { User } from 'firebase/auth';
 import {
   collection,
+  deleteDoc,
   doc,
   getDoc,
   getDocs,
@@ -16,17 +17,28 @@ import {
 import {
   ArrowLeft,
   ExternalLink,
+  KeyRound,
   RefreshCw,
   Loader2,
+  Plus,
+  RotateCcw,
+  Search,
+  Sliders,
   Trash2,
 } from 'lucide-react';
 import { db } from '../lib/firebase';
 import {
+  apiAddRuntimeApiKey,
+  apiClearUserAuthCache,
+  apiDeleteRuntimeApiKey,
   apiGetAdminAgentStatus,
   apiTestRotationPing,
+  apiUpdateAgentConfig,
   apiUpdateRotationStrategy,
   type AIProvider,
+  type AdminAgentConfig,
   type AdminAgentStatusResponse,
+  type AgentId,
 } from '../lib/api';
 import {
   SUPER_ADMIN_EMAIL,
@@ -64,6 +76,24 @@ export const SuperAdminPanel: React.FC<SuperAdminPanelProps> = ({ user, onNaviga
     aiBaseUrl: 'https://api.openai.com/v1',
   });
   const [savingAiConfig, setSavingAiConfig] = useState(false);
+
+  const [newKeyProvider, setNewKeyProvider] = useState<AIProvider>('groq');
+  const [newKeyLabel, setNewKeyLabel] = useState('');
+  const [newKeyValue, setNewKeyValue] = useState('');
+  const [addingKey, setAddingKey] = useState(false);
+
+  const [editingAgentId, setEditingAgentId] = useState<AgentId | null>(null);
+  const [agentDraft, setAgentDraft] = useState<{
+    providerOverride: AIProvider | '';
+    modelOverride: string;
+    temperature: number;
+    systemInstruction: string;
+  } | null>(null);
+  const [savingAgentId, setSavingAgentId] = useState<AgentId | null>(null);
+
+  const [userSearch, setUserSearch] = useState('');
+  const [userFilter, setUserFilter] = useState<'all' | 'active' | 'suspended' | 'pending_review'>('all');
+  const [confirmRemoveUid, setConfirmRemoveUid] = useState<string | null>(null);
 
   const [loading, setLoading] = useState(true);
   const [pingResult, setPingResult] = useState<string>('');
@@ -112,6 +142,7 @@ export const SuperAdminPanel: React.FC<SuperAdminPanelProps> = ({ user, onNaviga
       ]);
 
       setAgentStatus(statusData);
+      setNewKeyProvider(statusData.keyRotation.provider);
       setUsersList(usersSnap.docs.map((d) => d.data() as UserProfile));
       setAllJobs(
         jobsSnap.docs
@@ -313,6 +344,131 @@ export const SuperAdminPanel: React.FC<SuperAdminPanelProps> = ({ user, onNaviga
     }
   };
 
+  const handleAddRuntimeKey = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!newKeyValue.trim()) {
+      setNotice({ type: 'error', text: 'Please paste an API key before adding.' });
+      return;
+    }
+    setAddingKey(true);
+    try {
+      const res = await apiAddRuntimeApiKey({
+        provider: newKeyProvider,
+        apiKey: newKeyValue.trim(),
+        label: newKeyLabel.trim() || undefined,
+      });
+      setAgentStatus((prev) => (prev ? { ...prev, keyRotation: res.keyRotation } : prev));
+      setNewKeyValue('');
+      setNewKeyLabel('');
+      setNotice({
+        type: 'info',
+        text: `Added ${res.slot.provider.toUpperCase()} key (${res.slot.keyHint}) to the active rotation pool.`,
+      });
+    } catch (err) {
+      setNotice({
+        type: 'error',
+        text: err instanceof Error ? err.message : 'Unable to add API key.',
+      });
+    } finally {
+      setAddingKey(false);
+    }
+  };
+
+  const handleDeleteRuntimeKey = async (slotId: string) => {
+    try {
+      const res = await apiDeleteRuntimeApiKey(slotId);
+      setAgentStatus((prev) => (prev ? { ...prev, keyRotation: res.keyRotation } : prev));
+      setNotice({ type: 'info', text: 'Removed runtime API key from pool.' });
+    } catch (err) {
+      setNotice({
+        type: 'error',
+        text: err instanceof Error ? err.message : 'Unable to remove API key.',
+      });
+    }
+  };
+
+  const handleToggleAgentEnabled = async (agent: AdminAgentConfig) => {
+    setSavingAgentId(agent.id);
+    try {
+      const res = await apiUpdateAgentConfig(agent.id, { enabled: !agent.enabled });
+      setAgentStatus((prev) => (prev ? { ...prev, agentConfigs: res.agentConfigs } : prev));
+      setNotice({
+        type: 'info',
+        text: `${agent.name} is now ${!agent.enabled ? 'active' : 'paused'}.`,
+      });
+    } catch (err) {
+      setNotice({
+        type: 'error',
+        text: err instanceof Error ? err.message : 'Unable to toggle agent state.',
+      });
+    } finally {
+      setSavingAgentId(null);
+    }
+  };
+
+  const handleOpenAgentEditor = (agent: AdminAgentConfig) => {
+    if (editingAgentId === agent.id) {
+      setEditingAgentId(null);
+      setAgentDraft(null);
+      return;
+    }
+    setEditingAgentId(agent.id);
+    setAgentDraft({
+      providerOverride: agent.providerOverride,
+      modelOverride: agent.modelOverride,
+      temperature: agent.temperature,
+      systemInstruction: agent.systemInstruction,
+    });
+  };
+
+  const handleSaveAgentConfig = async (agentId: AgentId) => {
+    if (!agentDraft) return;
+    setSavingAgentId(agentId);
+    try {
+      const res = await apiUpdateAgentConfig(agentId, {
+        providerOverride: agentDraft.providerOverride,
+        modelOverride: agentDraft.modelOverride.trim(),
+        temperature: agentDraft.temperature,
+        customInstruction: agentDraft.systemInstruction.trim(),
+      });
+      setAgentStatus((prev) => (prev ? { ...prev, agentConfigs: res.agentConfigs } : prev));
+      setEditingAgentId(null);
+      setAgentDraft(null);
+      setNotice({ type: 'info', text: `${res.agentConfig.name} configuration updated.` });
+    } catch (err) {
+      setNotice({
+        type: 'error',
+        text: err instanceof Error ? err.message : 'Failed to save agent configuration.',
+      });
+    } finally {
+      setSavingAgentId(null);
+    }
+  };
+
+  const handleResetAgentConfig = async (agentId: AgentId) => {
+    setSavingAgentId(agentId);
+    try {
+      const res = await apiUpdateAgentConfig(agentId, { reset: true });
+      setAgentStatus((prev) => (prev ? { ...prev, agentConfigs: res.agentConfigs } : prev));
+      if (editingAgentId === agentId) {
+        setAgentDraft({
+          providerOverride: res.agentConfig.providerOverride,
+          modelOverride: res.agentConfig.modelOverride,
+          temperature: res.agentConfig.temperature,
+          systemInstruction: res.agentConfig.systemInstruction,
+        });
+      }
+      setNotice({ type: 'info', text: `${res.agentConfig.name} reset to default settings.` });
+    } catch (err) {
+      setNotice({
+        type: 'error',
+        text: err instanceof Error ? err.message : 'Failed to reset agent configuration.',
+      });
+    } finally {
+      setSavingAgentId(null);
+    }
+  };
+
   const handleToggleUserStatus = async (target: UserProfile) => {
     const nextStatus = target.status === 'active' ? 'suspended' : 'active';
     try {
@@ -320,13 +476,36 @@ export const SuperAdminPanel: React.FC<SuperAdminPanelProps> = ({ user, onNaviga
         status: nextStatus,
         updatedAt: serverTimestamp(),
       });
+      await apiClearUserAuthCache(target.uid).catch(() => undefined);
       setUsersList((prev) =>
         prev.map((u) => (u.uid === target.uid ? { ...u, status: nextStatus } : u))
       );
-      setNotice({ type: 'info', text: `${target.companyName} marked as ${nextStatus}.` });
+      setNotice({
+        type: 'info',
+        text: `${target.companyName} (${target.email}) is now ${nextStatus}.`,
+      });
     } catch (err) {
       console.error('Failed to update user status:', err);
-      setNotice({ type: 'error', text: err instanceof Error ? err.message : 'Unable to update company status.' });
+      setNotice({ type: 'error', text: err instanceof Error ? err.message : 'Unable to update user status.' });
+    }
+  };
+
+  const handleRemoveUser = async (target: UserProfile) => {
+    try {
+      await deleteDoc(doc(db, 'users', target.uid));
+      await apiClearUserAuthCache(target.uid).catch(() => undefined);
+      setUsersList((prev) => prev.filter((u) => u.uid !== target.uid));
+      setConfirmRemoveUid(null);
+      setNotice({
+        type: 'info',
+        text: `Blocked and removed workspace access for ${target.companyName} (${target.email}).`,
+      });
+    } catch (err) {
+      console.error('Failed to remove user:', err);
+      setNotice({
+        type: 'error',
+        text: err instanceof Error ? err.message : 'Unable to remove user profile.',
+      });
     }
   };
 
@@ -339,6 +518,7 @@ export const SuperAdminPanel: React.FC<SuperAdminPanelProps> = ({ user, onNaviga
         verificationStatus: nextVerification,
         updatedAt: serverTimestamp(),
       });
+      await apiClearUserAuthCache(target.uid).catch(() => undefined);
       setUsersList((prev) =>
         prev.map((u) => (u.uid === target.uid ? { ...u, verificationStatus: nextVerification } : u))
       );
@@ -687,8 +867,8 @@ export const SuperAdminPanel: React.FC<SuperAdminPanelProps> = ({ user, onNaviga
                     <table className="w-full text-left border-collapse text-xs">
                       <thead>
                         <tr className="border-b border-black/[0.06] text-neutral-400 font-medium">
-                          <th className="py-2 pr-3">Slot</th>
-                          <th className="py-2 px-3">Env Variable</th>
+                          <th className="py-2 pr-3">Provider / Slot</th>
+                          <th className="py-2 px-3">Key Source</th>
                           <th className="py-2 px-3">Status</th>
                           <th className="py-2 px-3 text-right">Req / Err</th>
                           <th className="py-2 pl-3 text-right">Action</th>
@@ -698,9 +878,13 @@ export const SuperAdminPanel: React.FC<SuperAdminPanelProps> = ({ user, onNaviga
                         {(agentStatus?.keyRotation.slots || []).map((slot) => (
                           <tr key={slot.slotId} className="hover:bg-neutral-50/60 transition-colors">
                             <td className="py-2.5 pr-3 font-mono font-medium text-neutral-900">
-                              {slot.slotId}
+                              <div>{slot.slotId}</div>
+                              <div className="text-[10px] text-neutral-400 uppercase">{slot.provider}</div>
                             </td>
-                            <td className="py-2.5 px-3 font-mono text-neutral-600">{slot.envVarName}</td>
+                            <td className="py-2.5 px-3 font-mono text-neutral-600">
+                              <div>{slot.envVarName}</div>
+                              <div className="text-[11px] text-neutral-400">{slot.keyHint}</div>
+                            </td>
                             <td className="py-2.5 px-3">
                               <span
                                 className={`inline-flex items-center gap-1.5 font-medium ${
@@ -731,19 +915,87 @@ export const SuperAdminPanel: React.FC<SuperAdminPanelProps> = ({ user, onNaviga
                               {slot.requestsHandled} / {slot.errorCount}
                             </td>
                             <td className="py-2.5 pl-3 text-right">
-                              <button
-                                type="button"
-                                onClick={() => void handleToggleSlot(slot.slotId, slot.status !== 'disabled')}
-                                className="font-medium text-neutral-500 hover:text-neutral-950 transition-colors"
-                              >
-                                {slot.status === 'disabled' ? 'Enable' : 'Disable'}
-                              </button>
+                              <div className="inline-flex items-center gap-2.5">
+                                <button
+                                  type="button"
+                                  onClick={() => void handleToggleSlot(slot.slotId, slot.status !== 'disabled')}
+                                  className="font-medium text-neutral-500 hover:text-neutral-950 transition-colors"
+                                >
+                                  {slot.status === 'disabled' ? 'Enable' : 'Disable'}
+                                </button>
+                                {slot.source === 'admin' && (
+                                  <button
+                                    type="button"
+                                    onClick={() => void handleDeleteRuntimeKey(slot.slotId)}
+                                    className="font-medium text-neutral-400 hover:text-red-600 transition-colors"
+                                  >
+                                    Delete
+                                  </button>
+                                )}
+                              </div>
                             </td>
                           </tr>
                         ))}
+                        {(agentStatus?.keyRotation.slots || []).length === 0 && (
+                          <tr>
+                            <td colSpan={5} className="py-5 text-center text-neutral-500">
+                              No API keys loaded yet. Add your Groq or Gemini API key below.
+                            </td>
+                          </tr>
+                        )}
                       </tbody>
                     </table>
                   </div>
+
+                  {/* Runtime API Key Adder */}
+                  <form
+                    onSubmit={handleAddRuntimeKey}
+                    className="rounded-lg border border-dashed border-black/[0.12] bg-neutral-50/50 p-4 space-y-3"
+                  >
+                    <div className="flex items-center gap-2 text-xs font-semibold text-neutral-900">
+                      <KeyRound className="w-3.5 h-3.5 text-neutral-600" />
+                      <span>Add API Key from Admin Panel</span>
+                    </div>
+                    <div className="grid grid-cols-1 sm:grid-cols-3 gap-2.5">
+                      <select
+                        value={newKeyProvider}
+                        onChange={(e) => setNewKeyProvider(e.target.value as AIProvider)}
+                        className="saas-input text-xs"
+                      >
+                        <option value="groq">Groq Cloud (gsk_...)</option>
+                        <option value="gemini">Google Gemini (AIza...)</option>
+                        <option value="openai_compatible">OpenAI / Custom</option>
+                      </select>
+                      <input
+                        type="text"
+                        value={newKeyLabel}
+                        onChange={(e) => setNewKeyLabel(e.target.value)}
+                        placeholder="Label (e.g. Groq Key 2)"
+                        className="saas-input text-xs"
+                      />
+                      <input
+                        type="password"
+                        value={newKeyValue}
+                        onChange={(e) => setNewKeyValue(e.target.value)}
+                        placeholder="Paste API key..."
+                        autoComplete="off"
+                        className="saas-input text-xs font-mono"
+                      />
+                    </div>
+                    <div className="flex flex-wrap items-center justify-between gap-2">
+                      <p className="text-[11px] text-neutral-500">
+                        Activates immediately for all AI agents. For permanent persistence across Render restarts, also add extra keys in Render Environment.
+                      </p>
+                      <button
+                        type="submit"
+                        disabled={addingKey}
+                        className="inline-flex items-center gap-1.5 px-3.5 py-1.5 text-xs font-medium text-white bg-neutral-950 rounded-lg hover:bg-neutral-800 disabled:opacity-50 transition-colors"
+                      >
+                        <Plus className="w-3.5 h-3.5" />
+                        <span>{addingKey ? 'Adding...' : 'Add API Key'}</span>
+                      </button>
+                    </div>
+                  </form>
                 </div>
               </div>
 
@@ -837,50 +1089,265 @@ export const SuperAdminPanel: React.FC<SuperAdminPanelProps> = ({ user, onNaviga
               </div>
             </div>
 
+            {/* AI Agents Control & Prompt Studio */}
+            <div className="bg-white border border-black/[0.07] rounded-xl overflow-hidden">
+              <div className="px-6 py-4 border-b border-black/[0.06] flex flex-col sm:flex-row sm:items-center justify-between gap-2">
+                <div className="flex items-center gap-2">
+                  <Sliders className="w-4 h-4 text-neutral-700" />
+                  <div>
+                    <h2 className="font-display text-sm font-semibold text-neutral-950">
+                      AI Agents Control & Modification
+                    </h2>
+                    <p className="text-xs text-neutral-500 mt-0.5">
+                      Pause or enable individual agents, customize system instructions, temperature, or override provider/model per agent
+                    </p>
+                  </div>
+                </div>
+                <span className="font-mono text-xs text-neutral-400">
+                  {(agentStatus?.agentConfigs || []).filter((a) => a.enabled).length} / {(agentStatus?.agentConfigs || []).length} active
+                </span>
+              </div>
+
+              <div className="divide-y divide-black/[0.06]">
+                {(agentStatus?.agentConfigs || []).map((agent) => {
+                  const isEditing = editingAgentId === agent.id && agentDraft !== null;
+                  const busy = savingAgentId === agent.id;
+                  return (
+                    <div key={agent.id} className="px-6 py-4 space-y-3">
+                      <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+                        <div className="min-w-0">
+                          <div className="flex flex-wrap items-center gap-2">
+                            <span
+                              className={`w-2 h-2 rounded-full ${
+                                agent.enabled ? 'bg-emerald-500' : 'bg-amber-500'
+                              }`}
+                            />
+                            <h3 className="text-[13px] font-semibold text-neutral-950">
+                              {agent.name}
+                            </h3>
+                            <span className="font-mono text-[11px] text-neutral-400">
+                              {agent.id}
+                            </span>
+                            {agent.isCustomized && (
+                              <span className="text-[11px] font-medium text-blue-700">
+                                · Modified
+                              </span>
+                            )}
+                          </div>
+                          <p className="text-xs text-neutral-500 mt-0.5">{agent.description}</p>
+                        </div>
+
+                        <div className="flex items-center gap-3 shrink-0 text-xs">
+                          <button
+                            type="button"
+                            disabled={busy}
+                            onClick={() => void handleToggleAgentEnabled(agent)}
+                            className={`px-3 py-1.5 rounded-lg border font-medium transition-colors ${
+                              agent.enabled
+                                ? 'border-black/[0.08] text-neutral-700 hover:bg-neutral-50'
+                                : 'border-emerald-200 bg-emerald-50 text-emerald-800 hover:bg-emerald-100'
+                            }`}
+                          >
+                            {agent.enabled ? 'Pause Agent' : 'Enable Agent'}
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => handleOpenAgentEditor(agent)}
+                            className="px-3 py-1.5 rounded-lg bg-neutral-950 text-white font-medium hover:bg-neutral-800 transition-colors"
+                          >
+                            {isEditing ? 'Close' : 'Modify'}
+                          </button>
+                        </div>
+                      </div>
+
+                      {isEditing && agentDraft && (
+                        <div className="rounded-lg border border-black/[0.07] bg-neutral-50/70 p-4 space-y-3">
+                          <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
+                            <div>
+                              <label className="block text-[11px] font-medium text-neutral-600 mb-1">
+                                Provider Override
+                              </label>
+                              <select
+                                value={agentDraft.providerOverride}
+                                onChange={(e) =>
+                                  setAgentDraft({
+                                    ...agentDraft,
+                                    providerOverride: e.target.value as AIProvider | '',
+                                  })
+                                }
+                                className="saas-input text-xs"
+                              >
+                                <option value="">Use Global Provider ({agentStatus?.keyRotation.provider})</option>
+                                <option value="groq">Groq Cloud</option>
+                                <option value="gemini">Google Gemini</option>
+                                <option value="openai_compatible">OpenAI / Custom</option>
+                              </select>
+                            </div>
+                            <div>
+                              <label className="block text-[11px] font-medium text-neutral-600 mb-1">
+                                Model Override (Optional)
+                              </label>
+                              <input
+                                type="text"
+                                value={agentDraft.modelOverride}
+                                onChange={(e) =>
+                                  setAgentDraft({ ...agentDraft, modelOverride: e.target.value })
+                                }
+                                placeholder={`Global (${agentStatus?.keyRotation.model || 'default'})`}
+                                className="saas-input text-xs font-mono"
+                              />
+                            </div>
+                            <div>
+                              <label className="block text-[11px] font-medium text-neutral-600 mb-1">
+                                Temperature ({agentDraft.temperature.toFixed(2)})
+                              </label>
+                              <input
+                                type="range"
+                                min={0}
+                                max={1}
+                                step={0.05}
+                                value={agentDraft.temperature}
+                                onChange={(e) =>
+                                  setAgentDraft({
+                                    ...agentDraft,
+                                    temperature: Number(e.target.value),
+                                  })
+                                }
+                                className="w-full accent-neutral-950 mt-2"
+                              />
+                            </div>
+                          </div>
+
+                          <div>
+                            <label className="block text-[11px] font-medium text-neutral-600 mb-1">
+                              Agent System Prompt / Behavior Rules
+                            </label>
+                            <textarea
+                              rows={3}
+                              value={agentDraft.systemInstruction}
+                              onChange={(e) =>
+                                setAgentDraft({
+                                  ...agentDraft,
+                                  systemInstruction: e.target.value,
+                                })
+                              }
+                              className="saas-input text-xs font-mono leading-relaxed"
+                            />
+                          </div>
+
+                          <div className="flex flex-wrap items-center justify-between gap-2">
+                            <button
+                              type="button"
+                              disabled={busy}
+                              onClick={() => void handleResetAgentConfig(agent.id)}
+                              className="inline-flex items-center gap-1.5 text-xs font-medium text-neutral-500 hover:text-neutral-950 transition-colors"
+                            >
+                              <RotateCcw className="w-3.5 h-3.5" />
+                              <span>Reset Default</span>
+                            </button>
+                            <button
+                              type="button"
+                              disabled={busy}
+                              onClick={() => void handleSaveAgentConfig(agent.id)}
+                              className="px-4 py-1.5 text-xs font-medium text-white bg-neutral-950 rounded-lg hover:bg-neutral-800 disabled:opacity-50 transition-colors"
+                            >
+                              {busy ? 'Saving...' : 'Save Agent Changes'}
+                            </button>
+                          </div>
+                        </div>
+                      )}
+                    </div>
+                  );
+                })}
+              </div>
+            </div>
+
             {/* Companies & Global Jobs Directories */}
             <div className="grid grid-cols-1 lg:grid-cols-2 gap-6">
               <div className="bg-white border border-black/[0.07] rounded-xl overflow-hidden">
-                <div className="px-6 py-4 border-b border-black/[0.06] flex items-center justify-between">
-                  <h2 className="font-display text-sm font-semibold text-neutral-950">
-                    Companies Directory
-                  </h2>
-                  <span className="font-mono text-xs text-neutral-400 tabular-nums">
-                    {usersList.length}
-                  </span>
+                <div className="px-6 py-4 border-b border-black/[0.06] space-y-3">
+                  <div className="flex items-center justify-between">
+                    <h2 className="font-display text-sm font-semibold text-neutral-950">
+                      Companies & Users Directory
+                    </h2>
+                    <span className="font-mono text-xs text-neutral-400 tabular-nums">
+                      {usersList.length}
+                    </span>
+                  </div>
+                  <div className="flex flex-col sm:flex-row gap-2">
+                    <div className="relative flex-1">
+                      <Search className="w-3.5 h-3.5 text-neutral-400 absolute left-3 top-1/2 -translate-y-1/2" />
+                      <input
+                        type="text"
+                        value={userSearch}
+                        onChange={(e) => setUserSearch(e.target.value)}
+                        placeholder="Search company, name, or email..."
+                        className="saas-input pl-8 text-xs"
+                      />
+                    </div>
+                    <select
+                      value={userFilter}
+                      onChange={(e) =>
+                        setUserFilter(e.target.value as 'all' | 'active' | 'suspended' | 'pending_review')
+                      }
+                      className="saas-input text-xs sm:w-40"
+                    >
+                      <option value="all">All Users</option>
+                      <option value="active">Active</option>
+                      <option value="suspended">Suspended</option>
+                      <option value="pending_review">Pending Review</option>
+                    </select>
+                  </div>
                 </div>
                 <div className="divide-y divide-black/[0.05] text-xs">
-                  {usersList.map((u) => {
-                    const safeWebsite =
-                      u.companyWebsite && /^https?:\/\//i.test(u.companyWebsite)
-                        ? u.companyWebsite
-                        : '';
-                    const safeLinkedIn =
-                      u.linkedInUrl && /^https?:\/\//i.test(u.linkedInUrl) ? u.linkedInUrl : '';
-                    const vStatus = u.verificationStatus;
+                  {usersList
+                    .filter((u) => {
+                      if (userFilter === 'active' && u.status !== 'active') return false;
+                      if (userFilter === 'suspended' && u.status !== 'suspended') return false;
+                      if (userFilter === 'pending_review' && u.verificationStatus !== 'pending_review')
+                        return false;
+                      const q = userSearch.trim().toLowerCase();
+                      if (!q) return true;
+                      return (
+                        (u.companyName || '').toLowerCase().includes(q) ||
+                        (u.displayName || '').toLowerCase().includes(q) ||
+                        (u.email || '').toLowerCase().includes(q)
+                      );
+                    })
+                    .map((u) => {
+                      const safeWebsite =
+                        u.companyWebsite && /^https?:\/\//i.test(u.companyWebsite)
+                          ? u.companyWebsite
+                          : '';
+                      const safeLinkedIn =
+                        u.linkedInUrl && /^https?:\/\//i.test(u.linkedInUrl) ? u.linkedInUrl : '';
+                      const vStatus = u.verificationStatus;
+                      const confirmingDelete = confirmRemoveUid === u.uid;
 
-                    return (
-                      <div
-                        key={u.uid}
-                        className="group px-6 py-4 flex flex-col sm:flex-row sm:items-center justify-between gap-3 hover:bg-neutral-50/70 transition-colors"
-                      >
-                        <div className="min-w-0 space-y-1">
-                          <div className="flex flex-wrap items-center gap-2">
-                            <p className="font-medium text-neutral-950 text-[13px] truncate">
-                              {u.companyName}
-                            </p>
-                            <span className="inline-flex items-center gap-1.5 text-[11px] font-medium text-neutral-600">
+                      return (
+                        <div
+                          key={u.uid}
+                          className="group px-6 py-4 flex flex-col sm:flex-row sm:items-center justify-between gap-3 hover:bg-neutral-50/70 transition-colors"
+                        >
+                          <div className="min-w-0 space-y-1">
+                            <div className="flex flex-wrap items-center gap-2">
+                              <p className="font-medium text-neutral-950 text-[13px] truncate">
+                                {u.companyName}
+                              </p>
                               <span
-                                className={`w-1.5 h-1.5 rounded-full ${
-                                  vStatus === 'domain_verified'
-                                    ? 'bg-emerald-500'
-                                    : vStatus === 'website_verified'
-                                      ? 'bg-blue-600'
-                                      : vStatus === 'pending_review'
-                                        ? 'bg-amber-500'
-                                        : 'bg-neutral-300'
+                                className={`inline-flex items-center gap-1 text-[11px] font-medium ${
+                                  u.status === 'suspended' ? 'text-red-600' : 'text-emerald-700'
                                 }`}
-                              />
-                              <span>
+                              >
+                                <span
+                                  className={`w-1.5 h-1.5 rounded-full ${
+                                    u.status === 'suspended' ? 'bg-red-500' : 'bg-emerald-500'
+                                  }`}
+                                />
+                                <span>{u.status === 'suspended' ? 'Suspended' : 'Active'}</span>
+                              </span>
+                              <span className="text-neutral-300">·</span>
+                              <span className="text-[11px] text-neutral-500">
                                 {vStatus === 'domain_verified'
                                   ? 'Domain Verified'
                                   : vStatus === 'website_verified'
@@ -889,76 +1356,104 @@ export const SuperAdminPanel: React.FC<SuperAdminPanelProps> = ({ user, onNaviga
                                       ? 'Pending Review'
                                       : 'Standard'}
                               </span>
-                            </span>
-                          </div>
-                          <p className="text-neutral-500 truncate">
-                            {u.displayName}
-                            {u.recruiterRole ? ` (${u.recruiterRole})` : ''} · {u.email}
-                          </p>
-                          {(u.country || u.industry || u.companySize || safeWebsite || safeLinkedIn) && (
-                            <div className="flex flex-wrap items-center gap-x-2.5 gap-y-0.5 text-[11px] text-neutral-400">
-                              {u.country && <span>{u.country}</span>}
-                              {u.industry && <span>· {u.industry}</span>}
-                              {u.companySize && <span>· {u.companySize}</span>}
-                              {safeWebsite && (
-                                <a
-                                  href={safeWebsite}
-                                  target="_blank"
-                                  rel="noopener noreferrer"
-                                  className="inline-flex items-center gap-0.5 text-neutral-600 hover:text-neutral-950 underline"
-                                >
-                                  <span>{safeWebsite.replace(/^https?:\/\//i, '')}</span>
-                                  <ExternalLink className="w-2.5 h-2.5" />
-                                </a>
-                              )}
-                              {safeLinkedIn && (
-                                <a
-                                  href={safeLinkedIn}
-                                  target="_blank"
-                                  rel="noopener noreferrer"
-                                  className="inline-flex items-center gap-0.5 text-neutral-600 hover:text-neutral-950 underline"
-                                >
-                                  <span>LinkedIn</span>
-                                  <ExternalLink className="w-2.5 h-2.5" />
-                                </a>
-                              )}
                             </div>
-                          )}
-                        </div>
+                            <p className="text-neutral-500 truncate">
+                              {u.displayName}
+                              {u.recruiterRole ? ` (${u.recruiterRole})` : ''} · {u.email}
+                            </p>
+                            {(u.country || u.industry || u.companySize || safeWebsite || safeLinkedIn) && (
+                              <div className="flex flex-wrap items-center gap-x-2.5 gap-y-0.5 text-[11px] text-neutral-400">
+                                {u.country && <span>{u.country}</span>}
+                                {u.industry && <span>· {u.industry}</span>}
+                                {u.companySize && <span>· {u.companySize}</span>}
+                                {safeWebsite && (
+                                  <a
+                                    href={safeWebsite}
+                                    target="_blank"
+                                    rel="noopener noreferrer"
+                                    className="inline-flex items-center gap-0.5 text-neutral-600 hover:text-neutral-950 underline"
+                                  >
+                                    <span>{safeWebsite.replace(/^https?:\/\//i, '')}</span>
+                                    <ExternalLink className="w-2.5 h-2.5" />
+                                  </a>
+                                )}
+                                {safeLinkedIn && (
+                                  <a
+                                    href={safeLinkedIn}
+                                    target="_blank"
+                                    rel="noopener noreferrer"
+                                    className="inline-flex items-center gap-0.5 text-neutral-600 hover:text-neutral-950 underline"
+                                  >
+                                    <span>LinkedIn</span>
+                                    <ExternalLink className="w-2.5 h-2.5" />
+                                  </a>
+                                )}
+                              </div>
+                            )}
+                          </div>
 
-                        <div className="flex items-center gap-3 shrink-0">
-                          {vStatus === 'pending_review' ? (
+                          <div className="flex flex-wrap items-center gap-3 shrink-0">
+                            {vStatus === 'pending_review' ? (
+                              <button
+                                type="button"
+                                onClick={() => void handleUpdateVerificationStatus(u, 'website_verified')}
+                                className="font-medium text-emerald-700 hover:text-emerald-900 whitespace-nowrap transition-colors"
+                              >
+                                Approve
+                              </button>
+                            ) : (
+                              <button
+                                type="button"
+                                onClick={() => void handleUpdateVerificationStatus(u, 'pending_review')}
+                                className="font-medium text-neutral-500 hover:text-amber-700 whitespace-nowrap transition-colors"
+                              >
+                                Flag Pending
+                              </button>
+                            )}
                             <button
                               type="button"
-                              onClick={() => void handleUpdateVerificationStatus(u, 'website_verified')}
-                              className="font-medium text-emerald-700 hover:text-emerald-900 whitespace-nowrap transition-colors"
+                              onClick={() => void handleToggleUserStatus(u)}
+                              className={`font-medium whitespace-nowrap transition-colors ${
+                                u.status === 'active'
+                                  ? 'text-neutral-600 hover:text-red-600'
+                                  : 'text-emerald-700 hover:text-emerald-900'
+                              }`}
                             >
-                              Approve
+                              {u.status === 'active' ? 'Suspend' : 'Activate'}
                             </button>
-                          ) : (
-                            <button
-                              type="button"
-                              onClick={() => void handleUpdateVerificationStatus(u, 'pending_review')}
-                              className="font-medium text-neutral-500 hover:text-amber-700 whitespace-nowrap transition-colors"
-                            >
-                              Flag Pending
-                            </button>
-                          )}
-                          <button
-                            type="button"
-                            onClick={() => void handleToggleUserStatus(u)}
-                            className={`font-medium whitespace-nowrap transition-colors ${
-                              u.status === 'active'
-                                ? 'text-neutral-500 hover:text-red-600'
-                                : 'text-red-600 hover:text-emerald-700'
-                            }`}
-                          >
-                            {u.status === 'active' ? 'Suspend' : 'Suspended · Activate'}
-                          </button>
+                            {confirmingDelete ? (
+                              <span className="inline-flex items-center gap-2">
+                                <button
+                                  type="button"
+                                  onClick={() => void handleRemoveUser(u)}
+                                  className="font-medium text-red-600 hover:text-red-800 whitespace-nowrap"
+                                >
+                                  Confirm Block
+                                </button>
+                                <button
+                                  type="button"
+                                  onClick={() => setConfirmRemoveUid(null)}
+                                  className="font-medium text-neutral-400 hover:text-neutral-700 whitespace-nowrap"
+                                >
+                                  Cancel
+                                </button>
+                              </span>
+                            ) : (
+                              <button
+                                type="button"
+                                onClick={() => setConfirmRemoveUid(u.uid)}
+                                className="font-medium text-neutral-400 hover:text-red-600 whitespace-nowrap transition-colors"
+                              >
+                                Block & Remove
+                              </button>
+                            )}
+                          </div>
                         </div>
-                      </div>
-                    );
-                  })}
+                      );
+                    })}
+                  {usersList.length === 0 && (
+                    <p className="p-8 text-neutral-500 text-center">No registered companies yet.</p>
+                  )}
                 </div>
               </div>
 
