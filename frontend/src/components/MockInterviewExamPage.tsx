@@ -69,7 +69,6 @@ export const MockInterviewExamPage: React.FC<MockInterviewExamPageProps> = ({
   const [submitting, setSubmitting] = useState(false);
   const [submittedDone, setSubmittedDone] = useState(false);
 
-  // Real browser proctoring telemetry
   const [telemetry, setTelemetry] = useState<SecurityTelemetry>({
     tabSwitches: 0,
     focusLosses: 0,
@@ -99,7 +98,7 @@ export const MockInterviewExamPage: React.FC<MockInterviewExamPageProps> = ({
         const snap = await getDoc(doc(db, 'interviews', interviewId));
         if (!active) return;
         if (!snap.exists()) {
-          setError('This mock interview link is invalid or has expired after the 24-hour retention purge.');
+          setError('This interview link is invalid or has expired.');
           return;
         }
         const data = { id: snap.id, ...(snap.data() as Omit<MockInterviewSession, 'id'>) };
@@ -155,7 +154,7 @@ export const MockInterviewExamPage: React.FC<MockInterviewExamPageProps> = ({
                   fullscreenExits: Math.max(prev.fullscreenExits, draft.telemetry?.fullscreenExits || 0),
                   pageReloads: reloadCount,
                 }));
-                setSecurityNotice('Page reload detected during active exam and logged for integrity review.');
+                setSecurityNotice('Page reload logged in security telemetry.');
                 setStarted(true);
                 restored = true;
                 const qLimit = draft.activeQuestion?.timeLimitSec || 180;
@@ -182,7 +181,6 @@ export const MockInterviewExamPage: React.FC<MockInterviewExamPageProps> = ({
     };
   }, [interviewId, draftKey]);
 
-  // Persist conversational exam state & proctoring telemetry locally while active
   useEffect(() => {
     if (!started || submittedDone || !session) return;
     try {
@@ -219,14 +217,13 @@ export const MockInterviewExamPage: React.FC<MockInterviewExamPageProps> = ({
     telemetry,
   ]);
 
-  // Real proctoring monitors & reload warning while exam is running
   useEffect(() => {
     if (!started || submittedDone) return;
 
     const handleVisibility = () => {
       if (document.hidden) {
         setTelemetry((prev) => ({ ...prev, tabSwitches: prev.tabSwitches + 1 }));
-        setSecurityNotice('Tab switch recorded in exam security log.');
+        setSecurityNotice('Tab switch recorded.');
       }
     };
 
@@ -238,7 +235,7 @@ export const MockInterviewExamPage: React.FC<MockInterviewExamPageProps> = ({
       const isFs = Boolean(document.fullscreenElement);
       if (wasFullscreenRef.current && !isFs) {
         setTelemetry((prev) => ({ ...prev, fullscreenExits: prev.fullscreenExits + 1 }));
-        setSecurityNotice('Fullscreen exit recorded in exam security log.');
+        setSecurityNotice('Fullscreen exit recorded.');
       }
       wasFullscreenRef.current = isFs;
     };
@@ -261,7 +258,6 @@ export const MockInterviewExamPage: React.FC<MockInterviewExamPageProps> = ({
     };
   }, [started, submittedDone]);
 
-  // Live countdown & current turn elapsed seconds
   useEffect(() => {
     if (!started || submittedDone || chatComplete || !activeQuestion) return;
     const timer = window.setInterval(() => {
@@ -271,7 +267,6 @@ export const MockInterviewExamPage: React.FC<MockInterviewExamPageProps> = ({
     return () => window.clearInterval(timer);
   }, [started, submittedDone, chatComplete, activeQuestion]);
 
-  // Auto-scroll chat feed when new messages appear
   useEffect(() => {
     chatEndRef.current?.scrollIntoView({ behavior: 'smooth' });
   }, [chatMessages.length, sendingTurn]);
@@ -334,7 +329,7 @@ export const MockInterviewExamPage: React.FC<MockInterviewExamPageProps> = ({
   const handlePasteAttempt = (e: React.ClipboardEvent<HTMLTextAreaElement>) => {
     e.preventDefault();
     setTelemetry((prev) => ({ ...prev, pasteAttempts: prev.pasteAttempts + 1 }));
-    setSecurityNotice('Clipboard paste is disabled and logged for exam integrity.');
+    setSecurityNotice('Paste blocked and logged.');
   };
 
   const handleSendAnswer = async () => {
@@ -376,7 +371,7 @@ export const MockInterviewExamPage: React.FC<MockInterviewExamPageProps> = ({
         {
           id: `wrap-${Date.now()}`,
           role: 'interviewer',
-          text: `Thank you, ${session.candidateFirstName}! All interview prompts are complete. Click "Submit Final Interview" below to lock and deliver your session.`,
+          text: `All prompts complete, ${session.candidateFirstName}. Click Submit Interview below to finish.`,
           category: 'Completed',
           questionId: 'complete',
         },
@@ -398,9 +393,8 @@ export const MockInterviewExamPage: React.FC<MockInterviewExamPageProps> = ({
       });
 
       const usedPlanned = !followup.isFollowUp && Boolean(nextPlanned);
-      const nextQId = usedPlanned && nextPlanned
-        ? nextPlanned.id
-        : `followup-${nextAnswersList.length + 1}`;
+      const nextQId =
+        usedPlanned && nextPlanned ? nextPlanned.id : `followup-${nextAnswersList.length + 1}`;
 
       if (usedPlanned) {
         setPlannedCursor((c) => c + 1);
@@ -430,7 +424,6 @@ export const MockInterviewExamPage: React.FC<MockInterviewExamPageProps> = ({
         },
       ]);
     } catch {
-      // Graceful local fallback to next planned question if network fails mid-turn
       if (nextPlanned) {
         const nextPrompt: ActivePrompt = {
           id: nextPlanned.id,
@@ -475,7 +468,6 @@ export const MockInterviewExamPage: React.FC<MockInterviewExamPageProps> = ({
       totalDurationSec,
     };
 
-    // Include any typed unsubmitted draft text if candidate clicks Submit early
     let finalAnswers = [...answersList];
     if (activeQuestion && draftText.trim()) {
       finalAnswers.push({
@@ -512,7 +504,7 @@ export const MockInterviewExamPage: React.FC<MockInterviewExamPageProps> = ({
       try {
         handleFirestoreError(err, OperationType.UPDATE, path);
       } catch {
-        setError('Unable to submit exam answers. Please try again.');
+        setError('Unable to submit answers. Please try again.');
       }
     } finally {
       setSubmitting(false);
@@ -530,7 +522,7 @@ export const MockInterviewExamPage: React.FC<MockInterviewExamPageProps> = ({
       <div className="min-h-screen bg-[#FAFAFA] flex items-center justify-center p-6">
         <div className="text-center">
           <Loader2 className="w-5 h-5 animate-spin text-neutral-900 mx-auto mb-2.5" />
-          <p className="text-xs text-neutral-500">Preparing secure interview room...</p>
+          <p className="text-xs text-neutral-500">Loading interview...</p>
         </div>
       </div>
     );
@@ -540,16 +532,16 @@ export const MockInterviewExamPage: React.FC<MockInterviewExamPageProps> = ({
     return (
       <div className="min-h-screen bg-[#FAFAFA] flex items-center justify-center p-6">
         <div className="max-w-md w-full bg-white border border-black/[0.07] rounded-xl p-8 text-center">
-          <h1 className="font-display text-xl font-semibold tracking-tight text-neutral-950">
-            Interview Session Unavailable
+          <h1 className="font-display text-lg font-semibold tracking-tight text-neutral-950">
+            Session Unavailable
           </h1>
-          <p className="mt-2 text-sm text-neutral-600">{error}</p>
+          <p className="mt-1.5 text-sm text-neutral-600">{error}</p>
           <button
             type="button"
             onClick={() => onNavigate('/')}
             className="mt-6 px-4 py-2 text-xs font-medium text-white bg-neutral-950 rounded-lg hover:bg-neutral-800 transition-colors"
           >
-            Back to HireMe
+            Return Home
           </button>
         </div>
       </div>
@@ -558,31 +550,34 @@ export const MockInterviewExamPage: React.FC<MockInterviewExamPageProps> = ({
 
   return (
     <div className="min-h-screen bg-[#FAFAFA] text-neutral-900 flex flex-col">
-      <header className="sticky top-0 z-20 bg-[#FAFAFA]/85 backdrop-blur-md border-b border-black/[0.06]">
+      <header className="sticky top-0 z-20 bg-white/85 backdrop-blur-md border-b border-black/[0.06]">
         <div className="max-w-4xl mx-auto px-4 sm:px-6 h-14 flex items-center justify-between gap-6">
-          <span className="font-display text-[17px] font-bold tracking-tight text-neutral-950 whitespace-nowrap shrink-0">
-            HireMe Exam Room
-          </span>
+          <div className="flex items-center gap-2 font-display text-[15px] font-bold tracking-tight text-neutral-950 whitespace-nowrap shrink-0">
+            <span className="inline-flex h-5 w-5 items-center justify-center rounded bg-neutral-950 text-[11px] font-bold text-white">
+              H
+            </span>
+            <span>HireMe</span>
+          </div>
           <div className="hidden sm:flex items-center gap-2 text-xs text-neutral-500 truncate">
-            <span>{session.companyName}</span>
-            <span aria-hidden="true">·</span>
-            <span>{session.jobTitle}</span>
+            <span className="truncate">{session.companyName}</span>
+            <span aria-hidden="true">/</span>
+            <span className="text-neutral-800 font-medium truncate">{session.jobTitle}</span>
           </div>
           {started && !submittedDone ? (
             <div className="flex items-center gap-3 font-mono text-xs font-medium tabular-nums text-neutral-950 shrink-0">
               <span className="text-neutral-500">
-                Turn {Math.min(answersList.length + (chatComplete ? 0 : 1), maxTurns)}/{maxTurns}
+                {Math.min(answersList.length + (chatComplete ? 0 : 1), maxTurns)}/{maxTurns}
               </span>
               {!chatComplete && (
                 <div className="flex items-center gap-1.5">
-                  <Clock className="w-3.5 h-3.5 text-neutral-500" />
+                  <Clock className="w-3.5 h-3.5 text-neutral-400" />
                   <span>{formatTimer(remainingSec)}</span>
                 </div>
               )}
             </div>
           ) : (
             <span className="text-xs text-neutral-500 whitespace-nowrap shrink-0">
-              Proctored Assessment
+              Interview Room
             </span>
           )}
         </div>
@@ -590,72 +585,63 @@ export const MockInterviewExamPage: React.FC<MockInterviewExamPageProps> = ({
 
       <main className="flex-1 max-w-4xl w-full mx-auto px-4 sm:px-6 py-8">
         {submittedDone ? (
-          <div className="bg-white border border-black/[0.07] rounded-xl p-8 sm:p-10 text-center max-w-lg mx-auto">
-            <CheckCircle2 className="w-10 h-10 text-emerald-700 mx-auto mb-4" />
-            <h1 className="font-display text-2xl font-semibold tracking-tight text-neutral-950">
-              Mock Interview Submitted
+          <div className="bg-white border border-black/[0.07] rounded-xl p-8 sm:p-10 text-center max-w-md mx-auto">
+            <CheckCircle2 className="w-9 h-9 text-emerald-700 mx-auto mb-4" />
+            <h1 className="font-display text-xl font-semibold tracking-tight text-neutral-950">
+              Interview Submitted
             </h1>
             <p className="mt-2 text-sm text-neutral-600 leading-relaxed">
-              Thank you, <span className="font-medium text-neutral-950">{session.candidateFirstName}</span>. Your conversation and integrity log have been delivered to{' '}
-              <span className="font-medium text-neutral-950">{session.companyName}</span> for evaluation.
+              Delivered to <span className="font-medium text-neutral-950">{session.companyName}</span>.
             </p>
             <div className="mt-6 pt-5 border-t border-black/[0.06] flex flex-wrap justify-center gap-4 text-xs text-neutral-500 font-mono tabular-nums">
               <span>Answered: {answersList.length || session.answers?.length || session.questions.length}</span>
               <span>·</span>
-              <span>Tab Switches: {telemetry.tabSwitches || session.securityTelemetry?.tabSwitches || 0}</span>
+              <span>Tabs: {telemetry.tabSwitches || session.securityTelemetry?.tabSwitches || 0}</span>
               <span>·</span>
               <span>Reloads: {telemetry.pageReloads || session.securityTelemetry?.pageReloads || 0}</span>
             </div>
           </div>
         ) : !started ? (
-          <div className="bg-white border border-black/[0.07] rounded-xl p-8 sm:p-10 max-w-2xl mx-auto">
-            <p className="text-xs font-medium text-blue-600">AI Conversational Interview</p>
+          <div className="bg-white border border-black/[0.07] rounded-xl p-7 sm:p-9 max-w-xl mx-auto">
+            <p className="text-xs font-medium text-neutral-500">{session.companyName}</p>
             <h1 className="mt-1 font-display text-2xl font-bold tracking-tight text-neutral-950">
-              Welcome, {session.candidateFirstName}
+              {session.jobTitle}
             </h1>
-            <p className="mt-2 text-sm text-neutral-600">
-              Role: <span className="font-medium text-neutral-950">{session.jobTitle}</span> at{' '}
-              <span className="font-medium text-neutral-950">{session.companyName}</span> · up to{' '}
+            <p className="mt-1.5 text-sm text-neutral-600">
+              Candidate: <span className="font-medium text-neutral-950">{session.candidateFirstName}</span> ·{' '}
               <span className="font-mono tabular-nums">{maxTurns}</span> turns
             </p>
 
             {isLockedUntilSchedule && (
-              <div className="mt-6 rounded-xl bg-amber-50/70 border border-amber-200/80 p-5 flex items-start gap-3">
-                <CalendarClock className="w-5 h-5 text-amber-700 shrink-0 mt-0.5" />
+              <div className="mt-5 rounded-xl bg-amber-50/70 border border-amber-200/80 p-4 flex items-start gap-3">
+                <CalendarClock className="w-4 h-4 text-amber-700 shrink-0 mt-0.5" />
                 <div>
-                  <p className="text-sm font-medium text-amber-950">Scheduled Waiting Room</p>
-                  <p className="text-xs text-amber-800 mt-1">
-                    Opens on <span className="font-medium">{new Date(scheduledMs).toLocaleString()}</span>.
+                  <p className="text-xs font-medium text-amber-950">
+                    Opens {new Date(scheduledMs).toLocaleString()}
                   </p>
-                  <p className="mt-2 font-mono text-lg font-semibold text-amber-950 tabular-nums">
-                    Unlocks in {formatCountdown(scheduledMs, nowTick)}
+                  <p className="mt-1 font-mono text-base font-semibold text-amber-950 tabular-nums">
+                    {formatCountdown(scheduledMs, nowTick)}
                   </p>
                 </div>
               </div>
             )}
 
-            <div className="mt-6 pt-6 border-t border-black/[0.06] space-y-3.5 text-sm text-neutral-600">
-              <div className="flex items-start gap-3">
-                <MessageSquare className="w-4 h-4 text-neutral-500 shrink-0 mt-0.5" />
-                <p>
-                  <span className="font-medium text-neutral-950">Adaptive Follow-Up Chat:</span> The AI interviewer reads each reply and asks targeted follow-up questions based on what you write.
-                </p>
+            <div className="mt-6 pt-5 border-t border-black/[0.06] space-y-3 text-xs text-neutral-600">
+              <div className="flex items-center gap-2.5">
+                <MessageSquare className="w-4 h-4 text-neutral-400 shrink-0" />
+                <span>Adaptive follow-up prompts based on your answers</span>
               </div>
-              <div className="flex items-start gap-3">
-                <ShieldCheck className="w-4 h-4 text-neutral-500 shrink-0 mt-0.5" />
-                <p>
-                  <span className="font-medium text-neutral-950">Active Proctoring:</span> Tab switches, page reloads, fullscreen exits, and clipboard paste attempts are logged automatically.
-                </p>
+              <div className="flex items-center gap-2.5">
+                <ShieldCheck className="w-4 h-4 text-neutral-400 shrink-0" />
+                <span>Tab switches, focus changes, and paste attempts are logged</span>
               </div>
-              <div className="flex items-start gap-3">
-                <Maximize2 className="w-4 h-4 text-neutral-500 shrink-0 mt-0.5" />
-                <p>
-                  <span className="font-medium text-neutral-950">Single Sitting:</span> Complete the interview in one sitting without reloading the browser tab.
-                </p>
+              <div className="flex items-center gap-2.5">
+                <Maximize2 className="w-4 h-4 text-neutral-400 shrink-0" />
+                <span>Complete in one sitting without reloading</span>
               </div>
             </div>
 
-            <div className="mt-8 flex items-center justify-end">
+            <div className="mt-7 flex items-center justify-end">
               <button
                 type="button"
                 disabled={isLockedUntilSchedule}
@@ -668,7 +654,6 @@ export const MockInterviewExamPage: React.FC<MockInterviewExamPageProps> = ({
           </div>
         ) : (
           <div className="space-y-4">
-            {/* Subtle Telemetry Strip */}
             <div className="bg-white border border-black/[0.07] rounded-xl px-5 py-2.5 flex flex-wrap items-center justify-between gap-4 text-xs">
               <div className="flex items-center gap-2 text-neutral-700 font-medium">
                 <ShieldCheck className="w-3.5 h-3.5 text-neutral-500" />
@@ -677,7 +662,7 @@ export const MockInterviewExamPage: React.FC<MockInterviewExamPageProps> = ({
               <div className="flex flex-wrap items-center gap-3 text-neutral-500 font-mono tabular-nums">
                 <span>Tabs: {telemetry.tabSwitches}</span>
                 <span>·</span>
-                <span>Paste Blocked: {telemetry.pasteAttempts}</span>
+                <span>Paste: {telemetry.pasteAttempts}</span>
                 <span>·</span>
                 <span>FS Exits: {telemetry.fullscreenExits}</span>
                 <span>·</span>
@@ -692,9 +677,8 @@ export const MockInterviewExamPage: React.FC<MockInterviewExamPageProps> = ({
               </div>
             )}
 
-            {/* Clean Chat Thread Surface */}
             <div className="bg-white border border-black/[0.07] rounded-xl flex flex-col overflow-hidden">
-              <div className="p-5 sm:p-6 space-y-4 max-h-[52vh] min-h-[300px] overflow-y-auto bg-[#FAFAFA]/60">
+              <div className="p-5 sm:p-6 space-y-4 max-h-[54vh] min-h-[320px] overflow-y-auto bg-[#FAFAFA]/60">
                 {chatMessages.map((msg) => (
                   <div
                     key={msg.id}
@@ -709,7 +693,7 @@ export const MockInterviewExamPage: React.FC<MockInterviewExamPageProps> = ({
                     >
                       {msg.role === 'interviewer' && (
                         <p className="text-[11px] font-medium text-neutral-400 mb-1">
-                          Interviewer · {msg.isFollowUp ? 'Follow-up' : msg.category || 'Question'}
+                          {msg.isFollowUp ? 'Follow-up' : msg.category || 'Interviewer'}
                         </p>
                       )}
                       <p className="whitespace-pre-wrap">{msg.text}</p>
@@ -721,7 +705,7 @@ export const MockInterviewExamPage: React.FC<MockInterviewExamPageProps> = ({
                   <div className="flex justify-start">
                     <div className="bg-white border border-black/[0.07] rounded-2xl rounded-bl-sm px-4 py-2.5 text-xs text-neutral-500 flex items-center gap-2">
                       <Loader2 className="w-3.5 h-3.5 animate-spin text-neutral-700" />
-                      <span>Preparing next question...</span>
+                      <span>Next question...</span>
                     </div>
                   </div>
                 )}
@@ -731,8 +715,8 @@ export const MockInterviewExamPage: React.FC<MockInterviewExamPageProps> = ({
               <div className="border-t border-black/[0.06] bg-white p-4 sm:p-5">
                 {chatComplete ? (
                   <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4">
-                    <p className="text-xs text-neutral-600">
-                      {answersList.length} response(s) recorded. Submit now to lock your session.
+                    <p className="text-xs text-neutral-600 font-mono tabular-nums">
+                      {answersList.length} response(s) recorded
                     </p>
                     <button
                       type="button"
@@ -740,26 +724,32 @@ export const MockInterviewExamPage: React.FC<MockInterviewExamPageProps> = ({
                       onClick={() => void handleSubmitExam()}
                       className="px-5 py-2 text-sm font-medium text-white bg-neutral-950 rounded-lg hover:bg-neutral-800 disabled:opacity-60 transition-colors whitespace-nowrap shrink-0"
                     >
-                      {submitting ? 'Submitting...' : 'Submit Final Interview'}
+                      {submitting ? 'Submitting...' : 'Submit Interview'}
                     </button>
                   </div>
                 ) : (
                   <div className="space-y-3">
                     <textarea
-                      rows={4}
+                      rows={3}
                       maxLength={2500}
                       disabled={sendingTurn || submitting}
                       value={draftText}
                       onChange={(e) => setDraftText(e.target.value)}
                       onPaste={handlePasteAttempt}
-                      placeholder="Type your reply in your own words (clipboard paste disabled)..."
+                      onKeyDown={(e) => {
+                        if ((e.ctrlKey || e.metaKey) && e.key === 'Enter' && !sendingTurn && draftText.trim()) {
+                          e.preventDefault();
+                          void handleSendAnswer();
+                        }
+                      }}
+                      placeholder="Write your answer (Ctrl+Enter to send)..."
                       className="saas-input p-3.5 leading-relaxed disabled:bg-neutral-50"
                     />
                     <div className="flex flex-wrap items-center justify-between gap-3">
                       <div className="flex items-center gap-3 text-xs text-neutral-400 font-mono tabular-nums">
                         <span>{draftText.length} / 2500</span>
                         <span>·</span>
-                        <span>Elapsed: {formatTimer(currentElapsedSec)}</span>
+                        <span>{formatTimer(currentElapsedSec)}</span>
                       </div>
                       <div className="flex items-center gap-2.5">
                         {answersList.length >= Math.min(2, session.questions.length) && (
@@ -769,7 +759,7 @@ export const MockInterviewExamPage: React.FC<MockInterviewExamPageProps> = ({
                             onClick={() => void handleSubmitExam()}
                             className="px-3.5 py-2 text-xs font-medium text-neutral-700 bg-neutral-100 hover:bg-neutral-200 rounded-lg transition-colors disabled:opacity-50"
                           >
-                            Finish & Submit Early
+                            Finish Early
                           </button>
                         )}
                         <button

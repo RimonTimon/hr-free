@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useState } from 'react';
+import { Suspense, lazy, useCallback, useEffect, useState } from 'react';
 import { onAuthStateChanged, type User } from 'firebase/auth';
 import { doc, getDoc } from 'firebase/firestore';
 import { Loader2 } from 'lucide-react';
@@ -9,13 +9,37 @@ import {
   signOutUser,
 } from './lib/firebase';
 import { ErrorBoundary } from './components/ErrorBoundary';
-import { LandingPage } from './components/LandingPage';
-import { CompanyDashboard } from './components/CompanyDashboard';
-import { CompanyOnboardingPage } from './components/CompanyOnboardingPage';
-import { PublicJobApplyPage } from './components/PublicJobApplyPage';
-import { MockInterviewExamPage } from './components/MockInterviewExamPage';
-import { SuperAdminPanel } from './components/SuperAdminPanel';
 import { SUPER_ADMIN_EMAIL, type SystemSettings, type UserProfile } from './types';
+
+const LandingPage = lazy(() =>
+  import('./components/LandingPage').then((m) => ({ default: m.LandingPage }))
+);
+const CompanyDashboard = lazy(() =>
+  import('./components/CompanyDashboard').then((m) => ({ default: m.CompanyDashboard }))
+);
+const CompanyOnboardingPage = lazy(() =>
+  import('./components/CompanyOnboardingPage').then((m) => ({ default: m.CompanyOnboardingPage }))
+);
+const PublicJobApplyPage = lazy(() =>
+  import('./components/PublicJobApplyPage').then((m) => ({ default: m.PublicJobApplyPage }))
+);
+const MockInterviewExamPage = lazy(() =>
+  import('./components/MockInterviewExamPage').then((m) => ({ default: m.MockInterviewExamPage }))
+);
+const SuperAdminPanel = lazy(() =>
+  import('./components/SuperAdminPanel').then((m) => ({ default: m.SuperAdminPanel }))
+);
+
+function RouteLoader() {
+  return (
+    <div className="min-h-screen bg-[#FAFAFA] flex items-center justify-center p-6">
+      <div className="text-center">
+        <Loader2 className="w-5 h-5 animate-spin text-neutral-900 mx-auto mb-2.5" />
+        <p className="text-xs font-medium text-neutral-500 tracking-tight">Loading HireMe...</p>
+      </div>
+    </div>
+  );
+}
 
 function AppShell() {
   const [pathname, setPathname] = useState<string>(() => window.location.pathname || '/');
@@ -121,53 +145,62 @@ function AppShell() {
   // Public Candidate CV Drop Portal (/apply/:jobId) — no auth required
   const applyMatch = pathname.match(/^\/apply\/([a-zA-Z0-9_-]+)\/?$/);
   if (applyMatch) {
-    return <PublicJobApplyPage jobId={applyMatch[1]} onNavigate={navigate} />;
+    return (
+      <Suspense fallback={<RouteLoader />}>
+        <PublicJobApplyPage jobId={applyMatch[1]} onNavigate={navigate} />
+      </Suspense>
+    );
   }
 
   // Dedicated Token-Gated Mock Interview Exam Room (/interview/:interviewId) — no auth required
   const interviewMatch = pathname.match(/^\/interview\/([a-zA-Z0-9_-]+)\/?$/);
   if (interviewMatch) {
-    return <MockInterviewExamPage interviewId={interviewMatch[1]} onNavigate={navigate} />;
+    return (
+      <Suspense fallback={<RouteLoader />}>
+        <MockInterviewExamPage interviewId={interviewMatch[1]} onNavigate={navigate} />
+      </Suspense>
+    );
   }
 
   if (!authReady) {
-    return (
-      <div className="min-h-screen bg-[#FAFAFA] flex items-center justify-center p-6">
-        <div className="text-center">
-          <Loader2 className="w-5 h-5 animate-spin text-neutral-900 mx-auto mb-2.5" />
-          <p className="text-xs font-medium text-neutral-500 tracking-tight">Loading HireMe...</p>
-        </div>
-      </div>
-    );
+    return <RouteLoader />;
   }
 
   // Super Admin Control Panel (/admin)
   if (pathname.startsWith('/admin')) {
     if (!user) {
       return (
-        <LandingPage
-          user={null}
-          authLoading={false}
-          authError={authError}
-          onSignIn={handleSignIn}
-          onNavigate={navigate}
-        />
+        <Suspense fallback={<RouteLoader />}>
+          <LandingPage
+            user={null}
+            authLoading={false}
+            authError={authError}
+            onSignIn={handleSignIn}
+            onNavigate={navigate}
+          />
+        </Suspense>
       );
     }
-    return <SuperAdminPanel user={user} onNavigate={navigate} />;
+    return (
+      <Suspense fallback={<RouteLoader />}>
+        <SuperAdminPanel user={user} onNavigate={navigate} />
+      </Suspense>
+    );
   }
 
   // Company Workspace Dashboard (/dashboard)
   if (pathname.startsWith('/dashboard')) {
     if (!user) {
       return (
-        <LandingPage
-          user={null}
-          authLoading={false}
-          authError={authError}
-          onSignIn={handleSignIn}
-          onNavigate={navigate}
-        />
+        <Suspense fallback={<RouteLoader />}>
+          <LandingPage
+            user={null}
+            authLoading={false}
+            authError={authError}
+            onSignIn={handleSignIn}
+            onNavigate={navigate}
+          />
+        </Suspense>
       );
     }
     if (!user.emailVerified) {
@@ -235,35 +268,41 @@ function AppShell() {
     }
     if (!profile || profile.onboardingCompleted === false) {
       return (
-        <CompanyOnboardingPage
-          user={user}
-          existingProfile={profile}
-          onComplete={(verifiedProfile) => setProfile(verifiedProfile)}
-          onSignOut={handleSignOut}
-          onNavigate={navigate}
-        />
+        <Suspense fallback={<RouteLoader />}>
+          <CompanyOnboardingPage
+            user={user}
+            existingProfile={profile}
+            onComplete={(verifiedProfile) => setProfile(verifiedProfile)}
+            onSignOut={handleSignOut}
+            onNavigate={navigate}
+          />
+        </Suspense>
       );
     }
     return (
-      <CompanyDashboard
-        user={user}
-        profile={profile}
-        onProfileUpdate={setProfile}
-        onSignOut={handleSignOut}
-        onNavigate={navigate}
-      />
+      <Suspense fallback={<RouteLoader />}>
+        <CompanyDashboard
+          user={user}
+          profile={profile}
+          onProfileUpdate={setProfile}
+          onSignOut={handleSignOut}
+          onNavigate={navigate}
+        />
+      </Suspense>
     );
   }
 
   // Default Landing Page (/)
   return (
-    <LandingPage
-      user={user}
-      authLoading={!authReady}
-      authError={authError}
-      onSignIn={handleSignIn}
-      onNavigate={navigate}
-    />
+    <Suspense fallback={<RouteLoader />}>
+      <LandingPage
+        user={user}
+        authLoading={!authReady}
+        authError={authError}
+        onSignIn={handleSignIn}
+        onNavigate={navigate}
+      />
+    </Suspense>
   );
 }
 

@@ -23,7 +23,6 @@ export const copy = {
     rankWithAi: 'Rank & Shortlist with AI',
     completeHiring: 'Complete Hiring & Schedule 24h Purge',
     purgeNow: 'Purge CV Data Now',
-    loadSample: 'Load Sample Pipeline',
   },
   bn: {
     navWorkflow: 'প্রক্রিয়া',
@@ -47,7 +46,6 @@ export const copy = {
     rankWithAi: 'এআই র‍্যাংক ও শর্টলিস্ট',
     completeHiring: 'হায়ারিং শেষ করুন (২৪ ঘন্টা রিমুভাল)',
     purgeNow: 'এখনই সিভি ডাটা রিমুভ করুন',
-    loadSample: 'স্যাম্পল পাইপলাইন লোড করুন',
   },
 } as const;
 

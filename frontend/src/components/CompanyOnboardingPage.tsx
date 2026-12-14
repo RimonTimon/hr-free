@@ -279,12 +279,11 @@ export const CompanyOnboardingPage: React.FC<CompanyOnboardingPageProps> = ({
       <main className="flex-1 flex items-center justify-center p-4 sm:p-8">
         <div className="w-full max-w-2xl grid grid-cols-1 gap-6">
           <div>
-            <p className="text-xs font-medium text-blue-600">Company Workspace Setup</p>
-            <h1 className="mt-1 font-display text-2xl sm:text-3xl font-bold tracking-tight text-neutral-950">
-              Verify your organization
+            <h1 className="font-display text-2xl sm:text-3xl font-bold tracking-tight text-neutral-950">
+              Company Setup
             </h1>
-            <p className="mt-1.5 text-sm text-neutral-600 leading-relaxed">
-              Provide basic details about your company so candidates worldwide know your job posts are authentic and verified.
+            <p className="mt-1 text-sm text-neutral-500">
+              Verify your organization to start publishing roles.
             </p>
           </div>
 
@@ -316,7 +315,7 @@ export const CompanyOnboardingPage: React.FC<CompanyOnboardingPageProps> = ({
                     maxLength={120}
                     value={companyName}
                     onChange={(e) => setCompanyName(e.target.value)}
-                    placeholder="e.g. Northstar Digital Ltd."
+                    placeholder="Your company name"
                     className="saas-input pl-8"
                   />
                 </div>
@@ -338,9 +337,6 @@ export const CompanyOnboardingPage: React.FC<CompanyOnboardingPageProps> = ({
                     className="saas-input pl-8"
                   />
                 </div>
-                <p className="mt-1 text-[11px] text-neutral-400">
-                  We verify that your domain is live on the public web.
-                </p>
               </div>
             </div>
 
@@ -456,7 +452,7 @@ export const CompanyOnboardingPage: React.FC<CompanyOnboardingPageProps> = ({
             <div className="pt-2 flex flex-col sm:flex-row sm:items-center justify-between gap-4">
               <div className="flex items-center gap-1.5 text-[11px] text-neutral-500">
                 <ShieldCheck className="w-3.5 h-3.5 text-neutral-400 shrink-0" />
-                <span>Corporate email matching website earns instant Domain Verified status.</span>
+                <span>Verified workspaces unlock job publishing immediately.</span>
               </div>
 
               <button
@@ -465,7 +461,7 @@ export const CompanyOnboardingPage: React.FC<CompanyOnboardingPageProps> = ({
                 className="inline-flex items-center justify-center gap-2 px-5 py-2.5 text-xs font-medium text-white bg-neutral-950 rounded-lg hover:bg-neutral-800 disabled:opacity-50 transition-colors whitespace-nowrap shrink-0"
               >
                 {submitting && <Loader2 className="w-3.5 h-3.5 animate-spin" />}
-                <span>{submitting ? 'Verifying Domain...' : 'Verify & Launch Workspace'}</span>
+                <span>{submitting ? 'Verifying...' : 'Verify & Continue'}</span>
               </button>
             </div>
           </form>

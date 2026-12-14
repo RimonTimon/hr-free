@@ -136,7 +136,6 @@ export const CompanyDashboard: React.FC<CompanyDashboardProps> = ({
   const [statusFilter, setStatusFilter] = useState<'all' | CandidateApplication['status']>('all');
   const [screeningLoading, setScreeningLoading] = useState(false);
   const [inspectedApp, setInspectedApp] = useState<CandidateApplication | null>(null);
-  const [seedingSample, setSeedingSample] = useState(false);
 
   // Mock interview generation, scheduling & evaluation drawer
   const [creatingInterviewFor, setCreatingInterviewFor] = useState<string>('');
@@ -149,12 +148,12 @@ export const CompanyDashboard: React.FC<CompanyDashboardProps> = ({
 
   // Top-N Mailer & Non-Selected Feedback
   const [topN, setTopN] = useState(5);
-  const [interviewDate, setInterviewDate] = useState('2026-12-20');
-  const [interviewTime, setInterviewTime] = useState('11:00 AM (BST)');
-  const [meetingLink, setMeetingLink] = useState('https://meet.google.com/hireme-panel');
-  const [customMessage, setCustomMessage] = useState(
-    'Please bring a valid photo ID and be ready for a 30-minute technical & culture conversation.'
+  const [interviewDate, setInterviewDate] = useState(() =>
+    new Date(Date.now() + 86_400_000).toISOString().slice(0, 10)
   );
+  const [interviewTime, setInterviewTime] = useState('11:00 AM');
+  const [meetingLink, setMeetingLink] = useState('');
+  const [customMessage, setCustomMessage] = useState('');
   const [dispatchingEmails, setDispatchingEmails] = useState(false);
   const [lastDispatchResults, setLastDispatchResults] = useState<EmailDispatchItemResult[]>([]);
   const [feedbackCustomMessage, setFeedbackCustomMessage] = useState('');
@@ -575,125 +574,7 @@ export const CompanyDashboard: React.FC<CompanyDashboardProps> = ({
     }
   };
 
-  // Explicit one-click sample pipeline seeder
-  const handleLoadSamplePipeline = async () => {
-    if (isPendingReview) {
-      showBanner('Your workspace is pending review. Publishing sample jobs unlocks once verified.', 'error');
-      return;
-    }
-    setSeedingSample(true);
-    setBannerMsg(null);
-    const jobId = generateSafeId('job');
-    const applyUrl = getApplyUrl(jobId);
-    const company = (companyNameInput.trim() || 'Northstar Digital').slice(0, 120);
-
-    try {
-      await setDoc(doc(db, 'jobs', jobId), {
-        companyId: user.uid,
-        companyName: company,
-        title: 'Full-Stack Software Engineer (React & Python)',
-        department: 'Engineering',
-        location: 'Dhaka / Hybrid',
-        employmentType: 'Full-time',
-        experienceLevel: 'Mid-Level (2-4 years)',
-        salaryRange: 'BDT 85,000 - 125,000 / month',
-        summary:
-          'We are hiring a Full-Stack Software Engineer to build scalable SaaS web dashboards in React/TypeScript and clean Python backend automation agents.',
-        responsibilities: [
-          'Build responsive TypeScript & React web applications with clean UX architecture',
-          'Design and maintain Python backend automation services and REST APIs',
-          'Optimize Firestore queries, security rules, and low-latency data pipelines',
-          'Collaborate with product leads to ship reliable weekly releases',
-        ],
-        requiredSkills: ['React', 'TypeScript', 'Python', 'Firebase', 'REST API', 'Tailwind CSS'],
-        qualifications: [
-          '2+ years shipping production web applications',
-          'Strong command of TypeScript, React hooks, and Python 3',
-          'Experience with NoSQL databases and secure API design',
-        ],
-        facebookPost: `We're Hiring: Full-Stack Software Engineer (React & Python) at ${company}!\n\nLocation: Dhaka / Hybrid | Salary: BDT 85k–125k/mo\nDrop your CV in 30 seconds — no sign-up required:\n${applyUrl}\n\n#HiringDhaka #SoftwareEngineer #ReactJS #Python #HireMe`,
-        language: 'en',
-        status: 'published',
-        completedAt: null,
-        purgeAfterAt: null,
-        createdAt: serverTimestamp(),
-        updatedAt: serverTimestamp(),
-      });
-
-      const sampleCandidates = [
-        {
-          fullName: 'Farhan Sadik',
-          email: 'farhan.sadik.demo@example.com',
-          phone: '+880 1711-000101',
-          yearsExperience: 4,
-          education: 'B.Sc. in CSE, BUET',
-          skills: ['React', 'TypeScript', 'Python', 'FastAPI', 'Firebase', 'Tailwind CSS', 'REST API'],
-          summary:
-            'Full-stack engineer with 4 years building SaaS platforms using React, TypeScript, Firebase Firestore, and Python microservices.',
-          cvText:
-            'Farhan Sadik - Senior Full-Stack Engineer (4 years). Built multi-tenant B2B SaaS dashboards in React + TypeScript + Tailwind CSS. Engineered Python 3 automation pipelines, REST APIs, and Firebase Firestore security rules serving 25k monthly users.',
-        },
-        {
-          fullName: 'Tasnim Jahan',
-          email: 'tasnim.jahan.demo@example.com',
-          phone: '+880 1812-000202',
-          yearsExperience: 3,
-          education: 'B.Sc. in Software Engineering, University of Dhaka',
-          skills: ['React', 'TypeScript', 'Node.js', 'Tailwind CSS', 'PostgreSQL', 'REST API'],
-          summary:
-            'Frontend-leaning full-stack developer specializing in accessible React apps, design systems, and Node.js APIs with basic Python scripting.',
-          cvText:
-            'Tasnim Jahan - Full-Stack Developer (3 years). Led React + TypeScript UI architecture and REST API integration for fintech web portals. Experienced with Tailwind CSS, automated testing, and Python data scripts.',
-        },
-        {
-          fullName: 'Mahmudul Hasan',
-          email: 'mahmud.hasan.demo@example.com',
-          phone: '+880 1913-000303',
-          yearsExperience: 1,
-          education: 'B.Sc. in IT, NSU',
-          skills: ['HTML', 'CSS', 'JavaScript', 'WordPress', 'SEO'],
-          summary:
-            'Junior web designer focused on WordPress marketing sites, landing pages, and on-page SEO optimization.',
-          cvText:
-            'Mahmudul Hasan - Junior Web Developer (1 year). Built 12 WordPress business sites using HTML, CSS, JavaScript, and SEO plugins. Learning React basics.',
-        },
-      ];
-
-      for (const c of sampleCandidates) {
-        const appId = generateSafeId('app');
-        await setDoc(doc(db, 'jobs', jobId, 'applications', appId), {
-          jobId,
-          companyId: user.uid,
-          ...c,
-          cvFileName: `${c.fullName.toLowerCase().replace(/\s+/g, '_')}_cv.pdf`,
-          status: 'submitted',
-          aiScore: 0,
-          skillMatchScore: 0,
-          responsibilityMatchScore: 0,
-          aiRank: 0,
-          matchedSkills: [],
-          missingSkills: [],
-          aiReasoning: '',
-          interviewId: '',
-          mockScore: 0,
-          integrityScore: 0,
-          createdAt: serverTimestamp(),
-          updatedAt: serverTimestamp(),
-        });
-      }
-
-      await loadWorkspaceData();
-      setSelectedJobId(jobId);
-      setActiveTab('candidates');
-      showBanner('Sample job & 3 candidate CVs created! Click "Rank & Shortlist with AI" to test screening.');
-    } catch (err) {
-      showBanner(err instanceof Error ? err.message : 'Unable to seed sample pipeline.', 'error');
-    } finally {
-      setSeedingSample(false);
-    }
-  };
-
-  // Run AI CV Screening & Ranking via Python + Gemini
+  // Run AI CV Screening & Ranking via Python + AI Router
   const handleRunAiScreening = async () => {
     if (!selectedJob || applications.length === 0) return;
     setScreeningLoading(true);
@@ -1430,12 +1311,9 @@ export const CompanyDashboard: React.FC<CompanyDashboardProps> = ({
         <main className="flex-1 p-4 sm:p-6 lg:p-8 max-w-6xl w-full mx-auto space-y-6">
           {isPendingReview && (
             <div className="rounded-lg border border-amber-200/80 bg-amber-50/70 px-4 py-3 text-xs text-amber-900 flex items-center justify-between gap-4">
-              <div className="flex items-center gap-2.5">
-                <span className="w-1.5 h-1.5 rounded-full bg-amber-500 shrink-0" />
-                <span>
-                  Your company workspace is currently queued for verification review. Publishing new job posts and AI actions will unlock automatically once approved.
-                </span>
-              </div>
+              <span>
+                Workspace pending admin verification. Publishing and AI actions unlock once approved.
+              </span>
               <span className="font-mono text-[11px] font-medium text-amber-800 whitespace-nowrap shrink-0">
                 Pending Review
               </span>
@@ -1450,14 +1328,7 @@ export const CompanyDashboard: React.FC<CompanyDashboardProps> = ({
                   : 'bg-white border-black/[0.08] text-neutral-800'
               }`}
             >
-              <span className="flex items-center gap-2">
-                <span
-                  className={`w-1.5 h-1.5 rounded-full shrink-0 ${
-                    bannerMsg.type === 'error' ? 'bg-red-500' : 'bg-blue-600'
-                  }`}
-                />
-                <span>{bannerMsg.text}</span>
-              </span>
+              <span>{bannerMsg.text}</span>
               <button
                 type="button"
                 onClick={() => setBannerMsg(null)}
@@ -1519,7 +1390,7 @@ export const CompanyDashboard: React.FC<CompanyDashboardProps> = ({
                     <div className="flex flex-col sm:flex-row sm:items-end justify-between gap-4">
                       <div className="flex-1 max-w-md">
                         <label className="block text-xs font-medium text-neutral-600 mb-1.5">
-                          Company Name (shown on social shares & candidate CV portal)
+                          Company Name
                         </label>
                         <div className="flex items-center gap-2">
                           <input
@@ -1541,37 +1412,34 @@ export const CompanyDashboard: React.FC<CompanyDashboardProps> = ({
 
                       <button
                         type="button"
-                        disabled={seedingSample || isPendingReview}
-                        onClick={() => void handleLoadSamplePipeline()}
-                        className="px-3.5 py-2 text-xs font-medium text-neutral-700 bg-white border border-black/[0.1] rounded-lg hover:bg-neutral-50 hover:border-black/[0.18] transition-colors disabled:opacity-50 whitespace-nowrap shrink-0"
+                        disabled={isPendingReview}
+                        onClick={() => setActiveTab('jobs')}
+                        className="px-3.5 py-2 text-xs font-medium text-white bg-neutral-950 rounded-lg hover:bg-neutral-800 transition-colors disabled:opacity-50 whitespace-nowrap shrink-0"
                       >
-                        {seedingSample ? 'Loading sample...' : t(lang, 'loadSample')}
+                        {t(lang, 'createJob')}
                       </button>
                     </div>
 
                     <div className="pt-3 border-t border-black/[0.05] flex flex-wrap items-center justify-between gap-3 text-xs text-neutral-500">
                       <div className="flex flex-wrap items-center gap-x-3 gap-y-1">
-                        <span className="inline-flex items-center gap-1.5 font-medium text-neutral-800">
-                          <span
-                            className={`w-1.5 h-1.5 rounded-full ${
-                              profile?.verificationStatus === 'domain_verified'
-                                ? 'bg-emerald-500'
-                                : profile?.verificationStatus === 'website_verified'
-                                  ? 'bg-blue-600'
-                                  : profile?.verificationStatus === 'pending_review'
-                                    ? 'bg-amber-500'
-                                    : 'bg-neutral-400'
-                            }`}
-                          />
-                          <span>
-                            {profile?.verificationStatus === 'domain_verified'
-                              ? 'Domain Verified'
+                        <span
+                          className={`font-medium ${
+                            profile?.verificationStatus === 'domain_verified'
+                              ? 'text-emerald-700'
                               : profile?.verificationStatus === 'website_verified'
-                                ? 'Website Verified'
+                                ? 'text-blue-700'
                                 : profile?.verificationStatus === 'pending_review'
-                                  ? 'Pending Review'
-                                  : 'Verified Workspace'}
-                          </span>
+                                  ? 'text-amber-700'
+                                  : 'text-neutral-700'
+                          }`}
+                        >
+                          {profile?.verificationStatus === 'domain_verified'
+                            ? 'Domain Verified'
+                            : profile?.verificationStatus === 'website_verified'
+                              ? 'Website Verified'
+                              : profile?.verificationStatus === 'pending_review'
+                                ? 'Pending Review'
+                                : 'Verified Workspace'}
                         </span>
                         {profile?.country && (
                           <>
@@ -1613,7 +1481,7 @@ export const CompanyDashboard: React.FC<CompanyDashboardProps> = ({
                   <div className="saas-surface rounded-xl overflow-hidden">
                     <div className="px-5 py-3.5 border-b border-black/[0.06] flex items-center justify-between gap-4">
                       <h2 className="font-display text-sm font-semibold text-neutral-950">
-                        Your Hiring Pipelines
+                        Hiring Pipelines
                       </h2>
                       <span className="text-xs text-neutral-400 font-mono tabular-nums">
                         {jobs.length} total
@@ -1623,26 +1491,16 @@ export const CompanyDashboard: React.FC<CompanyDashboardProps> = ({
                     {jobs.length === 0 ? (
                       <div className="p-12 text-center">
                         <p className="text-sm font-medium text-neutral-900">No job posts yet</p>
-                        <p className="mt-1 text-xs text-neutral-500 max-w-md mx-auto">
-                          Create your first AI-written job post to share on Facebook, or load a sample hiring pipeline to test ranking immediately.
+                        <p className="mt-1 text-xs text-neutral-500">
+                          Create your first role to publish and collect CVs.
                         </p>
-                        <div className="mt-5 flex flex-wrap justify-center gap-2.5">
-                          <button
-                            type="button"
-                            onClick={() => setActiveTab('jobs')}
-                            className="px-4 py-2 text-xs font-medium text-white bg-neutral-950 rounded-lg hover:bg-neutral-800"
-                          >
-                            {t(lang, 'createJob')}
-                          </button>
-                          <button
-                            type="button"
-                            disabled={seedingSample}
-                            onClick={() => void handleLoadSamplePipeline()}
-                            className="px-4 py-2 text-xs font-medium text-neutral-700 bg-white border border-black/[0.1] rounded-lg hover:bg-neutral-50"
-                          >
-                            {t(lang, 'loadSample')}
-                          </button>
-                        </div>
+                        <button
+                          type="button"
+                          onClick={() => setActiveTab('jobs')}
+                          className="mt-5 px-4 py-2 text-xs font-medium text-white bg-neutral-950 rounded-lg hover:bg-neutral-800"
+                        >
+                          {t(lang, 'createJob')}
+                        </button>
                       </div>
                     ) : (
                       <div className="overflow-x-auto">
@@ -1665,25 +1523,22 @@ export const CompanyDashboard: React.FC<CompanyDashboardProps> = ({
                                   </p>
                                 </td>
                                 <td className="py-3 px-4 whitespace-nowrap">
-                                  <span className="inline-flex items-center gap-1.5 text-xs text-neutral-700">
-                                    <span
-                                      className={`w-1.5 h-1.5 rounded-full ${
-                                        job.status === 'published'
-                                          ? 'bg-emerald-500'
-                                          : job.status === 'completed'
-                                            ? 'bg-amber-500'
-                                            : 'bg-neutral-400'
-                                      }`}
-                                    />
-                                    <span>
-                                      {job.status === 'published'
-                                        ? 'Published'
+                                  <span
+                                    className={`text-xs font-medium ${
+                                      job.status === 'published'
+                                        ? 'text-emerald-700'
                                         : job.status === 'completed'
-                                          ? '24h Purge'
-                                          : job.status === 'purged'
-                                            ? 'Purged'
-                                            : 'Draft'}
-                                    </span>
+                                          ? 'text-amber-700'
+                                          : 'text-neutral-500'
+                                    }`}
+                                  >
+                                    {job.status === 'published'
+                                      ? 'Published'
+                                      : job.status === 'completed'
+                                        ? '24h Purge'
+                                        : job.status === 'purged'
+                                          ? 'Purged'
+                                          : 'Draft'}
                                   </span>
                                 </td>
                                 <td className="py-3 px-4">
@@ -1789,9 +1644,6 @@ export const CompanyDashboard: React.FC<CompanyDashboardProps> = ({
                       <h2 className="font-display text-base font-semibold text-neutral-950">
                         AI Job Post Studio
                       </h2>
-                      <p className="mt-1 text-xs text-neutral-500 leading-relaxed">
-                        Drafts structured role criteria for AI CV scoring plus ready-to-share social recruitment copy.
-                      </p>
                     </div>
 
                     <div>
@@ -1917,20 +1769,20 @@ export const CompanyDashboard: React.FC<CompanyDashboardProps> = ({
                       disabled={generatingJob || isPendingReview}
                       className="w-full py-2.5 px-4 text-xs font-medium text-white bg-neutral-950 rounded-lg hover:bg-neutral-800 transition-colors disabled:opacity-50"
                     >
-                      {generatingJob ? 'Generating with Python AI Agent...' : 'Generate Job & Social Post'}
+                      {generatingJob ? 'Generating...' : 'Generate Job & Social Post'}
                     </button>
                   </form>
 
                   {/* Preview & Publish Panel */}
                   <div className="lg:col-span-7 saas-surface rounded-xl p-6">
                     {!generatedDraft ? (
-                      <div className="py-20 text-center max-w-md mx-auto">
+                      <div className="py-20 text-center max-w-sm mx-auto">
                         <Briefcase className="w-7 h-7 text-neutral-300 mx-auto mb-3" />
                         <h3 className="font-display text-sm font-semibold text-neutral-900">
-                          Ready to draft your next job post
+                          Job Draft Preview
                         </h3>
-                        <p className="mt-1.5 text-xs text-neutral-500 leading-relaxed">
-                          Fill in the role brief on the left and click Generate. You will get an editable job specification, skill weights for AI ranking, and ready-to-share copy.
+                        <p className="mt-1 text-xs text-neutral-500">
+                          Enter a role brief and generate to preview and publish.
                         </p>
                       </div>
                     ) : (
@@ -2236,20 +2088,19 @@ export const CompanyDashboard: React.FC<CompanyDashboardProps> = ({
                                           ? 'Link Sent'
                                           : '—'}
                                     </td>
-                                    <td className="py-3 px-4 whitespace-nowrap text-xs text-neutral-700">
-                                      <span className="inline-flex items-center gap-1.5">
-                                        <span
-                                          className={`w-1.5 h-1.5 rounded-full ${
-                                            app.status === 'invited_main' || app.status === 'shortlisted'
-                                              ? 'bg-emerald-500'
-                                              : app.status === 'interview_sent'
-                                                ? 'bg-blue-500'
-                                                : app.status === 'rejected'
-                                                  ? 'bg-red-500'
-                                                  : 'bg-neutral-400'
-                                          }`}
-                                        />
-                                        <span className="capitalize">{app.status.replace('_', ' ')}</span>
+                                    <td className="py-3 px-4 whitespace-nowrap text-xs font-medium">
+                                      <span
+                                        className={`capitalize ${
+                                          app.status === 'invited_main' || app.status === 'shortlisted'
+                                            ? 'text-emerald-700'
+                                            : app.status === 'interview_sent'
+                                              ? 'text-blue-700'
+                                              : app.status === 'rejected'
+                                                ? 'text-red-600'
+                                                : 'text-neutral-600'
+                                        }`}
+                                      >
+                                        {app.status.replace('_', ' ')}
                                       </span>
                                     </td>
                                     <td className="py-3 px-4 text-right whitespace-nowrap">
@@ -2327,14 +2178,9 @@ export const CompanyDashboard: React.FC<CompanyDashboardProps> = ({
                 <div className="space-y-6">
                   <div className="saas-surface rounded-xl overflow-hidden">
                     <div className="px-5 py-4 border-b border-black/[0.06] flex items-center justify-between gap-4">
-                      <div>
-                        <h2 className="font-display text-sm font-semibold text-neutral-950">
-                          AI Mock Interviews & Security Proctoring
-                        </h2>
-                        <p className="text-xs text-neutral-500 mt-0.5">
-                          Each shortlisted candidate receives an isolated exam link. Run AI evaluation once submitted to view proctoring integrity reports.
-                        </p>
-                      </div>
+                      <h2 className="font-display text-sm font-semibold text-neutral-950">
+                        AI Mock Interviews & Proctoring
+                      </h2>
                       <span className="font-mono text-xs text-neutral-400 tabular-nums shrink-0">
                         {jobInterviews.length} sessions
                       </span>
@@ -2342,9 +2188,9 @@ export const CompanyDashboard: React.FC<CompanyDashboardProps> = ({
 
                     {jobInterviews.length === 0 ? (
                       <div className="p-12 text-center">
-                        <p className="text-sm font-medium text-neutral-900">No mock interviews created yet</p>
+                        <p className="text-sm font-medium text-neutral-900">No mock interviews yet</p>
                         <p className="mt-1 text-xs text-neutral-500">
-                          Go to Applicants & Ranking and click "Send Mock Exam" on any shortlisted candidate.
+                          Send mock exam links from the CVs & AI Ranking tab.
                         </p>
                       </div>
                     ) : (
@@ -2366,18 +2212,17 @@ export const CompanyDashboard: React.FC<CompanyDashboardProps> = ({
                                   <p className="font-medium text-neutral-950 text-[13px]">{item.candidateFirstName}</p>
                                   <p className="text-xs text-neutral-500">{item.jobTitle}</p>
                                 </td>
-                                <td className="py-3 px-4 whitespace-nowrap text-xs text-neutral-700">
-                                  <span className="inline-flex items-center gap-1.5">
-                                    <span
-                                      className={`w-1.5 h-1.5 rounded-full ${
-                                        item.status === 'evaluated'
-                                          ? 'bg-emerald-500'
-                                          : item.status === 'submitted'
-                                            ? 'bg-blue-500'
-                                            : 'bg-amber-500'
-                                      }`}
-                                    />
-                                    <span className="capitalize">{item.status.replace('_', ' ')}</span>
+                                <td className="py-3 px-4 whitespace-nowrap text-xs font-medium">
+                                  <span
+                                    className={`capitalize ${
+                                      item.status === 'evaluated'
+                                        ? 'text-emerald-700'
+                                        : item.status === 'submitted'
+                                          ? 'text-blue-700'
+                                          : 'text-amber-700'
+                                    }`}
+                                  >
+                                    {item.status.replace('_', ' ')}
                                   </span>
                                 </td>
                                 <td className="py-3 px-4 text-right font-mono text-xs tabular-nums">
@@ -2498,9 +2343,6 @@ export const CompanyDashboard: React.FC<CompanyDashboardProps> = ({
                       <h2 className="font-display text-base font-semibold text-neutral-950">
                         Top-N Main Interview Mailer
                       </h2>
-                      <p className="mt-1 text-xs text-neutral-500">
-                        Choose how many top-ranked candidates (e.g., Top 5 or Top 10) to invite to the main interview.
-                      </p>
                     </div>
 
                     <div>
@@ -2564,6 +2406,7 @@ export const CompanyDashboard: React.FC<CompanyDashboardProps> = ({
                         type="text"
                         value={meetingLink}
                         onChange={(e) => setMeetingLink(e.target.value)}
+                        placeholder="https://meet.google.com/... or office address"
                         className="saas-input"
                       />
                     </div>
@@ -2576,6 +2419,7 @@ export const CompanyDashboard: React.FC<CompanyDashboardProps> = ({
                         rows={3}
                         value={customMessage}
                         onChange={(e) => setCustomMessage(e.target.value)}
+                        placeholder="Optional interview instructions..."
                         className="saas-input"
                       />
                     </div>
@@ -2793,10 +2637,10 @@ export const CompanyDashboard: React.FC<CompanyDashboardProps> = ({
                 <div className="space-y-6">
                   <div className="saas-surface rounded-xl p-6">
                     <h2 className="font-display text-base font-semibold text-neutral-950">
-                      Hiring Completion & 24-Hour Automatic Data Purge
+                      Hiring Completion & 24h Auto-Purge
                     </h2>
-                    <p className="mt-1 text-xs text-neutral-500 max-w-2xl leading-relaxed">
-                      When you finish a hiring round, HireMe stores a compact permanent history summary and automatically purges all raw CVs and mock interview payloads after 24 hours to safeguard candidate privacy.
+                    <p className="mt-1 text-xs text-neutral-500">
+                      Closing a role retains summary metrics and auto-purges raw CVs after 24 hours.
                     </p>
 
                     <div className="mt-6 divide-y divide-black/[0.06] border-t border-black/[0.06]">
@@ -2900,17 +2744,14 @@ export const CompanyDashboard: React.FC<CompanyDashboardProps> = ({
                                     : 'No main invites recorded'}
                                 </td>
                                 <td className="py-3 px-5 text-right whitespace-nowrap">
-                                  <span className="inline-flex items-center gap-1.5 text-neutral-700">
-                                    <span
-                                      className={`w-1.5 h-1.5 rounded-full ${
-                                        h.retentionStatus === 'purged' ? 'bg-emerald-500' : 'bg-amber-500'
-                                      }`}
-                                    />
-                                    <span>
-                                      {h.retentionStatus === 'purged'
-                                        ? 'CVs Purged (Summary Kept)'
-                                        : '24h Timer Running'}
-                                    </span>
+                                  <span
+                                    className={`font-medium ${
+                                      h.retentionStatus === 'purged' ? 'text-emerald-700' : 'text-amber-700'
+                                    }`}
+                                  >
+                                    {h.retentionStatus === 'purged'
+                                      ? 'CVs Purged (Summary Kept)'
+                                      : '24h Timer Running'}
                                   </span>
                                 </td>
                               </tr>

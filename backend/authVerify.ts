@@ -30,7 +30,6 @@ let certCache: CertCache | null = null;
 let cachedProjectId: string | null = null;
 
 let cachedFirebaseMeta: { projectId: string; databaseId: string } | null = null;
-const suspendedStatusCache = new Map<string, { suspended: boolean; expiresAt: number }>();
 
 function getFirebaseMeta(): { projectId: string; databaseId: string } {
   if (cachedFirebaseMeta) return cachedFirebaseMeta;
