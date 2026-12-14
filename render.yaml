@@ -13,32 +13,14 @@ services:
       - key: FIREBASE_DATABASE_ID
         value: ai-studio-c4d47a92-960c-4f8e-883f-7122a832c0a0
       - key: SUPER_ADMIN_EMAIL
-        value: humaira.n@uttarauniversity.edu.bd
+        value: mdrimon01889@gmail.com
       - key: VITE_SUPER_ADMIN_EMAIL
-        value: humaira.n@uttarauniversity.edu.bd
+        value: mdrimon01889@gmail.com
       - key: AI_PROVIDER
         value: groq
       - key: AI_MODEL
         value: llama-3.3-70b-versatile
       - key: GROQ_API_KEY
         sync: false
-      - key: GROQ_API_KEY_2
-        sync: false
-      - key: GEMINI_API_KEY
-        sync: false
-      - key: GEMINI_API_KEY_2
-        sync: false
-      - key: OPENAI_API_KEY
-        sync: false
-      - key: OPENAI_BASE_URL
-        sync: false
-      - key: SMTP_HOST
-        sync: false
-      - key: SMTP_PORT
-        value: "587"
-      - key: SMTP_USER
-        sync: false
-      - key: SMTP_PASS
-        sync: false
-      - key: SMTP_FROM
-        sync: false
+      # Optional later additions in Render Dashboard -> Environment:
+      # GROQ_API_KEY_2..5, GEMINI_API_KEY..5, OPENAI_API_KEY, OPENAI_BASE_URL, SMTP_HOST, SMTP_PORT, SMTP_USER, SMTP_PASS, SMTP_FROM

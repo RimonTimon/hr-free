@@ -114,6 +114,8 @@ function sanitizeServerError(err: unknown, fallback: string): string {
   return (
     raw
       .replace(/AIza[0-9A-Za-z_-]{20,}/g, '[REDACTED_KEY]')
+      .replace(/gsk_[0-9A-Za-z_-]{16,}/g, '[REDACTED_KEY]')
+      .replace(/sk-[0-9A-Za-z_-]{16,}/g, '[REDACTED_KEY]')
       .replace(/([?&]key=)[^&\s]+/gi, '$1[REDACTED]')
       .slice(0, 260) || fallback
   );

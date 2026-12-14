@@ -188,7 +188,7 @@ export interface SystemSettings {
 }
 
 export const SUPER_ADMIN_EMAIL = (
-  (import.meta.env.VITE_SUPER_ADMIN_EMAIL as string | undefined) || 'humaira.n@uttarauniversity.edu.bd'
+  (import.meta.env.VITE_SUPER_ADMIN_EMAIL as string | undefined) || 'mdrimon01889@gmail.com'
 )
   .trim()
   .toLowerCase();

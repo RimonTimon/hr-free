@@ -9,10 +9,12 @@ WORKDIR /app
 
 # Install Node dependencies first for better Docker layer caching
 COPY package*.json ./
-RUN npm install --no-audit --no-fund
+RUN npm install --include=dev --no-audit --no-fund
 
 # Copy project source and build frontend bundle into /app/dist
 COPY . .
+ARG VITE_SUPER_ADMIN_EMAIL=mdrimon01889@gmail.com
+ENV VITE_SUPER_ADMIN_EMAIL=$VITE_SUPER_ADMIN_EMAIL
 RUN npm run build
 
 ENV NODE_ENV=production

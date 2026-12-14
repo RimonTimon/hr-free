@@ -6,8 +6,8 @@ import {defineConfig} from 'vite';
 
 export default defineConfig(() => {
   return {
-    root: path.resolve(__dirname, 'frontend'),
-    envDir: __dirname,
+    root: path.resolve(import.meta.dirname, 'frontend'),
+    envDir: import.meta.dirname,
     plugins: [
       react(),
       tailwindcss(),
@@ -20,8 +20,8 @@ export default defineConfig(() => {
           if (error) {
             return;
           }
-          const distDir = path.resolve(__dirname, 'dist');
-          const srcAssets = path.resolve(__dirname, 'frontend/src/assets');
+          const distDir = path.resolve(import.meta.dirname, 'dist');
+          const srcAssets = path.resolve(import.meta.dirname, 'frontend/src/assets');
           const distAssets = path.resolve(distDir, 'src/assets');
           if (fs.existsSync(distDir) && fs.existsSync(srcAssets)) {
             fs.cpSync(srcAssets, distAssets, {recursive: true, force: true});
@@ -30,12 +30,12 @@ export default defineConfig(() => {
       },
     ],
     build: {
-      outDir: path.resolve(__dirname, 'dist'),
+      outDir: path.resolve(import.meta.dirname, 'dist'),
       emptyOutDir: true,
     },
     resolve: {
       alias: {
-        '@': path.resolve(__dirname, 'frontend'),
+        '@': path.resolve(import.meta.dirname, 'frontend'),
       },
     },
     server: {
