@@ -33,10 +33,16 @@ export interface AgentConfigPublic {
   enabled: boolean;
   providerOverride: AIProvider | '';
   modelOverride: string;
+  resolvedProvider: AIProvider;
+  resolvedModel: string;
   temperature: number;
   systemInstruction: string;
   defaultInstruction: string;
   isCustomized: boolean;
+  calls: number;
+  errors: number;
+  lastRunAt: string | null;
+  lastError: string | null;
 }
 
 interface AgentOverrideStored {
@@ -45,6 +51,13 @@ interface AgentOverrideStored {
   modelOverride?: string;
   temperature?: number;
   customInstruction?: string;
+}
+
+interface AgentRuntimeStats {
+  calls: number;
+  errors: number;
+  lastRunAt: string | null;
+  lastError: string | null;
 }
 
 interface CustomKeyStored {
@@ -230,6 +243,7 @@ class MultiProviderAIRouter {
   private slots: KeySlotInternal[] = [];
   private customKeys: CustomKeyStored[] = [];
   private agentOverrides: Partial<Record<AgentId, AgentOverrideStored>> = {};
+  private agentStats: Partial<Record<AgentId, AgentRuntimeStats>> = {};
   private strategy: RotationStrategy = 'round_robin';
   private provider: AIProvider = 'gemini';
   private model: string = PROVIDER_CATALOG.gemini.defaultModel;
@@ -461,11 +475,24 @@ class MultiProviderAIRouter {
           : def.defaultInstruction;
       const providerOverride = isValidProvider(ov.providerOverride) ? ov.providerOverride : '';
       const modelOverride = typeof ov.modelOverride === 'string' ? ov.modelOverride.trim() : '';
+      const resolvedProvider = providerOverride || this.provider;
+      let resolvedModel = this.getActiveModel();
+      if (modelOverride) {
+        resolvedModel = modelOverride;
+      } else if (resolvedProvider !== this.provider) {
+        resolvedModel = PROVIDER_CATALOG[resolvedProvider].defaultModel;
+      }
       const temperature =
         typeof ov.temperature === 'number' && !Number.isNaN(ov.temperature)
           ? Math.max(0, Math.min(1, ov.temperature))
           : def.defaultTemperature;
       const enabled = ov.enabled !== false;
+      const stats = this.agentStats[id] || {
+        calls: 0,
+        errors: 0,
+        lastRunAt: null,
+        lastError: null,
+      };
 
       const isCustomized =
         !enabled ||
@@ -481,10 +508,16 @@ class MultiProviderAIRouter {
         enabled,
         providerOverride,
         modelOverride,
+        resolvedProvider,
+        resolvedModel,
         temperature,
         systemInstruction,
         defaultInstruction: def.defaultInstruction,
         isCustomized,
+        calls: stats.calls,
+        errors: stats.errors,
+        lastRunAt: stats.lastRunAt,
+        lastError: stats.lastError,
       };
     });
   }
@@ -833,16 +866,34 @@ class MultiProviderAIRouter {
       effectiveModel = PROVIDER_CATALOG[effectiveProvider].defaultModel;
     }
 
-    return this.generateContent({
-      ...params,
-      model: effectiveModel,
-      forceProvider: effectiveProvider,
-      config: {
-        ...params.config,
-        temperature: cfg.temperature,
-        systemInstruction: cfg.systemInstruction,
-      },
-    });
+    const stats = this.agentStats[agentId] || {
+      calls: 0,
+      errors: 0,
+      lastRunAt: null,
+      lastError: null,
+    };
+    stats.calls += 1;
+    stats.lastRunAt = new Date().toISOString();
+    this.agentStats[agentId] = stats;
+
+    try {
+      const res = await this.generateContent({
+        ...params,
+        model: effectiveModel,
+        forceProvider: effectiveProvider,
+        config: {
+          ...params.config,
+          temperature: cfg.temperature,
+          systemInstruction: cfg.systemInstruction,
+        },
+      });
+      stats.lastError = null;
+      return res;
+    } catch (err) {
+      stats.errors += 1;
+      stats.lastError = redactSecrets(err instanceof Error ? err.message : String(err)).slice(0, 180);
+      throw err;
+    }
   }
 
   public async generateContent(

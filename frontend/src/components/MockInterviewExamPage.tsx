@@ -68,6 +68,7 @@ export const MockInterviewExamPage: React.FC<MockInterviewExamPageProps> = ({
   const [remainingSec, setRemainingSec] = useState(180);
   const [submitting, setSubmitting] = useState(false);
   const [submittedDone, setSubmittedDone] = useState(false);
+  const [confirmFinishEarly, setConfirmFinishEarly] = useState(false);
 
   const [telemetry, setTelemetry] = useState<SecurityTelemetry>({
     tabSwitches: 0,
@@ -569,9 +570,22 @@ export const MockInterviewExamPage: React.FC<MockInterviewExamPageProps> = ({
                 {Math.min(answersList.length + (chatComplete ? 0 : 1), maxTurns)}/{maxTurns}
               </span>
               {!chatComplete && (
-                <div className="flex items-center gap-1.5">
-                  <Clock className="w-3.5 h-3.5 text-neutral-400" />
+                <div
+                  className={`flex items-center gap-1.5 ${
+                    remainingSec === 0
+                      ? 'text-red-600'
+                      : remainingSec <= 30
+                        ? 'text-amber-700'
+                        : 'text-neutral-950'
+                  }`}
+                >
+                  <Clock className="w-3.5 h-3.5" />
                   <span>{formatTimer(remainingSec)}</span>
+                  {remainingSec === 0 && (
+                    <span className="hidden sm:inline font-sans text-[11px] font-medium">
+                      · Time elapsed — send when ready
+                    </span>
+                  )}
                 </div>
               )}
             </div>
@@ -593,10 +607,12 @@ export const MockInterviewExamPage: React.FC<MockInterviewExamPageProps> = ({
             <p className="mt-2 text-sm text-neutral-600 leading-relaxed">
               Delivered to <span className="font-medium text-neutral-950">{session.companyName}</span>.
             </p>
-            <div className="mt-6 pt-5 border-t border-black/[0.06] flex flex-wrap justify-center gap-4 text-xs text-neutral-500 font-mono tabular-nums">
+            <div className="mt-6 pt-5 border-t border-black/[0.06] flex flex-wrap justify-center gap-3 text-xs text-neutral-500 font-mono tabular-nums">
               <span>Answered: {answersList.length || session.answers?.length || session.questions.length}</span>
               <span>·</span>
               <span>Tabs: {telemetry.tabSwitches || session.securityTelemetry?.tabSwitches || 0}</span>
+              <span>·</span>
+              <span>Focus: {telemetry.focusLosses || session.securityTelemetry?.focusLosses || 0}</span>
               <span>·</span>
               <span>Reloads: {telemetry.pageReloads || session.securityTelemetry?.pageReloads || 0}</span>
             </div>
@@ -661,6 +677,8 @@ export const MockInterviewExamPage: React.FC<MockInterviewExamPageProps> = ({
               </div>
               <div className="flex flex-wrap items-center gap-3 text-neutral-500 font-mono tabular-nums">
                 <span>Tabs: {telemetry.tabSwitches}</span>
+                <span>·</span>
+                <span>Focus: {telemetry.focusLosses}</span>
                 <span>·</span>
                 <span>Paste: {telemetry.pasteAttempts}</span>
                 <span>·</span>
@@ -752,16 +770,35 @@ export const MockInterviewExamPage: React.FC<MockInterviewExamPageProps> = ({
                         <span>{formatTimer(currentElapsedSec)}</span>
                       </div>
                       <div className="flex items-center gap-2.5">
-                        {answersList.length >= Math.min(2, session.questions.length) && (
-                          <button
-                            type="button"
-                            disabled={submitting || sendingTurn}
-                            onClick={() => void handleSubmitExam()}
-                            className="px-3.5 py-2 text-xs font-medium text-neutral-700 bg-neutral-100 hover:bg-neutral-200 rounded-lg transition-colors disabled:opacity-50"
-                          >
-                            Finish Early
-                          </button>
-                        )}
+                        {answersList.length >= Math.min(2, session.questions.length) &&
+                          (confirmFinishEarly ? (
+                            <div className="inline-flex items-center gap-2">
+                              <button
+                                type="button"
+                                disabled={submitting || sendingTurn}
+                                onClick={() => void handleSubmitExam()}
+                                className="px-3 py-2 text-xs font-medium text-white bg-red-600 hover:bg-red-700 rounded-lg transition-colors disabled:opacity-50"
+                              >
+                                Confirm Finish?
+                              </button>
+                              <button
+                                type="button"
+                                onClick={() => setConfirmFinishEarly(false)}
+                                className="px-2.5 py-2 text-xs font-medium text-neutral-600 hover:text-neutral-950"
+                              >
+                                Cancel
+                              </button>
+                            </div>
+                          ) : (
+                            <button
+                              type="button"
+                              disabled={submitting || sendingTurn}
+                              onClick={() => setConfirmFinishEarly(true)}
+                              className="px-3.5 py-2 text-xs font-medium text-neutral-700 bg-neutral-100 hover:bg-neutral-200 rounded-lg transition-colors disabled:opacity-50"
+                            >
+                              Finish Early
+                            </button>
+                          ))}
                         <button
                           type="button"
                           disabled={sendingTurn || !draftText.trim()}

@@ -1,7 +1,7 @@
 import React, { useState } from 'react';
 import { ArrowRight, ArrowUpRight, FileText } from 'lucide-react';
 import type { User } from 'firebase/auth';
-import { SUPER_ADMIN_EMAIL } from '../types';
+import { isBootstrapAdminEmail } from '../types';
 
 interface LandingPageProps {
   user: User | null;
@@ -66,8 +66,7 @@ export const LandingPage: React.FC<LandingPageProps> = ({
   const displayedAuthError = localAuthError || externalAuthError || '';
 
   const isSuperAdmin =
-    Boolean(user?.emailVerified) &&
-    (user?.email || '').toLowerCase() === SUPER_ADMIN_EMAIL.toLowerCase();
+    Boolean(user?.emailVerified) && isBootstrapAdminEmail(user?.email);
 
   const handlePrimaryAction = async () => {
     if (user) {

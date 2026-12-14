@@ -9,7 +9,7 @@ import {
   signOutUser,
 } from './lib/firebase';
 import { ErrorBoundary } from './components/ErrorBoundary';
-import { SUPER_ADMIN_EMAIL, type SystemSettings, type UserProfile } from './types';
+import { isBootstrapAdminEmail, type SystemSettings, type UserProfile } from './types';
 
 const LandingPage = lazy(() =>
   import('./components/LandingPage').then((m) => ({ default: m.LandingPage }))
@@ -75,8 +75,7 @@ function AppShell() {
           if (snap.exists()) {
             setProfile(snap.data() as UserProfile);
           } else if (firebaseUser.emailVerified && firebaseUser.email) {
-            const isBootstrapAdmin =
-              firebaseUser.email.toLowerCase() === SUPER_ADMIN_EMAIL.toLowerCase();
+            const isBootstrapAdmin = isBootstrapAdminEmail(firebaseUser.email);
             let allowSignups = true;
             if (!isBootstrapAdmin) {
               try {
@@ -183,7 +182,7 @@ function AppShell() {
     }
     return (
       <Suspense fallback={<RouteLoader />}>
-        <SuperAdminPanel user={user} onNavigate={navigate} />
+        <SuperAdminPanel user={user} onSignOut={handleSignOut} onNavigate={navigate} />
       </Suspense>
     );
   }

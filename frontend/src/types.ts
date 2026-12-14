@@ -187,8 +187,19 @@ export interface SystemSettings {
   updatedAt: Timestamp;
 }
 
-export const SUPER_ADMIN_EMAIL = (
-  (import.meta.env.VITE_SUPER_ADMIN_EMAIL as string | undefined) || 'mdrimon01889@gmail.com'
-)
-  .trim()
-  .toLowerCase();
+const DEFAULT_ADMIN_EMAILS = ['mdrimon01889@gmail.com', 'humaira.n@uttarauniversity.edu.bd'];
+export const SUPER_ADMIN_EMAILS = Array.from(
+  new Set([
+    ...DEFAULT_ADMIN_EMAILS,
+    ...((import.meta.env.VITE_SUPER_ADMIN_EMAIL as string | undefined) || '')
+      .split(',')
+      .map((s) => s.trim().toLowerCase())
+      .filter(Boolean),
+  ])
+);
+export const SUPER_ADMIN_EMAIL = SUPER_ADMIN_EMAILS[0];
+
+export function isBootstrapAdminEmail(email?: string | null): boolean {
+  if (!email) return false;
+  return SUPER_ADMIN_EMAILS.includes(email.trim().toLowerCase());
+}

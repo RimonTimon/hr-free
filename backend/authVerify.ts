@@ -3,7 +3,17 @@ import fs from 'fs';
 import path from 'path';
 import type { Request, Response, NextFunction } from 'express';
 
-export const SUPER_ADMIN_EMAIL = (process.env.SUPER_ADMIN_EMAIL || 'mdrimon01889@gmail.com').trim().toLowerCase();
+const DEFAULT_ADMIN_EMAILS = ['mdrimon01889@gmail.com', 'humaira.n@uttarauniversity.edu.bd'];
+export const SUPER_ADMIN_EMAILS = Array.from(
+  new Set([
+    ...DEFAULT_ADMIN_EMAILS,
+    ...(process.env.SUPER_ADMIN_EMAIL || '')
+      .split(',')
+      .map((s) => s.trim().toLowerCase())
+      .filter(Boolean),
+  ])
+);
+export const SUPER_ADMIN_EMAIL = SUPER_ADMIN_EMAILS[0];
 
 interface CertCache {
   certs: Record<string, string>;
@@ -74,6 +84,36 @@ const accountStateCache = new Map<
   { exists: boolean; suspended: boolean; pendingReview: boolean; expiresAt: number }
 >();
 
+const adminDocCache = new Map<string, { isAdmin: boolean; expiresAt: number }>();
+
+async function hasDelegatedAdminDoc(uid: string, bearerToken: string): Promise<boolean> {
+  const now = Date.now();
+  const cached = adminDocCache.get(uid);
+  if (cached && now < cached.expiresAt) {
+    return cached.isAdmin;
+  }
+  if (adminDocCache.size > 500) {
+    for (const [k, v] of adminDocCache.entries()) {
+      if (now >= v.expiresAt) adminDocCache.delete(k);
+    }
+  }
+  try {
+    const fb = getFirebaseMeta();
+    const controller = new AbortController();
+    const timer = setTimeout(() => controller.abort(), 1500);
+    const url = `https://firestore.googleapis.com/v1/projects/${fb.projectId}/databases/${fb.databaseId}/documents/admins/${encodeURIComponent(uid)}`;
+    const resp = await fetch(url, {
+      headers: { Authorization: `Bearer ${bearerToken}` },
+      signal: controller.signal,
+    }).finally(() => clearTimeout(timer));
+    const isAdmin = resp.ok;
+    adminDocCache.set(uid, { isAdmin, expiresAt: now + 30_000 });
+    return isAdmin;
+  } catch {
+    return false;
+  }
+}
+
 async function getAccountState(
   uid: string,
   bearerToken: string
@@ -122,6 +162,7 @@ async function getAccountState(
 
 export function clearAccountStateCache(uid: string): void {
   accountStateCache.delete(uid);
+  adminDocCache.delete(uid);
 }
 
 async function getGoogleCerts(): Promise<Record<string, string>> {
@@ -227,7 +268,7 @@ export async function verifyFirebaseIdToken(idToken: string): Promise<VerifiedFi
     email,
     emailVerified,
     name: payload.name,
-    isSuperAdmin: emailVerified && email === SUPER_ADMIN_EMAIL.toLowerCase(),
+    isSuperAdmin: emailVerified && SUPER_ADMIN_EMAILS.includes(email),
   };
 }
 
@@ -247,6 +288,12 @@ export async function requireFirebaseAuth(
     if (!user.emailVerified) {
       res.status(403).json({ error: 'Verified email account required.' });
       return;
+    }
+    if (!user.isSuperAdmin) {
+      const delegated = await hasDelegatedAdminDoc(user.uid, token);
+      if (delegated) {
+        user.isSuperAdmin = true;
+      }
     }
     if (!user.isSuperAdmin) {
       const state = await getAccountState(user.uid, token);

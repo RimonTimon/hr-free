@@ -20,10 +20,13 @@ import {
   KeyRound,
   RefreshCw,
   Loader2,
+  LogOut,
   Plus,
   RotateCcw,
   Search,
+  Shield,
   Trash2,
+  X,
 } from 'lucide-react';
 import { db } from '../lib/firebase';
 import {
@@ -32,6 +35,7 @@ import {
   apiDeleteRuntimeApiKey,
   apiGetAdminAgentStatus,
   apiTestRotationPing,
+  apiTestSingleAgent,
   apiUpdateAgentConfig,
   apiUpdateRotationStrategy,
   type AIProvider,
@@ -40,7 +44,7 @@ import {
   type AgentId,
 } from '../lib/api';
 import {
-  SUPER_ADMIN_EMAIL,
+  isBootstrapAdminEmail,
   type HiringHistoryRecord,
   type JobPost,
   type SystemSettings,
@@ -49,15 +53,17 @@ import {
 
 interface SuperAdminPanelProps {
   user: User;
+  onSignOut: () => Promise<void>;
   onNavigate: (path: string) => void;
 }
 
 type AdminTab = 'users' | 'keys' | 'agents' | 'platform';
 
-export const SuperAdminPanel: React.FC<SuperAdminPanelProps> = ({ user, onNavigate }) => {
+export const SuperAdminPanel: React.FC<SuperAdminPanelProps> = ({ user, onSignOut, onNavigate }) => {
   const [activeTab, setActiveTab] = useState<AdminTab>('users');
   const [agentStatus, setAgentStatus] = useState<AdminAgentStatusResponse | null>(null);
   const [usersList, setUsersList] = useState<UserProfile[]>([]);
+  const [adminUids, setAdminUids] = useState<Set<string>>(new Set());
   const [allJobs, setAllJobs] = useState<JobPost[]>([]);
   const [allHistories, setAllHistories] = useState<HiringHistoryRecord[]>([]);
   const [settings, setSettings] = useState<{
@@ -92,11 +98,23 @@ export const SuperAdminPanel: React.FC<SuperAdminPanelProps> = ({ user, onNaviga
     systemInstruction: string;
   } | null>(null);
   const [savingAgentId, setSavingAgentId] = useState<AgentId | null>(null);
+  const [testingAgentId, setTestingAgentId] = useState<AgentId | null>(null);
+  const [agentTestResults, setAgentTestResults] = useState<Record<string, string>>({});
 
   const [userSearch, setUserSearch] = useState('');
-  const [userFilter, setUserFilter] = useState<'all' | 'active' | 'suspended' | 'pending_review'>('all');
+  const [userFilter, setUserFilter] = useState<
+    'all' | 'active' | 'suspended' | 'pending_review' | 'admins'
+  >('all');
   const [busyUserUid, setBusyUserUid] = useState<string | null>(null);
   const [confirmRemoveUid, setConfirmRemoveUid] = useState<string | null>(null);
+  const [inspectedUser, setInspectedUser] = useState<UserProfile | null>(null);
+  const [editCompanyName, setEditCompanyName] = useState('');
+
+  const [jobSearch, setJobSearch] = useState('');
+  const [jobStatusFilter, setJobStatusFilter] = useState<
+    'all' | 'published' | 'completed' | 'purged' | 'draft'
+  >('all');
+  const [busyJobId, setBusyJobId] = useState<string | null>(null);
 
   const [loading, setLoading] = useState(true);
   const [pingResult, setPingResult] = useState<string>('');
@@ -106,8 +124,7 @@ export const SuperAdminPanel: React.FC<SuperAdminPanelProps> = ({ user, onNaviga
   const [isAdminDoc, setIsAdminDoc] = useState(false);
 
   const isEmailAdmin =
-    Boolean(user.emailVerified) &&
-    (user.email || '').toLowerCase() === SUPER_ADMIN_EMAIL.toLowerCase();
+    Boolean(user.emailVerified) && isBootstrapAdminEmail(user.email);
   const isAuthorized = Boolean(user.emailVerified) && (isEmailAdmin || isAdminDoc);
 
   useEffect(() => {
@@ -136,16 +153,18 @@ export const SuperAdminPanel: React.FC<SuperAdminPanelProps> = ({ user, onNaviga
     }
     setLoading(true);
     try {
-      const [statusData, usersSnap, jobsSnap, histSnap, settingsSnap] = await Promise.all([
+      const [statusData, usersSnap, adminsSnap, jobsSnap, histSnap, settingsSnap] = await Promise.all([
         apiGetAdminAgentStatus(),
         getDocs(query(collection(db, 'users'), limit(150))),
-        getDocs(query(collection(db, 'jobs'), limit(100))),
+        getDocs(query(collection(db, 'admins'), limit(50))),
+        getDocs(query(collection(db, 'jobs'), limit(150))),
         getDocs(query(collection(db, 'hiring_histories'), limit(100))),
         getDoc(doc(db, 'system_settings', 'global')),
       ]);
 
       setAgentStatus(statusData);
       setNewKeyProvider(statusData.keyRotation.provider);
+      setAdminUids(new Set(adminsSnap.docs.map((d) => d.id)));
       setUsersList(
         usersSnap.docs
           .map((d) => d.data() as UserProfile)
@@ -161,7 +180,9 @@ export const SuperAdminPanel: React.FC<SuperAdminPanelProps> = ({ user, onNaviga
           .sort((a, b) => (b.createdAt?.toMillis?.() || 0) - (a.createdAt?.toMillis?.() || 0))
       );
       setAllHistories(
-        histSnap.docs.map((d) => ({ id: d.id, ...(d.data() as Omit<HiringHistoryRecord, 'id'>) }))
+        histSnap.docs
+          .map((d) => ({ id: d.id, ...(d.data() as Omit<HiringHistoryRecord, 'id'>) }))
+          .sort((a, b) => (b.createdAt?.toMillis?.() || 0) - (a.createdAt?.toMillis?.() || 0))
       );
 
       let resolvedProvider = statusData.keyRotation.provider;
@@ -233,14 +254,20 @@ export const SuperAdminPanel: React.FC<SuperAdminPanelProps> = ({ user, onNaviga
     void loadAllAdminData();
   }, [loadAllAdminData]);
 
+  const userIsAdmin = useCallback(
+    (u: UserProfile) => adminUids.has(u.uid) || isBootstrapAdminEmail(u.email),
+    [adminUids]
+  );
+
   const userCounts = useMemo(() => {
     return {
       all: usersList.length,
       active: usersList.filter((u) => u.status === 'active').length,
       suspended: usersList.filter((u) => u.status === 'suspended').length,
       pending_review: usersList.filter((u) => u.verificationStatus === 'pending_review').length,
+      admins: usersList.filter((u) => userIsAdmin(u)).length,
     };
-  }, [usersList]);
+  }, [usersList, userIsAdmin]);
 
   const filteredUsers = useMemo(() => {
     const q = userSearch.trim().toLowerCase();
@@ -248,14 +275,29 @@ export const SuperAdminPanel: React.FC<SuperAdminPanelProps> = ({ user, onNaviga
       if (userFilter === 'active' && u.status !== 'active') return false;
       if (userFilter === 'suspended' && u.status !== 'suspended') return false;
       if (userFilter === 'pending_review' && u.verificationStatus !== 'pending_review') return false;
+      if (userFilter === 'admins' && !userIsAdmin(u)) return false;
       if (!q) return true;
       return (
         (u.companyName || '').toLowerCase().includes(q) ||
         (u.displayName || '').toLowerCase().includes(q) ||
-        (u.email || '').toLowerCase().includes(q)
+        (u.email || '').toLowerCase().includes(q) ||
+        (u.country || '').toLowerCase().includes(q)
       );
     });
-  }, [usersList, userFilter, userSearch]);
+  }, [usersList, userFilter, userSearch, userIsAdmin]);
+
+  const filteredJobs = useMemo(() => {
+    const q = jobSearch.trim().toLowerCase();
+    return allJobs.filter((j) => {
+      if (jobStatusFilter !== 'all' && j.status !== jobStatusFilter) return false;
+      if (!q) return true;
+      return (
+        (j.title || '').toLowerCase().includes(q) ||
+        (j.companyName || '').toLowerCase().includes(q) ||
+        (j.department || '').toLowerCase().includes(q)
+      );
+    });
+  }, [allJobs, jobSearch, jobStatusFilter]);
 
   const handleSelectProvider = (nextProvider: AIProvider) => {
     const meta = agentStatus?.keyRotation.providers?.find((p) => p.id === nextProvider);
@@ -444,6 +486,34 @@ export const SuperAdminPanel: React.FC<SuperAdminPanelProps> = ({ user, onNaviga
     }
   };
 
+  const handleTestSingleAgent = async (agent: AdminAgentConfig) => {
+    setTestingAgentId(agent.id);
+    setAgentTestResults((prev) => ({ ...prev, [agent.id]: 'Testing...' }));
+    try {
+      const res = await apiTestSingleAgent(agent.id);
+      setAgentStatus((prev) =>
+        prev
+          ? {
+              ...prev,
+              agentConfigs: res.agentConfigs,
+              keyRotation: res.keyRotation,
+            }
+          : prev
+      );
+      setAgentTestResults((prev) => ({
+        ...prev,
+        [agent.id]: `OK (${res.latencyMs}ms) · ${res.usedProvider}/${res.usedModel} · "${res.reply}"`,
+      }));
+    } catch (err) {
+      setAgentTestResults((prev) => ({
+        ...prev,
+        [agent.id]: `Failed: ${err instanceof Error ? err.message : 'Agent error'}`,
+      }));
+    } finally {
+      setTestingAgentId(null);
+    }
+  };
+
   const handleOpenAgentEditor = (agent: AdminAgentConfig) => {
     if (editingAgentId === agent.id) {
       setEditingAgentId(null);
@@ -507,7 +577,6 @@ export const SuperAdminPanel: React.FC<SuperAdminPanelProps> = ({ user, onNaviga
     }
   };
 
-  // Suspend or Activate user immediately + clear backend auth cache
   const handleToggleUserStatus = async (target: UserProfile) => {
     const nextStatus = target.status === 'active' ? 'suspended' : 'active';
     setBusyUserUid(target.uid);
@@ -520,6 +589,9 @@ export const SuperAdminPanel: React.FC<SuperAdminPanelProps> = ({ user, onNaviga
       setUsersList((prev) =>
         prev.map((u) => (u.uid === target.uid ? { ...u, status: nextStatus } : u))
       );
+      if (inspectedUser?.uid === target.uid) {
+        setInspectedUser({ ...inspectedUser, status: nextStatus });
+      }
       setNotice({
         type: 'info',
         text: `${target.companyName} (${target.email}) is now ${nextStatus}.`,
@@ -531,7 +603,6 @@ export const SuperAdminPanel: React.FC<SuperAdminPanelProps> = ({ user, onNaviga
     }
   };
 
-  // Approve user: verifies workspace AND ensures status is active
   const handleApproveUser = async (target: UserProfile) => {
     setBusyUserUid(target.uid);
     try {
@@ -550,6 +621,13 @@ export const SuperAdminPanel: React.FC<SuperAdminPanelProps> = ({ user, onNaviga
             : u
         )
       );
+      if (inspectedUser?.uid === target.uid) {
+        setInspectedUser({
+          ...inspectedUser,
+          verificationStatus: nextVerification,
+          status: 'active',
+        });
+      }
       setNotice({
         type: 'info',
         text: `${target.companyName} approved and activated.`,
@@ -574,6 +652,9 @@ export const SuperAdminPanel: React.FC<SuperAdminPanelProps> = ({ user, onNaviga
           u.uid === target.uid ? { ...u, verificationStatus: 'pending_review' } : u
         )
       );
+      if (inspectedUser?.uid === target.uid) {
+        setInspectedUser({ ...inspectedUser, verificationStatus: 'pending_review' });
+      }
       setNotice({
         type: 'info',
         text: `${target.companyName} marked as pending review.`,
@@ -585,13 +666,88 @@ export const SuperAdminPanel: React.FC<SuperAdminPanelProps> = ({ user, onNaviga
     }
   };
 
+  const handleToggleAdminGrant = async (target: UserProfile) => {
+    if (isBootstrapAdminEmail(target.email)) return;
+    setBusyUserUid(target.uid);
+    const currentlyAdmin = adminUids.has(target.uid);
+    try {
+      if (currentlyAdmin) {
+        await deleteDoc(doc(db, 'admins', target.uid));
+        await updateDoc(doc(db, 'users', target.uid), {
+          role: 'company',
+          updatedAt: serverTimestamp(),
+        }).catch(() => undefined);
+        setAdminUids((prev) => {
+          const next = new Set(prev);
+          next.delete(target.uid);
+          return next;
+        });
+        setUsersList((prev) =>
+          prev.map((u) => (u.uid === target.uid ? { ...u, role: 'company' } : u))
+        );
+        setNotice({ type: 'info', text: `Revoked admin access from ${target.email}.` });
+      } else {
+        await setDoc(doc(db, 'admins', target.uid), {
+          uid: target.uid,
+          email: target.email.slice(0, 140),
+          grantedAt: serverTimestamp(),
+        });
+        await updateDoc(doc(db, 'users', target.uid), {
+          role: 'super_admin',
+          updatedAt: serverTimestamp(),
+        }).catch(() => undefined);
+        setAdminUids((prev) => new Set(prev).add(target.uid));
+        setUsersList((prev) =>
+          prev.map((u) => (u.uid === target.uid ? { ...u, role: 'super_admin' } : u))
+        );
+        setNotice({ type: 'info', text: `Granted Super Admin access to ${target.email}.` });
+      }
+      await apiClearUserAuthCache(target.uid).catch(() => undefined);
+    } catch (err) {
+      setNotice({ type: 'error', text: err instanceof Error ? err.message : 'Unable to update admin access.' });
+    } finally {
+      setBusyUserUid(null);
+    }
+  };
+
+  const handleSaveInspectedCompanyName = async () => {
+    if (!inspectedUser) return;
+    const clean = editCompanyName.trim().slice(0, 120);
+    if (clean.length < 2) return;
+    setBusyUserUid(inspectedUser.uid);
+    try {
+      await updateDoc(doc(db, 'users', inspectedUser.uid), {
+        companyName: clean,
+        updatedAt: serverTimestamp(),
+      });
+      setUsersList((prev) =>
+        prev.map((u) => (u.uid === inspectedUser.uid ? { ...u, companyName: clean } : u))
+      );
+      setInspectedUser({ ...inspectedUser, companyName: clean });
+      setNotice({ type: 'info', text: `Updated company name to "${clean}".` });
+    } catch (err) {
+      setNotice({ type: 'error', text: err instanceof Error ? err.message : 'Unable to update company.' });
+    } finally {
+      setBusyUserUid(null);
+    }
+  };
+
   const handleRemoveUser = async (target: UserProfile) => {
     setBusyUserUid(target.uid);
     try {
       await deleteDoc(doc(db, 'users', target.uid));
+      if (adminUids.has(target.uid)) {
+        await deleteDoc(doc(db, 'admins', target.uid)).catch(() => undefined);
+      }
       await apiClearUserAuthCache(target.uid).catch(() => undefined);
       setUsersList((prev) => prev.filter((u) => u.uid !== target.uid));
+      setAdminUids((prev) => {
+        const next = new Set(prev);
+        next.delete(target.uid);
+        return next;
+      });
       setConfirmRemoveUid(null);
+      if (inspectedUser?.uid === target.uid) setInspectedUser(null);
       setNotice({
         type: 'info',
         text: `Removed workspace access for ${target.companyName} (${target.email}).`,
@@ -606,7 +762,29 @@ export const SuperAdminPanel: React.FC<SuperAdminPanelProps> = ({ user, onNaviga
     }
   };
 
+  const handleToggleJobPublish = async (job: JobPost) => {
+    if (job.status === 'purged') return;
+    const nextStatus = job.status === 'published' ? 'draft' : 'published';
+    setBusyJobId(job.id);
+    try {
+      await updateDoc(doc(db, 'jobs', job.id), {
+        status: nextStatus,
+        updatedAt: serverTimestamp(),
+      });
+      setAllJobs((prev) => prev.map((j) => (j.id === job.id ? { ...j, status: nextStatus } : j)));
+      setNotice({
+        type: 'info',
+        text: `"${job.title}" set to ${nextStatus}.`,
+      });
+    } catch (err) {
+      setNotice({ type: 'error', text: err instanceof Error ? err.message : 'Unable to update job status.' });
+    } finally {
+      setBusyJobId(null);
+    }
+  };
+
   const handleAdminPurgeJob = async (job: JobPost) => {
+    setBusyJobId(job.id);
     try {
       let deletedApps = 0;
       let deletedInterviews = 0;
@@ -655,6 +833,31 @@ export const SuperAdminPanel: React.FC<SuperAdminPanelProps> = ({ user, onNaviga
       await loadAllAdminData();
     } catch (err) {
       setNotice({ type: 'error', text: err instanceof Error ? err.message : 'Purge failed.' });
+    } finally {
+      setBusyJobId(null);
+    }
+  };
+
+  const handleAdminDeleteJob = async (job: JobPost) => {
+    setBusyJobId(job.id);
+    try {
+      await deleteDoc(doc(db, 'jobs', job.id));
+      setAllJobs((prev) => prev.filter((j) => j.id !== job.id));
+      setNotice({ type: 'info', text: `Deleted job "${job.title}".` });
+    } catch (err) {
+      setNotice({ type: 'error', text: err instanceof Error ? err.message : 'Unable to delete job.' });
+    } finally {
+      setBusyJobId(null);
+    }
+  };
+
+  const handleDeleteHistory = async (hist: HiringHistoryRecord) => {
+    try {
+      await deleteDoc(doc(db, 'hiring_histories', hist.id));
+      setAllHistories((prev) => prev.filter((h) => h.id !== hist.id));
+      setNotice({ type: 'info', text: `Removed archive record for "${hist.jobTitle}".` });
+    } catch (err) {
+      setNotice({ type: 'error', text: err instanceof Error ? err.message : 'Unable to delete history.' });
     }
   };
 
@@ -666,7 +869,7 @@ export const SuperAdminPanel: React.FC<SuperAdminPanelProps> = ({ user, onNaviga
             Super Admin Restricted
           </h1>
           <p className="mt-2 text-sm text-neutral-600">
-            Reserved for the verified platform owner account.
+            Reserved for verified platform administrators.
           </p>
           <button
             type="button"
@@ -680,31 +883,65 @@ export const SuperAdminPanel: React.FC<SuperAdminPanelProps> = ({ user, onNaviga
     );
   }
 
+  const activeProviderMeta = agentStatus?.keyRotation.providers.find(
+    (p) => p.id === agentStatus.keyRotation.provider
+  );
+  const activeProviderHasNoKeys = Boolean(
+    activeProviderMeta && activeProviderMeta.configuredKeys === 0
+  );
+
   return (
     <div className="min-h-screen bg-[#FAFAFA] text-neutral-900">
-      <header className="sticky top-0 z-20 h-14 bg-white/90 backdrop-blur-md border-b border-black/[0.06] px-4 sm:px-6 lg:px-8 flex items-center justify-between gap-6">
+      <header className="sticky top-0 z-20 h-14 bg-white/90 backdrop-blur-md border-b border-black/[0.06] px-4 sm:px-6 lg:px-8 flex items-center justify-between gap-4">
         <div className="flex items-center gap-3 text-[13px] min-w-0">
-          <button
-            type="button"
-            onClick={() => onNavigate('/dashboard')}
-            className="inline-flex items-center gap-1.5 font-medium text-neutral-500 hover:text-neutral-950 transition-colors whitespace-nowrap"
+          <a
+            href="/"
+            onClick={(e) => {
+              e.preventDefault();
+              onNavigate('/');
+            }}
+            className="flex items-center gap-2 font-display text-sm font-bold tracking-tight text-neutral-950 whitespace-nowrap shrink-0"
           >
-            <ArrowLeft className="w-3.5 h-3.5" />
-            <span>Workspace</span>
-          </button>
+            <span className="inline-flex h-5 w-5 items-center justify-center rounded bg-neutral-950 text-[11px] font-bold text-white">
+              H
+            </span>
+            <span className="hidden sm:inline">HireMe</span>
+          </a>
           <span className="text-neutral-300">/</span>
           <h1 className="font-display font-semibold text-neutral-950 truncate">
             Super Admin
           </h1>
         </div>
-        <button
-          type="button"
-          onClick={() => void loadAllAdminData()}
-          className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium text-neutral-700 hover:text-neutral-950 bg-white border border-black/[0.08] rounded-lg hover:bg-neutral-50 transition-colors whitespace-nowrap"
-        >
-          <RefreshCw className="w-3.5 h-3.5" />
-          <span>Refresh</span>
-        </button>
+
+        <div className="flex items-center gap-2 shrink-0">
+          <span className="hidden md:inline text-xs font-mono text-neutral-400 mr-1 truncate max-w-[200px]">
+            {user.email}
+          </span>
+          <button
+            type="button"
+            onClick={() => onNavigate('/dashboard')}
+            className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium text-neutral-700 hover:text-neutral-950 bg-white border border-black/[0.08] rounded-lg hover:bg-neutral-50 transition-colors whitespace-nowrap"
+          >
+            <ArrowLeft className="w-3.5 h-3.5" />
+            <span>Workspace</span>
+          </button>
+          <button
+            type="button"
+            onClick={() => void loadAllAdminData()}
+            className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium text-neutral-700 hover:text-neutral-950 bg-white border border-black/[0.08] rounded-lg hover:bg-neutral-50 transition-colors whitespace-nowrap"
+          >
+            <RefreshCw className="w-3.5 h-3.5" />
+            <span className="hidden sm:inline">Refresh</span>
+          </button>
+          <button
+            type="button"
+            onClick={() => void onSignOut()}
+            className="inline-flex items-center gap-1.5 px-2.5 py-1.5 text-xs font-medium text-neutral-600 hover:text-neutral-950 bg-white border border-black/[0.08] rounded-lg hover:bg-neutral-50 transition-colors whitespace-nowrap"
+            title="Sign out"
+          >
+            <LogOut className="w-3.5 h-3.5" />
+          </button>
+        </div>
       </header>
 
       <main className="max-w-6xl mx-auto px-4 sm:px-6 lg:px-8 py-7 space-y-6">
@@ -741,23 +978,39 @@ export const SuperAdminPanel: React.FC<SuperAdminPanelProps> = ({ user, onNaviga
                 <p className="mt-1 font-mono text-2xl font-semibold text-neutral-950 tabular-nums">
                   {usersList.length}
                 </p>
-              </div>
-              <div className="p-4 sm:p-5">
-                <p className="text-xs font-medium text-neutral-500">API Keys Ready</p>
-                <p className="mt-1 font-mono text-2xl font-semibold text-emerald-700 tabular-nums">
-                  {agentStatus?.keyRotation.activeSlots || 0} / {agentStatus?.keyRotation.totalConfiguredSlots || 0}
+                <p className="mt-1 text-[11px] font-mono text-neutral-400 tabular-nums">
+                  {userCounts.active} active · {userCounts.suspended} suspended · {userCounts.pending_review} pending
                 </p>
               </div>
               <div className="p-4 sm:p-5">
-                <p className="text-xs font-medium text-neutral-500">Active Agents</p>
+                <p className="text-xs font-medium text-neutral-500">API Keys Ready</p>
+                <p
+                  className={`mt-1 font-mono text-2xl font-semibold tabular-nums ${
+                    activeProviderHasNoKeys ? 'text-amber-700' : 'text-emerald-700'
+                  }`}
+                >
+                  {agentStatus?.keyRotation.activeSlots || 0} / {agentStatus?.keyRotation.totalConfiguredSlots || 0}
+                </p>
+                <p className="mt-1 text-[11px] font-mono text-neutral-400 truncate">
+                  {agentStatus?.keyRotation.provider.toUpperCase()} · {agentStatus?.keyRotation.model}
+                </p>
+              </div>
+              <div className="p-4 sm:p-5">
+                <p className="text-xs font-medium text-neutral-500">Active AI Agents</p>
                 <p className="mt-1 font-mono text-2xl font-semibold text-neutral-950 tabular-nums">
                   {(agentStatus?.agentConfigs || []).filter((a) => a.enabled).length} / {(agentStatus?.agentConfigs || []).length}
+                </p>
+                <p className="mt-1 text-[11px] font-mono text-neutral-400 tabular-nums">
+                  {(agentStatus?.agentConfigs || []).reduce((sum, a) => sum + (a.calls || 0), 0)} AI calls
                 </p>
               </div>
               <div className="p-4 sm:p-5">
                 <p className="text-xs font-medium text-neutral-500">Jobs / Archived</p>
                 <p className="mt-1 font-mono text-2xl font-semibold text-neutral-950 tabular-nums">
                   {allJobs.length} / {allHistories.length}
+                </p>
+                <p className="mt-1 text-[11px] font-mono text-neutral-400 tabular-nums">
+                  {allJobs.filter((j) => j.status === 'published').length} live · SMTP {agentStatus?.smtpConfigured ? 'on' : 'manual'}
                 </p>
               </div>
             </div>
@@ -769,7 +1022,7 @@ export const SuperAdminPanel: React.FC<SuperAdminPanelProps> = ({ user, onNaviga
                   ['users', `Users (${usersList.length})`],
                   ['keys', 'API Keys & Provider'],
                   ['agents', `AI Agents (${agentStatus?.agentConfigs.length || 6})`],
-                  ['platform', 'Jobs & Policies'],
+                  ['platform', 'Jobs, Archive & Policies'],
                 ] as const
               ).map(([tabKey, label]) => (
                 <button
@@ -797,7 +1050,7 @@ export const SuperAdminPanel: React.FC<SuperAdminPanelProps> = ({ user, onNaviga
                       type="text"
                       value={userSearch}
                       onChange={(e) => setUserSearch(e.target.value)}
-                      placeholder="Search company, name, or email..."
+                      placeholder="Search company, name, email, or country..."
                       className="saas-input pl-8 text-xs"
                     />
                   </div>
@@ -808,6 +1061,7 @@ export const SuperAdminPanel: React.FC<SuperAdminPanelProps> = ({ user, onNaviga
                         ['active', `Active (${userCounts.active})`],
                         ['suspended', `Suspended (${userCounts.suspended})`],
                         ['pending_review', `Pending (${userCounts.pending_review})`],
+                        ['admins', `Admins (${userCounts.admins})`],
                       ] as const
                     ).map(([val, label]) => (
                       <button
@@ -836,10 +1090,13 @@ export const SuperAdminPanel: React.FC<SuperAdminPanelProps> = ({ user, onNaviga
                     const isSelf =
                       u.uid === user.uid ||
                       (u.email || '').toLowerCase() === (user.email || '').toLowerCase();
+                    const isBootstrap = isBootstrapAdminEmail(u.email);
+                    const isAdminAccount = userIsAdmin(u);
                     const isSuspended = u.status === 'suspended';
                     const needsApproval = vStatus === 'pending_review' || isSuspended;
                     const rowBusy = busyUserUid === u.uid;
                     const confirmingDelete = confirmRemoveUid === u.uid;
+                    const userJobsCount = allJobs.filter((j) => j.companyId === u.uid).length;
 
                     return (
                       <div
@@ -848,9 +1105,16 @@ export const SuperAdminPanel: React.FC<SuperAdminPanelProps> = ({ user, onNaviga
                       >
                         <div className="min-w-0 space-y-1">
                           <div className="flex flex-wrap items-center gap-2">
-                            <p className="font-medium text-neutral-950 text-[13px] truncate">
+                            <button
+                              type="button"
+                              onClick={() => {
+                                setInspectedUser(u);
+                                setEditCompanyName(u.companyName || '');
+                              }}
+                              className="font-medium text-neutral-950 text-[13px] hover:text-blue-600 transition-colors truncate text-left"
+                            >
                               {u.companyName || 'Unnamed Company'}
-                            </p>
+                            </button>
                             <span
                               className={`text-[11px] font-medium ${
                                 isSuspended ? 'text-red-600' : 'text-emerald-700'
@@ -872,33 +1136,60 @@ export const SuperAdminPanel: React.FC<SuperAdminPanelProps> = ({ user, onNaviga
                                     ? 'Pending Review'
                                     : 'Verified'}
                             </span>
+                            {isAdminAccount && (
+                              <>
+                                <span className="text-neutral-300">·</span>
+                                <span className="inline-flex items-center gap-1 text-[11px] font-medium text-blue-700">
+                                  <Shield className="w-3 h-3" />
+                                  <span>Admin</span>
+                                </span>
+                              </>
+                            )}
+                            {u.onboardingCompleted === false && (
+                              <>
+                                <span className="text-neutral-300">·</span>
+                                <span className="text-[11px] font-medium text-amber-700">
+                                  Onboarding Incomplete
+                                </span>
+                              </>
+                            )}
                           </div>
                           <p className="text-neutral-500 truncate">
                             {u.displayName}
                             {u.recruiterRole ? ` · ${u.recruiterRole}` : ''} · {u.email}
                           </p>
-                          {(u.country || u.industry || safeWebsite) && (
-                            <div className="flex flex-wrap items-center gap-x-2.5 text-[11px] text-neutral-400">
-                              {u.country && <span>{u.country}</span>}
-                              {u.industry && <span>· {u.industry}</span>}
-                              {safeWebsite && (
-                                <a
-                                  href={safeWebsite}
-                                  target="_blank"
-                                  rel="noopener noreferrer"
-                                  className="inline-flex items-center gap-0.5 text-neutral-600 hover:text-neutral-950 underline"
-                                >
-                                  <span>{safeWebsite.replace(/^https?:\/\//i, '')}</span>
-                                  <ExternalLink className="w-2.5 h-2.5" />
-                                </a>
-                              )}
-                            </div>
-                          )}
+                          <div className="flex flex-wrap items-center gap-x-2.5 text-[11px] text-neutral-400">
+                            <span className="font-mono tabular-nums">{userJobsCount} job(s)</span>
+                            {u.country && <span>· {u.country}</span>}
+                            {u.industry && <span>· {u.industry}</span>}
+                            {safeWebsite && (
+                              <a
+                                href={safeWebsite}
+                                target="_blank"
+                                rel="noopener noreferrer"
+                                className="inline-flex items-center gap-0.5 text-neutral-600 hover:text-neutral-950 underline"
+                              >
+                                <span>{safeWebsite.replace(/^https?:\/\//i, '')}</span>
+                                <ExternalLink className="w-2.5 h-2.5" />
+                              </a>
+                            )}
+                          </div>
                         </div>
 
                         <div className="flex flex-wrap items-center gap-2 shrink-0">
+                          <button
+                            type="button"
+                            onClick={() => {
+                              setInspectedUser(u);
+                              setEditCompanyName(u.companyName || '');
+                            }}
+                            className="px-2.5 py-1.5 rounded-lg border border-black/[0.08] text-neutral-600 hover:text-neutral-950 hover:bg-neutral-50 transition-colors whitespace-nowrap"
+                          >
+                            Details
+                          </button>
+
                           {isSelf ? (
-                            <span className="text-[11px] font-mono text-neutral-400">Owner Account</span>
+                            <span className="text-[11px] font-mono text-neutral-400 pl-1">Owner Account</span>
                           ) : (
                             <>
                               {needsApproval && (
@@ -933,6 +1224,20 @@ export const SuperAdminPanel: React.FC<SuperAdminPanelProps> = ({ user, onNaviga
                               >
                                 {isSuspended ? 'Activate' : 'Suspend'}
                               </button>
+                              {!isBootstrap && (
+                                <button
+                                  type="button"
+                                  disabled={rowBusy}
+                                  onClick={() => void handleToggleAdminGrant(u)}
+                                  className={`px-2.5 py-1.5 rounded-lg border font-medium transition-colors disabled:opacity-50 whitespace-nowrap ${
+                                    adminUids.has(u.uid)
+                                      ? 'border-blue-200 bg-blue-50 text-blue-700 hover:bg-blue-100'
+                                      : 'border-black/[0.08] text-neutral-600 hover:text-neutral-950 hover:bg-neutral-50'
+                                  }`}
+                                >
+                                  {adminUids.has(u.uid) ? 'Revoke Admin' : 'Make Admin'}
+                                </button>
+                              )}
                               {confirmingDelete ? (
                                 <span className="inline-flex items-center gap-2 pl-1">
                                   <button
@@ -976,299 +1281,311 @@ export const SuperAdminPanel: React.FC<SuperAdminPanelProps> = ({ user, onNaviga
 
             {/* TAB 2: API KEYS & AI PROVIDER */}
             {activeTab === 'keys' && (
-              <div className="grid grid-cols-1 lg:grid-cols-12 gap-6 items-start">
-                <div className="lg:col-span-5 space-y-6">
-                  {/* Add API Key */}
-                  <form
-                    onSubmit={handleAddRuntimeKey}
-                    className="bg-white border border-black/[0.07] rounded-xl p-6 space-y-4"
-                  >
-                    <div className="flex items-center justify-between">
-                      <div className="flex items-center gap-2">
-                        <KeyRound className="w-4 h-4 text-neutral-700" />
-                        <h2 className="font-display text-sm font-semibold text-neutral-950">
-                          Add API Key
-                        </h2>
-                      </div>
-                      <button
-                        type="button"
-                        disabled={pinging}
-                        onClick={() => void handleTestRotation()}
-                        className="text-xs font-medium text-neutral-600 hover:text-neutral-950 underline"
-                      >
-                        {pinging ? 'Testing...' : 'Test Ping'}
-                      </button>
-                    </div>
+              <div className="space-y-6">
+                {activeProviderHasNoKeys && (
+                  <div className="rounded-xl border border-amber-200 bg-amber-50/80 px-5 py-3 text-xs text-amber-900 flex flex-wrap items-center justify-between gap-3">
+                    <span>
+                      Current active provider ({agentStatus?.keyRotation.provider.toUpperCase()}) has 0 configured keys. Add a key below or switch Default Provider.
+                    </span>
+                  </div>
+                )}
 
-                    <div>
-                      <label className="block text-[11px] font-medium text-neutral-600 mb-1">Provider</label>
-                      <select
-                        value={newKeyProvider}
-                        onChange={(e) => setNewKeyProvider(e.target.value as AIProvider)}
-                        className="saas-input text-xs"
-                      >
-                        <option value="groq">Groq Cloud (gsk_...)</option>
-                        <option value="gemini">Google Gemini (AIza...)</option>
-                        <option value="openai_compatible">OpenAI / Custom</option>
-                      </select>
-                    </div>
-
-                    <div>
-                      <label className="block text-[11px] font-medium text-neutral-600 mb-1">
-                        Label (Optional)
-                      </label>
-                      <input
-                        type="text"
-                        value={newKeyLabel}
-                        onChange={(e) => setNewKeyLabel(e.target.value)}
-                        placeholder="e.g. Groq Key 2"
-                        className="saas-input text-xs"
-                      />
-                    </div>
-
-                    <div>
-                      <label className="block text-[11px] font-medium text-neutral-600 mb-1">API Key *</label>
-                      <input
-                        type="password"
-                        value={newKeyValue}
-                        onChange={(e) => setNewKeyValue(e.target.value)}
-                        placeholder="Paste secret key..."
-                        autoComplete="off"
-                        className="saas-input text-xs font-mono"
-                      />
-                    </div>
-
-                    <button
-                      type="submit"
-                      disabled={addingKey}
-                      className="w-full inline-flex items-center justify-center gap-1.5 py-2 px-4 text-xs font-medium text-white bg-neutral-950 rounded-lg hover:bg-neutral-800 disabled:opacity-50 transition-colors"
+                <div className="grid grid-cols-1 lg:grid-cols-12 gap-6 items-start">
+                  <div className="lg:col-span-5 space-y-6">
+                    {/* Add API Key */}
+                    <form
+                      onSubmit={handleAddRuntimeKey}
+                      className="bg-white border border-black/[0.07] rounded-xl p-6 space-y-4"
                     >
-                      <Plus className="w-3.5 h-3.5" />
-                      <span>{addingKey ? 'Adding...' : 'Add API Key'}</span>
-                    </button>
+                      <div className="flex items-center justify-between">
+                        <div className="flex items-center gap-2">
+                          <KeyRound className="w-4 h-4 text-neutral-700" />
+                          <h2 className="font-display text-sm font-semibold text-neutral-950">
+                            Add API Key
+                          </h2>
+                        </div>
+                        <button
+                          type="button"
+                          disabled={pinging}
+                          onClick={() => void handleTestRotation()}
+                          className="text-xs font-medium text-neutral-600 hover:text-neutral-950 underline"
+                        >
+                          {pinging ? 'Testing...' : 'Test Ping'}
+                        </button>
+                      </div>
 
-                    {pingResult && (
-                      <p className="text-xs font-mono bg-neutral-50 border border-black/[0.06] rounded-lg px-3 py-2 text-neutral-800">
-                        {pingResult}
-                      </p>
-                    )}
-                  </form>
+                      <div>
+                        <label className="block text-[11px] font-medium text-neutral-600 mb-1">Provider</label>
+                        <select
+                          value={newKeyProvider}
+                          onChange={(e) => setNewKeyProvider(e.target.value as AIProvider)}
+                          className="saas-input text-xs"
+                        >
+                          <option value="groq">Groq Cloud (gsk_...)</option>
+                          <option value="gemini">Google Gemini (AIza...)</option>
+                          <option value="openai_compatible">OpenAI / Custom</option>
+                        </select>
+                      </div>
 
-                  {/* Global Provider & Model */}
-                  <form
-                    onSubmit={handleApplyAiProviderConfig}
-                    className="bg-white border border-black/[0.07] rounded-xl p-6 space-y-4"
-                  >
-                    <h2 className="font-display text-sm font-semibold text-neutral-950">
-                      Default AI Provider & Model
-                    </h2>
-
-                    <div className="grid grid-cols-3 gap-2">
-                      {(agentStatus?.keyRotation.providers || []).map((p) => {
-                        const selected = settings.aiProvider === p.id;
-                        return (
-                          <button
-                            key={p.id}
-                            type="button"
-                            onClick={() => handleSelectProvider(p.id)}
-                            className={`text-left px-3 py-2 rounded-lg border text-xs transition-colors ${
-                              selected
-                                ? 'bg-neutral-950 border-neutral-950 text-white'
-                                : 'bg-white border-black/[0.08] text-neutral-700 hover:bg-neutral-50'
-                            }`}
-                          >
-                            <div className="font-medium truncate">{p.id === 'openai_compatible' ? 'OpenAI' : p.label.split(' ')[0]}</div>
-                            <div
-                              className={`font-mono text-[10px] mt-0.5 ${
-                                selected ? 'text-neutral-300' : 'text-neutral-400'
-                              }`}
-                            >
-                              {p.configuredKeys} key{p.configuredKeys === 1 ? '' : 's'}
-                            </div>
-                          </button>
-                        );
-                      })}
-                    </div>
-
-                    <div>
-                      <label className="block text-[11px] font-medium text-neutral-600 mb-1">
-                        Preset Model
-                      </label>
-                      <select
-                        value={
-                          (
-                            agentStatus?.keyRotation.providers.find((p) => p.id === settings.aiProvider)
-                              ?.presetModels || []
-                          ).includes(settings.aiModel)
-                            ? settings.aiModel
-                            : '__custom__'
-                        }
-                        onChange={(e) => {
-                          if (e.target.value !== '__custom__') {
-                            setSettings((prev) => ({ ...prev, aiModel: e.target.value }));
-                          }
-                        }}
-                        className="saas-input text-xs font-mono"
-                      >
-                        {(
-                          agentStatus?.keyRotation.providers.find((p) => p.id === settings.aiProvider)
-                            ?.presetModels || []
-                        ).map((m) => (
-                          <option key={m} value={m}>
-                            {m}
-                          </option>
-                        ))}
-                        <option value="__custom__">Custom Model...</option>
-                      </select>
-                    </div>
-
-                    <div>
-                      <label className="block text-[11px] font-medium text-neutral-600 mb-1">
-                        Model ID
-                      </label>
-                      <input
-                        type="text"
-                        value={settings.aiModel}
-                        onChange={(e) => setSettings((prev) => ({ ...prev, aiModel: e.target.value }))}
-                        className="saas-input text-xs font-mono"
-                      />
-                    </div>
-
-                    {settings.aiProvider === 'openai_compatible' && (
                       <div>
                         <label className="block text-[11px] font-medium text-neutral-600 mb-1">
-                          Base URL
+                          Label (Optional)
                         </label>
                         <input
-                          type="url"
-                          value={settings.aiBaseUrl}
-                          onChange={(e) => setSettings((prev) => ({ ...prev, aiBaseUrl: e.target.value }))}
-                          placeholder="https://openrouter.ai/api/v1"
+                          type="text"
+                          value={newKeyLabel}
+                          onChange={(e) => setNewKeyLabel(e.target.value)}
+                          placeholder="e.g. Groq Key 2"
+                          className="saas-input text-xs"
+                        />
+                      </div>
+
+                      <div>
+                        <label className="block text-[11px] font-medium text-neutral-600 mb-1">API Key *</label>
+                        <input
+                          type="password"
+                          value={newKeyValue}
+                          onChange={(e) => setNewKeyValue(e.target.value)}
+                          placeholder="Paste secret key..."
+                          autoComplete="off"
                           className="saas-input text-xs font-mono"
                         />
                       </div>
-                    )}
 
-                    <button
-                      type="submit"
-                      disabled={savingAiConfig}
-                      className="w-full py-2 px-4 text-xs font-medium text-white bg-neutral-950 rounded-lg hover:bg-neutral-800 disabled:opacity-50 transition-colors"
-                    >
-                      {savingAiConfig ? 'Applying...' : 'Apply Provider & Model'}
-                    </button>
-                  </form>
-                </div>
-
-                {/* Active Key Rotation Pool */}
-                <div className="lg:col-span-7 bg-white border border-black/[0.07] rounded-xl overflow-hidden">
-                  <div className="px-6 py-4 border-b border-black/[0.06] flex flex-wrap items-center justify-between gap-3">
-                    <h2 className="font-display text-sm font-semibold text-neutral-950">
-                      Key Rotation Pool
-                    </h2>
-                    <div className="flex items-center gap-3">
-                      <div className="inline-flex items-center p-0.5 bg-neutral-100 rounded-lg">
-                        {(
-                          [
-                            ['round_robin', 'Round-Robin'],
-                            ['least_used', 'Least-Used'],
-                            ['failover', 'Failover'],
-                          ] as const
-                        ).map(([mode, label]) => (
-                          <button
-                            key={mode}
-                            type="button"
-                            onClick={() => void handleChangeStrategy(mode)}
-                            className={`px-2.5 py-1 text-[11px] font-medium rounded-md transition-colors whitespace-nowrap ${
-                              agentStatus?.keyRotation.strategy === mode
-                                ? 'bg-white text-neutral-950 shadow-2xs'
-                                : 'text-neutral-500 hover:text-neutral-950'
-                            }`}
-                          >
-                            {label}
-                          </button>
-                        ))}
-                      </div>
                       <button
-                        type="button"
-                        onClick={() => void handleResetCooldowns()}
-                        className="text-xs font-medium text-neutral-500 hover:text-neutral-950"
+                        type="submit"
+                        disabled={addingKey}
+                        className="w-full inline-flex items-center justify-center gap-1.5 py-2 px-4 text-xs font-medium text-white bg-neutral-950 rounded-lg hover:bg-neutral-800 disabled:opacity-50 transition-colors"
                       >
-                        Reset
+                        <Plus className="w-3.5 h-3.5" />
+                        <span>{addingKey ? 'Adding...' : 'Add API Key'}</span>
                       </button>
-                    </div>
+
+                      {pingResult && (
+                        <p className="text-xs font-mono bg-neutral-50 border border-black/[0.06] rounded-lg px-3 py-2 text-neutral-800">
+                          {pingResult}
+                        </p>
+                      )}
+                    </form>
+
+                    {/* Global Provider & Model */}
+                    <form
+                      onSubmit={handleApplyAiProviderConfig}
+                      className="bg-white border border-black/[0.07] rounded-xl p-6 space-y-4"
+                    >
+                      <h2 className="font-display text-sm font-semibold text-neutral-950">
+                        Default AI Provider & Model
+                      </h2>
+
+                      <div className="grid grid-cols-3 gap-2">
+                        {(agentStatus?.keyRotation.providers || []).map((p) => {
+                          const selected = settings.aiProvider === p.id;
+                          return (
+                            <button
+                              key={p.id}
+                              type="button"
+                              onClick={() => handleSelectProvider(p.id)}
+                              className={`text-left px-3 py-2 rounded-lg border text-xs transition-colors ${
+                                selected
+                                  ? 'bg-neutral-950 border-neutral-950 text-white'
+                                  : 'bg-white border-black/[0.08] text-neutral-700 hover:bg-neutral-50'
+                              }`}
+                            >
+                              <div className="font-medium truncate">
+                                {p.id === 'openai_compatible' ? 'OpenAI' : p.label.split(' ')[0]}
+                              </div>
+                              <div
+                                className={`font-mono text-[10px] mt-0.5 ${
+                                  selected ? 'text-neutral-300' : 'text-neutral-400'
+                                }`}
+                              >
+                                {p.configuredKeys} key{p.configuredKeys === 1 ? '' : 's'}
+                              </div>
+                            </button>
+                          );
+                        })}
+                      </div>
+
+                      <div>
+                        <label className="block text-[11px] font-medium text-neutral-600 mb-1">
+                          Preset Model
+                        </label>
+                        <select
+                          value={
+                            (
+                              agentStatus?.keyRotation.providers.find((p) => p.id === settings.aiProvider)
+                                ?.presetModels || []
+                            ).includes(settings.aiModel)
+                              ? settings.aiModel
+                              : '__custom__'
+                          }
+                          onChange={(e) => {
+                            if (e.target.value !== '__custom__') {
+                              setSettings((prev) => ({ ...prev, aiModel: e.target.value }));
+                            }
+                          }}
+                          className="saas-input text-xs font-mono"
+                        >
+                          {(
+                            agentStatus?.keyRotation.providers.find((p) => p.id === settings.aiProvider)
+                              ?.presetModels || []
+                          ).map((m) => (
+                            <option key={m} value={m}>
+                              {m}
+                            </option>
+                          ))}
+                          <option value="__custom__">Custom Model...</option>
+                        </select>
+                      </div>
+
+                      <div>
+                        <label className="block text-[11px] font-medium text-neutral-600 mb-1">
+                          Model ID
+                        </label>
+                        <input
+                          type="text"
+                          value={settings.aiModel}
+                          onChange={(e) => setSettings((prev) => ({ ...prev, aiModel: e.target.value }))}
+                          className="saas-input text-xs font-mono"
+                        />
+                      </div>
+
+                      {settings.aiProvider === 'openai_compatible' && (
+                        <div>
+                          <label className="block text-[11px] font-medium text-neutral-600 mb-1">
+                            Base URL
+                          </label>
+                          <input
+                            type="url"
+                            value={settings.aiBaseUrl}
+                            onChange={(e) => setSettings((prev) => ({ ...prev, aiBaseUrl: e.target.value }))}
+                            placeholder="https://openrouter.ai/api/v1"
+                            className="saas-input text-xs font-mono"
+                          />
+                        </div>
+                      )}
+
+                      <button
+                        type="submit"
+                        disabled={savingAiConfig}
+                        className="w-full py-2 px-4 text-xs font-medium text-white bg-neutral-950 rounded-lg hover:bg-neutral-800 disabled:opacity-50 transition-colors"
+                      >
+                        {savingAiConfig ? 'Applying...' : 'Apply Provider & Model'}
+                      </button>
+                    </form>
                   </div>
 
-                  <div className="overflow-x-auto">
-                    <table className="w-full text-left border-collapse text-xs">
-                      <thead>
-                        <tr className="border-b border-black/[0.06] text-neutral-400 font-medium">
-                          <th className="py-2.5 px-5">Slot</th>
-                          <th className="py-2.5 px-4">Key Hint</th>
-                          <th className="py-2.5 px-4">Status</th>
-                          <th className="py-2.5 px-4 text-right">Req / Err</th>
-                          <th className="py-2.5 px-5 text-right">Action</th>
-                        </tr>
-                      </thead>
-                      <tbody className="divide-y divide-black/[0.05]">
-                        {(agentStatus?.keyRotation.slots || []).map((slot) => (
-                          <tr key={slot.slotId} className="hover:bg-neutral-50/60 transition-colors">
-                            <td className="py-3 px-5 font-mono font-medium text-neutral-900">
-                              <div>{slot.slotId}</div>
-                              <div className="text-[10px] text-neutral-400 uppercase">{slot.provider}</div>
-                            </td>
-                            <td className="py-3 px-4 font-mono text-neutral-600">
-                              <div>{slot.envVarName}</div>
-                              <div className="text-[11px] text-neutral-400">{slot.keyHint}</div>
-                            </td>
-                            <td className="py-3 px-4 font-medium">
-                              <span
-                                className={
-                                  slot.status === 'active'
-                                    ? 'text-emerald-700'
-                                    : slot.status === 'cooldown'
-                                      ? 'text-amber-700'
-                                      : 'text-neutral-400'
-                                }
-                              >
-                                {slot.status === 'cooldown'
-                                  ? `Cooldown (${slot.cooldownRemainingSec}s)`
-                                  : slot.status}
-                              </span>
-                            </td>
-                            <td className="py-3 px-4 text-right font-mono tabular-nums text-neutral-700">
-                              {slot.requestsHandled} / {slot.errorCount}
-                            </td>
-                            <td className="py-3 px-5 text-right whitespace-nowrap">
-                              <div className="inline-flex items-center gap-3">
-                                <button
-                                  type="button"
-                                  onClick={() => void handleToggleSlot(slot.slotId, slot.status !== 'disabled')}
-                                  className="font-medium text-neutral-600 hover:text-neutral-950"
+                  {/* Active Key Rotation Pool */}
+                  <div className="lg:col-span-7 bg-white border border-black/[0.07] rounded-xl overflow-hidden">
+                    <div className="px-6 py-4 border-b border-black/[0.06] flex flex-wrap items-center justify-between gap-3">
+                      <h2 className="font-display text-sm font-semibold text-neutral-950">
+                        Key Rotation Pool
+                      </h2>
+                      <div className="flex items-center gap-3">
+                        <div className="inline-flex items-center p-0.5 bg-neutral-100 rounded-lg">
+                          {(
+                            [
+                              ['round_robin', 'Round-Robin'],
+                              ['least_used', 'Least-Used'],
+                              ['failover', 'Failover'],
+                            ] as const
+                          ).map(([mode, label]) => (
+                            <button
+                              key={mode}
+                              type="button"
+                              onClick={() => void handleChangeStrategy(mode)}
+                              className={`px-2.5 py-1 text-[11px] font-medium rounded-md transition-colors whitespace-nowrap ${
+                                agentStatus?.keyRotation.strategy === mode
+                                  ? 'bg-white text-neutral-950 shadow-2xs'
+                                  : 'text-neutral-500 hover:text-neutral-950'
+                              }`}
+                            >
+                              {label}
+                            </button>
+                          ))}
+                        </div>
+                        <button
+                          type="button"
+                          onClick={() => void handleResetCooldowns()}
+                          className="text-xs font-medium text-neutral-500 hover:text-neutral-950"
+                        >
+                          Reset
+                        </button>
+                      </div>
+                    </div>
+
+                    <div className="overflow-x-auto">
+                      <table className="w-full text-left border-collapse text-xs">
+                        <thead>
+                          <tr className="border-b border-black/[0.06] text-neutral-400 font-medium">
+                            <th className="py-2.5 px-5">Slot</th>
+                            <th className="py-2.5 px-4">Key Hint</th>
+                            <th className="py-2.5 px-4">Status</th>
+                            <th className="py-2.5 px-4 text-right">Req / Err</th>
+                            <th className="py-2.5 px-5 text-right">Action</th>
+                          </tr>
+                        </thead>
+                        <tbody className="divide-y divide-black/[0.05]">
+                          {(agentStatus?.keyRotation.slots || []).map((slot) => (
+                            <tr key={slot.slotId} className="hover:bg-neutral-50/60 transition-colors">
+                              <td className="py-3 px-5 font-mono font-medium text-neutral-900">
+                                <div>{slot.slotId}</div>
+                                <div className="text-[10px] text-neutral-400 uppercase">{slot.provider}</div>
+                              </td>
+                              <td className="py-3 px-4 font-mono text-neutral-600">
+                                <div>{slot.envVarName}</div>
+                                <div className="text-[11px] text-neutral-400">{slot.keyHint}</div>
+                              </td>
+                              <td className="py-3 px-4 font-medium">
+                                <span
+                                  className={
+                                    slot.status === 'active'
+                                      ? 'text-emerald-700'
+                                      : slot.status === 'cooldown'
+                                        ? 'text-amber-700'
+                                        : 'text-neutral-400'
+                                  }
                                 >
-                                  {slot.status === 'disabled' ? 'Enable' : 'Disable'}
-                                </button>
-                                {slot.source === 'admin' && (
+                                  {slot.status === 'cooldown'
+                                    ? `Cooldown (${slot.cooldownRemainingSec}s)`
+                                    : slot.status}
+                                </span>
+                              </td>
+                              <td className="py-3 px-4 text-right font-mono tabular-nums text-neutral-700">
+                                {slot.requestsHandled} / {slot.errorCount}
+                              </td>
+                              <td className="py-3 px-5 text-right whitespace-nowrap">
+                                <div className="inline-flex items-center gap-3">
                                   <button
                                     type="button"
-                                    onClick={() => void handleDeleteRuntimeKey(slot.slotId)}
-                                    className="font-medium text-neutral-400 hover:text-red-600"
+                                    onClick={() => void handleToggleSlot(slot.slotId, slot.status !== 'disabled')}
+                                    className="font-medium text-neutral-600 hover:text-neutral-950"
                                   >
-                                    Delete
+                                    {slot.status === 'disabled' ? 'Enable' : 'Disable'}
                                   </button>
-                                )}
-                              </div>
-                            </td>
-                          </tr>
-                        ))}
-                        {(agentStatus?.keyRotation.slots || []).length === 0 && (
-                          <tr>
-                            <td colSpan={5} className="py-8 text-center text-neutral-500">
-                              No API keys configured yet. Add one on the left.
-                            </td>
-                          </tr>
-                        )}
-                      </tbody>
-                    </table>
+                                  {slot.source === 'admin' && (
+                                    <button
+                                      type="button"
+                                      onClick={() => void handleDeleteRuntimeKey(slot.slotId)}
+                                      className="font-medium text-neutral-400 hover:text-red-600"
+                                    >
+                                      Delete
+                                    </button>
+                                  )}
+                                </div>
+                              </td>
+                            </tr>
+                          ))}
+                          {(agentStatus?.keyRotation.slots || []).length === 0 && (
+                            <tr>
+                              <td colSpan={5} className="py-8 text-center text-neutral-500">
+                                No API keys configured yet. Add one on the left.
+                              </td>
+                            </tr>
+                          )}
+                        </tbody>
+                      </table>
+                    </div>
                   </div>
                 </div>
               </div>
@@ -1280,11 +1597,13 @@ export const SuperAdminPanel: React.FC<SuperAdminPanelProps> = ({ user, onNaviga
                 {(agentStatus?.agentConfigs || []).map((agent) => {
                   const isEditing = editingAgentId === agent.id && agentDraft !== null;
                   const busy = savingAgentId === agent.id;
+                  const testing = testingAgentId === agent.id;
                   const activeEditProvider =
                     (agentDraft?.providerOverride || agentStatus?.keyRotation.provider || 'groq') as AIProvider;
                   const presetList =
                     agentStatus?.keyRotation.providers.find((p) => p.id === activeEditProvider)
                       ?.presetModels || [];
+                  const testOut = agentTestResults[agent.id];
 
                   return (
                     <div key={agent.id} className="px-6 py-4 space-y-3">
@@ -1304,9 +1623,33 @@ export const SuperAdminPanel: React.FC<SuperAdminPanelProps> = ({ user, onNaviga
                             )}
                           </div>
                           <p className="text-xs text-neutral-500 mt-0.5">{agent.description}</p>
+                          <div className="mt-1.5 flex flex-wrap items-center gap-x-3 gap-y-1 text-[11px] font-mono text-neutral-400">
+                            <span>
+                              {agent.resolvedProvider} · {agent.resolvedModel}
+                            </span>
+                            <span>·</span>
+                            <span>temp {agent.temperature.toFixed(2)}</span>
+                            <span>·</span>
+                            <span className="tabular-nums">
+                              {agent.calls || 0} calls / {agent.errors || 0} err
+                            </span>
+                          </div>
+                          {agent.lastError && (
+                            <p className="mt-1 text-[11px] text-red-600 font-mono truncate">
+                              Last error: {agent.lastError}
+                            </p>
+                          )}
                         </div>
 
-                        <div className="flex items-center gap-2.5 shrink-0 text-xs">
+                        <div className="flex items-center gap-2 shrink-0 text-xs">
+                          <button
+                            type="button"
+                            disabled={testing || !agent.enabled}
+                            onClick={() => void handleTestSingleAgent(agent)}
+                            className="px-3 py-1.5 rounded-lg border border-black/[0.08] text-neutral-700 hover:bg-neutral-50 disabled:opacity-45 font-medium transition-colors"
+                          >
+                            {testing ? 'Testing...' : 'Test'}
+                          </button>
                           <button
                             type="button"
                             disabled={busy}
@@ -1328,6 +1671,18 @@ export const SuperAdminPanel: React.FC<SuperAdminPanelProps> = ({ user, onNaviga
                           </button>
                         </div>
                       </div>
+
+                      {testOut && (
+                        <p
+                          className={`text-xs font-mono rounded-lg px-3 py-2 border ${
+                            testOut.startsWith('Failed')
+                              ? 'bg-red-50/70 border-red-200/80 text-red-700'
+                              : 'bg-neutral-50 border-black/[0.06] text-neutral-700'
+                          }`}
+                        >
+                          {testOut}
+                        </p>
+                      )}
 
                       {isEditing && agentDraft && (
                         <div className="rounded-lg border border-black/[0.07] bg-neutral-50/70 p-4 space-y-3">
@@ -1465,44 +1820,168 @@ export const SuperAdminPanel: React.FC<SuperAdminPanelProps> = ({ user, onNaviga
               </div>
             )}
 
-            {/* TAB 4: JOBS & POLICIES */}
+            {/* TAB 4: JOBS, ARCHIVED HISTORIES & POLICIES */}
             {activeTab === 'platform' && (
               <div className="grid grid-cols-1 lg:grid-cols-12 gap-6 items-start">
-                <div className="lg:col-span-7 bg-white border border-black/[0.07] rounded-xl overflow-hidden">
-                  <div className="px-6 py-4 border-b border-black/[0.06] flex items-center justify-between">
-                    <h2 className="font-display text-sm font-semibold text-neutral-950">
-                      Platform Jobs
-                    </h2>
-                    <span className="font-mono text-xs text-neutral-400 tabular-nums">
-                      {allJobs.length}
-                    </span>
-                  </div>
-                  <div className="divide-y divide-black/[0.05] text-xs">
-                    {allJobs.slice(0, 25).map((job) => (
-                      <div
-                        key={job.id}
-                        className="group px-6 py-3.5 flex items-center justify-between gap-4 hover:bg-neutral-50/70 transition-colors"
-                      >
-                        <div className="min-w-0">
-                          <p className="font-medium text-neutral-950 text-[13px] truncate">{job.title}</p>
-                          <p className="text-neutral-500 truncate mt-0.5">
-                            {job.companyName} · {job.status}
-                          </p>
-                        </div>
-                        {job.status !== 'purged' && (
-                          <button
-                            type="button"
-                            onClick={() => void handleAdminPurgeJob(job)}
-                            className="inline-flex items-center gap-1 font-medium text-neutral-400 group-hover:text-red-600 transition-colors shrink-0"
-                          >
-                            <Trash2 className="w-3.5 h-3.5" />
-                            <span>Force Purge</span>
-                          </button>
-                        )}
+                <div className="lg:col-span-7 space-y-6">
+                  {/* Platform Jobs */}
+                  <div className="bg-white border border-black/[0.07] rounded-xl overflow-hidden">
+                    <div className="px-6 py-4 border-b border-black/[0.06] flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+                      <div className="flex items-center gap-2">
+                        <h2 className="font-display text-sm font-semibold text-neutral-950">
+                          Platform Jobs
+                        </h2>
+                        <span className="font-mono text-xs text-neutral-400 tabular-nums">
+                          {filteredJobs.length}
+                        </span>
                       </div>
-                    ))}
-                    {allJobs.length === 0 && (
-                      <p className="p-8 text-neutral-500 text-center">No jobs published yet.</p>
+                      <div className="flex items-center gap-2">
+                        <input
+                          type="text"
+                          value={jobSearch}
+                          onChange={(e) => setJobSearch(e.target.value)}
+                          placeholder="Search jobs..."
+                          className="saas-input py-1 px-2.5 text-xs w-36 sm:w-44"
+                        />
+                        <select
+                          value={jobStatusFilter}
+                          onChange={(e) =>
+                            setJobStatusFilter(
+                              e.target.value as 'all' | 'published' | 'completed' | 'purged' | 'draft'
+                            )
+                          }
+                          className="saas-input py-1 px-2 text-xs w-28"
+                        >
+                          <option value="all">All Status</option>
+                          <option value="published">Published</option>
+                          <option value="completed">24h Purge</option>
+                          <option value="purged">Purged</option>
+                          <option value="draft">Draft</option>
+                        </select>
+                      </div>
+                    </div>
+                    <div className="divide-y divide-black/[0.05] text-xs">
+                      {filteredJobs.slice(0, 40).map((job) => {
+                        const busy = busyJobId === job.id;
+                        return (
+                          <div
+                            key={job.id}
+                            className="px-6 py-3.5 flex flex-col sm:flex-row sm:items-center justify-between gap-3 hover:bg-neutral-50/70 transition-colors"
+                          >
+                            <div className="min-w-0">
+                              <p className="font-medium text-neutral-950 text-[13px] truncate">{job.title}</p>
+                              <p className="text-neutral-500 truncate mt-0.5">
+                                {job.companyName} ·{' '}
+                                <span
+                                  className={
+                                    job.status === 'published'
+                                      ? 'text-emerald-700 font-medium'
+                                      : job.status === 'completed'
+                                        ? 'text-amber-700 font-medium'
+                                        : 'text-neutral-500'
+                                  }
+                                >
+                                  {job.status}
+                                </span>
+                              </p>
+                            </div>
+                            <div className="flex items-center gap-3 shrink-0">
+                              {job.status === 'published' && (
+                                <button
+                                  type="button"
+                                  onClick={() => onNavigate(`/apply/${job.id}`)}
+                                  className="inline-flex items-center gap-1 text-neutral-600 hover:text-neutral-950"
+                                >
+                                  <ExternalLink className="w-3 h-3" />
+                                  <span>View</span>
+                                </button>
+                              )}
+                              {job.status !== 'purged' && (
+                                <button
+                                  type="button"
+                                  disabled={busy}
+                                  onClick={() => void handleToggleJobPublish(job)}
+                                  className="text-neutral-600 hover:text-neutral-950 disabled:opacity-50"
+                                >
+                                  {job.status === 'published' ? 'Unpublish' : 'Publish'}
+                                </button>
+                              )}
+                              {job.status !== 'purged' ? (
+                                <button
+                                  type="button"
+                                  disabled={busy}
+                                  onClick={() => void handleAdminPurgeJob(job)}
+                                  className="inline-flex items-center gap-1 font-medium text-neutral-500 hover:text-red-600 disabled:opacity-50"
+                                >
+                                  <Trash2 className="w-3.5 h-3.5" />
+                                  <span>Force Purge</span>
+                                </button>
+                              ) : (
+                                <button
+                                  type="button"
+                                  disabled={busy}
+                                  onClick={() => void handleAdminDeleteJob(job)}
+                                  className="font-medium text-neutral-400 hover:text-red-600 disabled:opacity-50"
+                                >
+                                  Delete
+                                </button>
+                              )}
+                            </div>
+                          </div>
+                        );
+                      })}
+                      {filteredJobs.length === 0 && (
+                        <p className="p-8 text-neutral-500 text-center">No matching jobs found.</p>
+                      )}
+                    </div>
+                  </div>
+
+                  {/* Archived Hiring Histories */}
+                  <div className="bg-white border border-black/[0.07] rounded-xl overflow-hidden">
+                    <div className="px-6 py-4 border-b border-black/[0.06] flex items-center justify-between">
+                      <h2 className="font-display text-sm font-semibold text-neutral-950">
+                        Archived Hiring Histories
+                      </h2>
+                      <span className="font-mono text-xs text-neutral-400 tabular-nums">
+                        {allHistories.length}
+                      </span>
+                    </div>
+                    {allHistories.length === 0 ? (
+                      <p className="p-8 text-xs text-neutral-500 text-center">
+                        No completed hiring archives yet.
+                      </p>
+                    ) : (
+                      <div className="divide-y divide-black/[0.05] text-xs">
+                        {allHistories.slice(0, 30).map((h) => (
+                          <div
+                            key={h.id}
+                            className="px-6 py-3.5 flex flex-col sm:flex-row sm:items-center justify-between gap-3 hover:bg-neutral-50/70"
+                          >
+                            <div className="min-w-0">
+                              <p className="font-medium text-neutral-950 text-[13px] truncate">
+                                {h.jobTitle} · <span className="text-neutral-500 font-normal">{h.companyName}</span>
+                              </p>
+                              <p className="text-neutral-500 mt-0.5 font-mono tabular-nums">
+                                {h.totalApplicants} CVs · {h.shortlistedCount} shortlisted · {h.invitedTopCount} invited ·{' '}
+                                <span
+                                  className={
+                                    h.retentionStatus === 'purged' ? 'text-emerald-700' : 'text-amber-700'
+                                  }
+                                >
+                                  {h.retentionStatus === 'purged' ? 'Purged' : '24h Timer'}
+                                </span>
+                              </p>
+                            </div>
+                            <button
+                              type="button"
+                              onClick={() => void handleDeleteHistory(h)}
+                              className="text-neutral-400 hover:text-red-600 transition-colors shrink-0 self-start sm:self-center"
+                            >
+                              Remove
+                            </button>
+                          </div>
+                        ))}
+                      </div>
                     )}
                   </div>
                 </div>
@@ -1570,6 +2049,28 @@ export const SuperAdminPanel: React.FC<SuperAdminPanelProps> = ({ user, onNaviga
                     </button>
                   </form>
 
+                  {/* Email & SMTP Status */}
+                  <div className="bg-white border border-black/[0.07] rounded-xl p-6 space-y-2">
+                    <div className="flex items-center justify-between">
+                      <h2 className="font-display text-sm font-semibold text-neutral-950">
+                        Email & SMTP Delivery
+                      </h2>
+                      <span
+                        className={`text-xs font-medium ${
+                          agentStatus?.smtpConfigured ? 'text-emerald-700' : 'text-amber-700'
+                        }`}
+                      >
+                        {agentStatus?.smtpConfigured ? 'Active' : 'Manual Mode'}
+                      </span>
+                    </div>
+                    <p className="text-xs text-neutral-500">
+                      {agentStatus?.smtpConfigured
+                        ? `Direct SMTP configured (${agentStatus.smtpHost || 'SMTP Host'}).`
+                        : 'SMTP env vars not set. Mailer generates ready-to-send email previews.'}
+                    </p>
+                  </div>
+
+                  {/* Python Workers */}
                   <div className="bg-white border border-black/[0.07] rounded-xl overflow-hidden">
                     <div className="px-6 py-4 border-b border-black/[0.06] flex items-center justify-between">
                       <h2 className="font-display text-sm font-semibold text-neutral-950">
@@ -1599,6 +2100,139 @@ export const SuperAdminPanel: React.FC<SuperAdminPanelProps> = ({ user, onNaviga
           </>
         )}
       </main>
+
+      {/* Slide-over User / Company Inspector Drawer */}
+      {inspectedUser && (
+        <div className="fixed inset-0 z-40 flex justify-end">
+          <div
+            className="fixed inset-0 bg-black/20 backdrop-blur-[1px]"
+            onClick={() => setInspectedUser(null)}
+          />
+          <aside className="relative z-10 w-full max-w-md bg-white h-full border-l border-black/[0.08] shadow-xl flex flex-col">
+            <div className="px-6 py-4 border-b border-black/[0.06] flex items-start justify-between gap-4">
+              <div className="min-w-0">
+                <p className="text-[11px] font-medium uppercase tracking-wider text-neutral-400">
+                  Company Account
+                </p>
+                <h3 className="font-display text-base font-semibold text-neutral-950 truncate mt-0.5">
+                  {inspectedUser.companyName || 'Unnamed Company'}
+                </h3>
+                <p className="text-xs text-neutral-500 truncate">{inspectedUser.email}</p>
+              </div>
+              <button
+                type="button"
+                onClick={() => setInspectedUser(null)}
+                className="p-1.5 text-neutral-400 hover:text-neutral-900 rounded-md"
+                aria-label="Close details"
+              >
+                <X className="w-4 h-4" />
+              </button>
+            </div>
+
+            <div className="flex-1 overflow-y-auto p-6 space-y-5 text-xs">
+              <div className="grid grid-cols-2 gap-3 bg-[#FAFAFA] border border-black/[0.06] rounded-xl p-4">
+                <div>
+                  <p className="text-neutral-400">Account Status</p>
+                  <p
+                    className={`font-medium mt-0.5 ${
+                      inspectedUser.status === 'suspended' ? 'text-red-600' : 'text-emerald-700'
+                    }`}
+                  >
+                    {inspectedUser.status === 'suspended' ? 'Suspended' : 'Active'}
+                  </p>
+                </div>
+                <div>
+                  <p className="text-neutral-400">Verification</p>
+                  <p className="font-medium text-neutral-900 mt-0.5">
+                    {inspectedUser.verificationStatus || 'Verified'}
+                  </p>
+                </div>
+                <div>
+                  <p className="text-neutral-400">Jobs Posted</p>
+                  <p className="font-mono font-semibold text-neutral-900 mt-0.5 tabular-nums">
+                    {allJobs.filter((j) => j.companyId === inspectedUser.uid).length}
+                  </p>
+                </div>
+                <div>
+                  <p className="text-neutral-400">Completed Cycles</p>
+                  <p className="font-mono font-semibold text-neutral-900 mt-0.5 tabular-nums">
+                    {allHistories.filter((h) => h.companyId === inspectedUser.uid).length}
+                  </p>
+                </div>
+              </div>
+
+              <div className="space-y-2">
+                <label className="block font-medium text-neutral-600">Company Name</label>
+                <div className="flex gap-2">
+                  <input
+                    type="text"
+                    value={editCompanyName}
+                    onChange={(e) => setEditCompanyName(e.target.value)}
+                    className="saas-input text-xs"
+                  />
+                  <button
+                    type="button"
+                    disabled={busyUserUid === inspectedUser.uid}
+                    onClick={() => void handleSaveInspectedCompanyName()}
+                    className="px-3.5 py-2 rounded-lg bg-neutral-950 text-white font-medium hover:bg-neutral-800 disabled:opacity-50 shrink-0"
+                  >
+                    Save
+                  </button>
+                </div>
+              </div>
+
+              <div className="space-y-2.5 pt-2 border-t border-black/[0.06]">
+                <div className="flex justify-between gap-4">
+                  <span className="text-neutral-400">Recruiter</span>
+                  <span className="text-neutral-800 text-right">
+                    {inspectedUser.displayName} ({inspectedUser.recruiterRole || 'Recruiter'})
+                  </span>
+                </div>
+                <div className="flex justify-between gap-4">
+                  <span className="text-neutral-400">Location</span>
+                  <span className="text-neutral-800 text-right">{inspectedUser.country || '—'}</span>
+                </div>
+                <div className="flex justify-between gap-4">
+                  <span className="text-neutral-400">Industry & Size</span>
+                  <span className="text-neutral-800 text-right">
+                    {inspectedUser.industry || '—'} · {inspectedUser.companySize || '—'}
+                  </span>
+                </div>
+                {inspectedUser.companyWebsite && (
+                  <div className="flex justify-between gap-4">
+                    <span className="text-neutral-400">Website</span>
+                    <a
+                      href={inspectedUser.companyWebsite}
+                      target="_blank"
+                      rel="noopener noreferrer"
+                      className="text-neutral-900 underline truncate"
+                    >
+                      {inspectedUser.companyWebsite}
+                    </a>
+                  </div>
+                )}
+                {inspectedUser.linkedInUrl && (
+                  <div className="flex justify-between gap-4">
+                    <span className="text-neutral-400">LinkedIn</span>
+                    <a
+                      href={inspectedUser.linkedInUrl}
+                      target="_blank"
+                      rel="noopener noreferrer"
+                      className="text-neutral-900 underline truncate"
+                    >
+                      Open Profile
+                    </a>
+                  </div>
+                )}
+                <div className="flex justify-between gap-4">
+                  <span className="text-neutral-400">UID</span>
+                  <span className="font-mono text-[11px] text-neutral-500">{inspectedUser.uid}</span>
+                </div>
+              </div>
+            </div>
+          </aside>
+        </div>
+      )}
     </div>
   );
 };

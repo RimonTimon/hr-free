@@ -389,10 +389,16 @@ export interface AdminAgentConfig {
   enabled: boolean;
   providerOverride: AIProvider | '';
   modelOverride: string;
+  resolvedProvider: AIProvider;
+  resolvedModel: string;
   temperature: number;
   systemInstruction: string;
   defaultInstruction: string;
   isCustomized: boolean;
+  calls: number;
+  errors: number;
+  lastRunAt: string | null;
+  lastError: string | null;
 }
 
 export interface AdminAgentStatusResponse {
@@ -424,6 +430,7 @@ export interface AdminAgentStatusResponse {
     }>;
   };
   smtpConfigured: boolean;
+  smtpHost?: string;
 }
 
 export async function apiGetAdminAgentStatus() {
@@ -496,6 +503,24 @@ export async function apiUpdateAgentConfig(
   return parseResponse<{
     agentConfig: AdminAgentConfig;
     agentConfigs: AdminAgentConfig[];
+  }>(res);
+}
+
+export async function apiTestSingleAgent(agentId: AgentId) {
+  const headers = await getAuthHeaders();
+  const res = await fetch(apiUrl(`/api/admin/agents/${encodeURIComponent(agentId)}/test`), {
+    method: 'POST',
+    headers,
+  });
+  return parseResponse<{
+    ok: boolean;
+    reply: string;
+    usedSlotId: string;
+    usedProvider: AIProvider;
+    usedModel: string;
+    latencyMs: number;
+    agentConfigs: AdminAgentConfig[];
+    keyRotation: AdminAgentStatusResponse['keyRotation'];
   }>(res);
 }
 

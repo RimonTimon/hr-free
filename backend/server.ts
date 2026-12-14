@@ -1704,6 +1704,7 @@ app.post('/api/agents/plan-retention', requireActiveCompanyAuth, async (req, res
 app.get('/api/admin/agent-status', requireSuperAdmin, async (_req, res) => {
   try {
     const pythonHealth = await runPythonAgent<{ ok: boolean; runtime: string; agents: string[] }>('health');
+    const smtpConfigured = Boolean(process.env.SMTP_HOST && process.env.SMTP_USER && process.env.SMTP_PASS);
     res.json({
       pythonRuntime: pythonHealth.runtime,
       pythonOk: pythonHealth.ok,
@@ -1711,7 +1712,8 @@ app.get('/api/admin/agent-status', requireSuperAdmin, async (_req, res) => {
       agentTelemetry: getPythonAgentTelemetry(),
       agentConfigs: geminiRotator.getAgentConfigs(),
       keyRotation: geminiRotator.getPublicStatus(),
-      smtpConfigured: Boolean(process.env.SMTP_HOST && process.env.SMTP_USER && process.env.SMTP_PASS),
+      smtpConfigured,
+      smtpHost: smtpConfigured ? (process.env.SMTP_HOST || '').trim() : '',
     });
   } catch (err) {
     res.status(500).json({ error: sanitizeServerError(err, 'Failed to read agent status') });
@@ -1783,6 +1785,46 @@ app.post('/api/admin/agents/:agentId', requireSuperAdmin, (req, res) => {
     });
   } catch (err) {
     res.status(400).json({ error: sanitizeServerError(err, 'Failed to update AI agent configuration') });
+  }
+});
+
+app.post('/api/admin/agents/:agentId/test', requireSuperAdmin, async (req, res) => {
+  try {
+    const agentId = String(req.params.agentId || '') as import('./geminiRotator.ts').AgentId;
+    const validIds = new Set([
+      'job_post',
+      'cv_extract',
+      'cv_screening',
+      'interview_design',
+      'interview_followup',
+      'interview_eval',
+    ]);
+    if (!validIds.has(agentId)) {
+      res.status(400).json({ error: 'Unknown AI agent ID.' });
+      return;
+    }
+    const start = Date.now();
+    const { response, usedSlotId, usedProvider, usedModel } = await geminiRotator.generateForAgent(
+      agentId,
+      {
+        contents: 'Reply with a short 5-word health confirmation confirming your role.',
+      }
+    );
+    res.json({
+      ok: true,
+      reply: (response.text || '').trim().slice(0, 120),
+      usedSlotId,
+      usedProvider,
+      usedModel,
+      latencyMs: Date.now() - start,
+      agentConfigs: geminiRotator.getAgentConfigs(),
+      keyRotation: geminiRotator.getPublicStatus(),
+    });
+  } catch (err) {
+    res.status(500).json({
+      error: sanitizeServerError(err, 'Agent test failed'),
+      agentConfigs: geminiRotator.getAgentConfigs(),
+    });
   }
 });
 
