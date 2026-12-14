@@ -1,0 +1,32 @@
+services:
+  - type: web
+    name: hireme-app
+    runtime: docker
+    dockerfilePath: ./Dockerfile
+    plan: free
+    healthCheckPath: /api/health
+    envVars:
+      - key: NODE_ENV
+        value: production
+      - key: GEMINI_MODEL
+        value: gemini-2.5-flash
+      - key: FIREBASE_PROJECT_ID
+        value: lithe-arbor-fc62s
+      - key: FIREBASE_DATABASE_ID
+        value: ai-studio-c4d47a92-960c-4f8e-883f-7122a832c0a0
+      - key: GEMINI_API_KEY
+        sync: false
+      - key: GEMINI_API_KEY_2
+        sync: false
+      - key: SUPER_ADMIN_EMAIL
+        sync: false
+      - key: SMTP_HOST
+        sync: false
+      - key: SMTP_PORT
+        value: "587"
+      - key: SMTP_USER
+        sync: false
+      - key: SMTP_PASS
+        sync: false
+      - key: SMTP_FROM
+        sync: false

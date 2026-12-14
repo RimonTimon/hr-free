@@ -60,12 +60,12 @@ export async function runPythonAgent<T = Record<string, unknown>>(
     throw new Error(`Disallowed Python agent action: ${action}`);
   }
 
-  const scriptPath = path.resolve(process.cwd(), 'python_agents', 'runner.py');
+  const scriptPath = path.resolve(import.meta.dirname, 'python_agents', 'runner.py');
   const agentKey = mapActionToAgent(action);
 
   return new Promise<T>((resolve, reject) => {
     const child = spawn('python3', [scriptPath, action], {
-      cwd: process.cwd(),
+      cwd: import.meta.dirname,
       shell: false,
       stdio: ['pipe', 'pipe', 'pipe'],
     });

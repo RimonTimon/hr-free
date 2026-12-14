@@ -1,5 +1,11 @@
 import { auth } from './firebase';
 
+const API_BASE = ((import.meta.env.VITE_API_BASE_URL as string | undefined) || '').replace(/\/+$/, '');
+
+function apiUrl(path: string): string {
+  return `${API_BASE}${path}`;
+}
+
 async function getAuthHeaders(): Promise<Record<string, string>> {
   const user = auth.currentUser;
   if (!user) {
@@ -32,7 +38,7 @@ export async function apiVerifyCompanyOnboarding(payload: {
   turnstileToken?: string;
 }) {
   const headers = await getAuthHeaders();
-  const res = await fetch('/api/onboarding/verify-company', {
+  const res = await fetch(apiUrl('/api/onboarding/verify-company'), {
     method: 'POST',
     headers,
     body: JSON.stringify(payload),
@@ -67,7 +73,7 @@ export async function apiGenerateJobPost(payload: {
   applyUrl?: string;
 }) {
   const headers = await getAuthHeaders();
-  const res = await fetch('/api/agents/generate-job', {
+  const res = await fetch(apiUrl('/api/agents/generate-job'), {
     method: 'POST',
     headers,
     body: JSON.stringify(payload),
@@ -90,7 +96,7 @@ export async function apiExtractCv(file: File | null, rawText: string) {
   if (rawText.trim()) {
     form.append('rawText', rawText.trim());
   }
-  const res = await fetch('/api/agents/extract-cv', {
+  const res = await fetch(apiUrl('/api/agents/extract-cv'), {
     method: 'POST',
     body: form,
   });
@@ -134,7 +140,7 @@ export async function apiScreenCandidates(payload: {
   shortlistThreshold?: number;
 }) {
   const headers = await getAuthHeaders();
-  const res = await fetch('/api/agents/screen-candidates', {
+  const res = await fetch(apiUrl('/api/agents/screen-candidates'), {
     method: 'POST',
     headers,
     body: JSON.stringify(payload),
@@ -164,7 +170,7 @@ export async function apiGenerateInterview(payload: {
   language?: 'en' | 'bn';
 }) {
   const headers = await getAuthHeaders();
-  const res = await fetch('/api/agents/generate-interview', {
+  const res = await fetch(apiUrl('/api/agents/generate-interview'), {
     method: 'POST',
     headers,
     body: JSON.stringify(payload),
@@ -198,7 +204,7 @@ export async function apiFollowupQuestion(payload: {
   turnIndex: number;
   language?: 'en' | 'bn';
 }) {
-  const res = await fetch('/api/agents/followup-question', {
+  const res = await fetch(apiUrl('/api/agents/followup-question'), {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify(payload),
@@ -222,7 +228,7 @@ export async function apiEvaluateInterview(payload: {
   responsibilities?: string[];
 }) {
   const headers = await getAuthHeaders();
-  const res = await fetch('/api/agents/evaluate-interview', {
+  const res = await fetch(apiUrl('/api/agents/evaluate-interview'), {
     method: 'POST',
     headers,
     body: JSON.stringify(payload),
@@ -265,7 +271,7 @@ export async function apiSendTopInvites(payload: {
   recipients: Array<{ id: string; fullName: string; email: string }>;
 }) {
   const headers = await getAuthHeaders();
-  const res = await fetch('/api/agents/send-invites', {
+  const res = await fetch(apiUrl('/api/agents/send-invites'), {
     method: 'POST',
     headers,
     body: JSON.stringify(payload),
@@ -285,7 +291,7 @@ export async function apiSendMockInvites(payload: {
   recipients: Array<{ id: string; fullName: string; email: string; interviewUrl: string }>;
 }) {
   const headers = await getAuthHeaders();
-  const res = await fetch('/api/agents/send-mock-invites', {
+  const res = await fetch(apiUrl('/api/agents/send-mock-invites'), {
     method: 'POST',
     headers,
     body: JSON.stringify(payload),
@@ -312,7 +318,7 @@ export async function apiSendCandidateFeedback(payload: {
   }>;
 }) {
   const headers = await getAuthHeaders();
-  const res = await fetch('/api/agents/send-feedback', {
+  const res = await fetch(apiUrl('/api/agents/send-feedback'), {
     method: 'POST',
     headers,
     body: JSON.stringify(payload),
@@ -331,7 +337,7 @@ export async function apiPlanRetention(payload: {
   retentionHours: number;
 }) {
   const headers = await getAuthHeaders();
-  const res = await fetch('/api/agents/plan-retention', {
+  const res = await fetch(apiUrl('/api/agents/plan-retention'), {
     method: 'POST',
     headers,
     body: JSON.stringify(payload),
@@ -383,7 +389,7 @@ export interface AdminAgentStatusResponse {
 
 export async function apiGetAdminAgentStatus() {
   const headers = await getAuthHeaders();
-  const res = await fetch('/api/admin/agent-status', { headers });
+  const res = await fetch(apiUrl('/api/admin/agent-status'), { headers });
   return parseResponse<AdminAgentStatusResponse>(res);
 }
 
@@ -394,7 +400,7 @@ export async function apiUpdateRotationStrategy(payload: {
   resetCooldowns?: boolean;
 }) {
   const headers = await getAuthHeaders();
-  const res = await fetch('/api/admin/rotation-strategy', {
+  const res = await fetch(apiUrl('/api/admin/rotation-strategy'), {
     method: 'POST',
     headers,
     body: JSON.stringify(payload),
@@ -404,7 +410,7 @@ export async function apiUpdateRotationStrategy(payload: {
 
 export async function apiTestRotationPing() {
   const headers = await getAuthHeaders();
-  const res = await fetch('/api/admin/test-rotation', {
+  const res = await fetch(apiUrl('/api/admin/test-rotation'), {
     method: 'POST',
     headers,
   });

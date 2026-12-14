@@ -34,18 +34,35 @@ const suspendedStatusCache = new Map<string, { suspended: boolean; expiresAt: nu
 
 function getFirebaseMeta(): { projectId: string; databaseId: string } {
   if (cachedFirebaseMeta) return cachedFirebaseMeta;
-  const configPath = path.resolve(process.cwd(), 'firebase-applet-config.json');
-  const raw = fs.readFileSync(configPath, 'utf8');
-  const parsed = JSON.parse(raw) as { projectId?: string; firestoreDatabaseId?: string };
-  if (!parsed.projectId) {
-    throw new Error('Missing projectId in firebase-applet-config.json');
+  const candidates = [
+    path.resolve(import.meta.dirname, 'firebase-applet-config.json'),
+    path.resolve(process.cwd(), 'firebase-applet-config.json'),
+    path.resolve(import.meta.dirname, '..', 'firebase-applet-config.json'),
+  ];
+  for (const configPath of candidates) {
+    if (fs.existsSync(configPath)) {
+      const raw = fs.readFileSync(configPath, 'utf8');
+      const parsed = JSON.parse(raw) as { projectId?: string; firestoreDatabaseId?: string };
+      if (parsed.projectId) {
+        cachedProjectId = parsed.projectId;
+        cachedFirebaseMeta = {
+          projectId: parsed.projectId,
+          databaseId: parsed.firestoreDatabaseId || '(default)',
+        };
+        return cachedFirebaseMeta;
+      }
+    }
   }
-  cachedProjectId = parsed.projectId;
-  cachedFirebaseMeta = {
-    projectId: parsed.projectId,
-    databaseId: parsed.firestoreDatabaseId || '(default)',
-  };
-  return cachedFirebaseMeta;
+  const envProjectId = (process.env.FIREBASE_PROJECT_ID || '').trim();
+  if (envProjectId) {
+    cachedProjectId = envProjectId;
+    cachedFirebaseMeta = {
+      projectId: envProjectId,
+      databaseId: (process.env.FIREBASE_DATABASE_ID || '(default)').trim(),
+    };
+    return cachedFirebaseMeta;
+  }
+  throw new Error('Missing firebase-applet-config.json or FIREBASE_PROJECT_ID');
 }
 
 function getFirebaseProjectId(): string {
