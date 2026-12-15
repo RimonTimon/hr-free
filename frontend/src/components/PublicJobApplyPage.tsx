@@ -14,20 +14,32 @@ const applyCopy: Record<
   LanguageCode,
   {
     home: string;
+    portalLabel: string;
+    loadingRole: string;
+    unavailableTitle: string;
+    returnHome: string;
     applyHeading: string;
     pasteText: string;
     hideText: string;
     dropHint: string;
+    dropSub: string;
     parsing: string;
     removeFile: string;
     autoFill: string;
+    pastePlaceholder: string;
     fullName: string;
+    fullNamePlaceholder: string;
     email: string;
     phone: string;
+    phonePlaceholder: string;
     experience: string;
     education: string;
+    educationPlaceholder: string;
     skills: string;
+    skillsPlaceholder: string;
     summary: string;
+    summaryPlaceholder: string;
+    cvAttached: string;
     autoPurgeNote: string;
     submitBtn: string;
     submittingBtn: string;
@@ -35,24 +47,38 @@ const applyCopy: Record<
     keySkills: string;
     qualifications: string;
     receivedTitle: string;
+    submittedFor: string;
+    atWord: string;
   }
 > = {
   en: {
     home: 'Home',
+    portalLabel: 'Application Portal',
+    loadingRole: 'Loading role...',
+    unavailableTitle: 'Position Unavailable',
+    returnHome: 'Return Home',
     applyHeading: 'Apply with CV',
     pasteText: 'Paste CV text',
     hideText: 'Hide text input',
     dropHint: 'Drop your CV here or click to browse',
+    dropSub: 'PDF, DOCX, or TXT · Max 5 MB',
     parsing: 'Parsing resume...',
     removeFile: 'Remove file',
     autoFill: 'Auto-Fill',
+    pastePlaceholder: 'Paste your CV text...',
     fullName: 'Full Name *',
+    fullNamePlaceholder: 'Your full name',
     email: 'Email Address *',
     phone: 'Phone Number',
+    phonePlaceholder: 'Phone number',
     experience: 'Experience (Years)',
     education: 'Education',
+    educationPlaceholder: 'Highest degree & institution',
     skills: 'Key Skills (comma separated)',
+    skillsPlaceholder: 'Skills relevant to this role',
     summary: 'Summary',
+    summaryPlaceholder: 'Brief overview of your relevant background...',
+    cvAttached: 'CV attached',
     autoPurgeNote: 'Auto-deleted after hiring closes.',
     submitBtn: 'Submit Application',
     submittingBtn: 'Submitting...',
@@ -60,23 +86,37 @@ const applyCopy: Record<
     keySkills: 'Key Skills',
     qualifications: 'Qualifications',
     receivedTitle: 'Application Received',
+    submittedFor: 'Submitted for',
+    atWord: 'at',
   },
   bn: {
     home: 'হোম',
+    portalLabel: 'আবেদন পোর্টাল',
+    loadingRole: 'জবের তথ্য লোড হচ্ছে...',
+    unavailableTitle: 'পদটি পাওয়া যায়নি',
+    returnHome: 'হোমে ফিরুন',
     applyHeading: 'সিভি দিয়ে আবেদন করুন',
     pasteText: 'সিভি টেক্সট পেস্ট করুন',
     hideText: 'টেক্সট বক্স লুকান',
     dropHint: 'আপনার সিভি এখানে ড্রপ করুন বা ফাইল বেছে নিন',
+    dropSub: 'PDF, DOCX, বা TXT · সর্বোচ্চ ৫ MB',
     parsing: 'সিভি পড়া হচ্ছে...',
     removeFile: 'ফাইল সরান',
     autoFill: 'অটো-ফিল',
+    pastePlaceholder: 'আপনার সিভি টেক্সট এখানে পেস্ট করুন...',
     fullName: 'পূর্ণ নাম *',
+    fullNamePlaceholder: 'আপনার পূর্ণ নাম',
     email: 'ইমেইল এড্রেস *',
     phone: 'ফোন নম্বর',
+    phonePlaceholder: 'ফোন নম্বর',
     experience: 'অভিজ্ঞতা (বছর)',
     education: 'শিক্ষাগত যোগ্যতা',
+    educationPlaceholder: 'সর্বোচ্চ ডিগ্রি ও প্রতিষ্ঠান',
     skills: 'মূল দক্ষতা (কমা দিয়ে লিখুন)',
+    skillsPlaceholder: 'এই রোলের সাথে প্রাসঙ্গিক দক্ষতা',
     summary: 'সংক্ষিপ্ত পরিচিতি',
+    summaryPlaceholder: 'আপনার অভিজ্ঞতা ও কাজের সংক্ষিপ্ত বিবরণ...',
+    cvAttached: 'সিভি যুক্ত হয়েছে',
     autoPurgeNote: 'হায়ারিং শেষ হলে সিভি স্বয়ংক্রিয়ভাবে মুছে যাবে।',
     submitBtn: 'আবেদন জমা দিন',
     submittingBtn: 'জমা হচ্ছে...',
@@ -84,6 +124,8 @@ const applyCopy: Record<
     keySkills: 'প্রয়োজনীয় দক্ষতা',
     qualifications: 'যোগ্যতা',
     receivedTitle: 'আবেদন গৃহীত হয়েছে',
+    submittedFor: 'আবেদন জমা হয়েছে:',
+    atWord: 'প্রতিষ্ঠান:',
   },
 };
 
@@ -342,7 +384,7 @@ export const PublicJobApplyPage: React.FC<PublicJobApplyPageProps> = ({ jobId, o
             <span>HireMe</span>
           </a>
           <div className="hidden sm:flex items-center gap-2 text-xs text-neutral-500 truncate">
-            <span className="truncate">{job?.companyName || 'Application Portal'}</span>
+            <span className="truncate">{job?.companyName || applyCopy[lang].portalLabel}</span>
             {job?.title && (
               <>
                 <span aria-hidden="true">/</span>
@@ -355,7 +397,7 @@ export const PublicJobApplyPage: React.FC<PublicJobApplyPageProps> = ({ jobId, o
               <button
                 type="button"
                 onClick={() => setLang('en')}
-                className={`px-2 py-0.5 text-[11px] font-medium rounded transition-colors ${
+                className={`px-2 py-0.5 text-[11px] font-medium rounded transition-colors whitespace-nowrap ${
                   lang === 'en' ? 'bg-white text-neutral-950 shadow-2xs' : 'text-neutral-500 hover:text-neutral-900'
                 }`}
               >
@@ -364,7 +406,7 @@ export const PublicJobApplyPage: React.FC<PublicJobApplyPageProps> = ({ jobId, o
               <button
                 type="button"
                 onClick={() => setLang('bn')}
-                className={`px-2 py-0.5 text-[11px] font-medium rounded transition-colors ${
+                className={`px-2 py-0.5 text-[11px] font-medium rounded transition-colors whitespace-nowrap ${
                   lang === 'bn' ? 'bg-white text-neutral-950 shadow-2xs' : 'text-neutral-500 hover:text-neutral-900'
                 }`}
               >
@@ -374,7 +416,7 @@ export const PublicJobApplyPage: React.FC<PublicJobApplyPageProps> = ({ jobId, o
             <button
               type="button"
               onClick={() => onNavigate('/')}
-              className="inline-flex items-center gap-1.5 text-xs font-medium text-neutral-500 hover:text-neutral-950 transition-colors whitespace-nowrap"
+              className="inline-flex items-center gap-1.5 text-xs font-medium text-neutral-500 hover:text-neutral-950 transition-colors whitespace-nowrap shrink-0"
             >
               <ArrowLeft className="w-3.5 h-3.5" />
               <span>{applyCopy[lang].home}</span>
@@ -385,32 +427,33 @@ export const PublicJobApplyPage: React.FC<PublicJobApplyPageProps> = ({ jobId, o
 
       <main className="max-w-5xl mx-auto px-4 sm:px-6 py-8 lg:py-12">
         {loading ? (
-          <div className="bg-white border border-black/[0.07] rounded-xl p-12 text-center">
+          <div className="saas-surface rounded-xl p-12 text-center">
             <Loader2 className="w-5 h-5 animate-spin text-neutral-900 mx-auto mb-2.5" />
-            <p className="text-xs text-neutral-500">Loading role...</p>
+            <p className="text-xs text-neutral-500">{applyCopy[lang].loadingRole}</p>
           </div>
         ) : loadError || !job ? (
-          <div className="bg-white border border-black/[0.07] rounded-xl p-10 text-center max-w-md mx-auto">
+          <div className="saas-surface rounded-xl p-10 text-center max-w-md mx-auto">
             <h1 className="font-display text-lg font-semibold tracking-tight text-neutral-950">
-              Position Unavailable
+              {applyCopy[lang].unavailableTitle}
             </h1>
             <p className="mt-1.5 text-sm text-neutral-600">{loadError}</p>
             <button
               type="button"
               onClick={() => onNavigate('/')}
-              className="mt-6 px-4 py-2 text-xs font-medium text-white bg-neutral-950 rounded-lg hover:bg-neutral-800 transition-colors"
+              className="mt-6 px-4 py-2 text-xs font-medium text-white bg-neutral-950 rounded-lg hover:bg-neutral-800 transition-colors whitespace-nowrap"
             >
-              Return Home
+              {applyCopy[lang].returnHome}
             </button>
           </div>
         ) : submittedRef ? (
-          <div className="bg-white border border-black/[0.07] rounded-xl p-10 text-center max-w-md mx-auto">
+          <div className="saas-surface rounded-xl p-10 text-center max-w-md mx-auto">
             <CheckCircle2 className="w-9 h-9 text-emerald-700 mx-auto mb-4" />
             <h1 className="font-display text-xl font-semibold tracking-tight text-neutral-950">
               {applyCopy[lang].receivedTitle}
             </h1>
             <p className="mt-2 text-sm text-neutral-600 leading-relaxed">
-              Submitted for <span className="font-medium text-neutral-950">{job.title}</span> at{' '}
+              {applyCopy[lang].submittedFor}{' '}
+              <span className="font-medium text-neutral-950">{job.title}</span> {applyCopy[lang].atWord}{' '}
               <span className="font-medium text-neutral-950">{job.companyName}</span>.
             </p>
             <div className="mt-6 pt-5 border-t border-black/[0.06] text-xs text-neutral-500 font-mono tabular-nums">
@@ -451,7 +494,7 @@ export const PublicJobApplyPage: React.FC<PublicJobApplyPageProps> = ({ jobId, o
 
               {job.responsibilities.length > 0 && (
                 <div className="pt-4 border-t border-black/[0.06]">
-                  <h2 className="font-display text-xs font-semibold uppercase tracking-wider text-neutral-400 mb-2.5">
+                  <h2 className="font-display text-xs font-semibold text-neutral-500 mb-2.5">
                     {applyCopy[lang].responsibilities}
                   </h2>
                   <ul className="space-y-1.5 text-[13px] text-neutral-700 list-disc pl-4 leading-relaxed">
@@ -464,7 +507,7 @@ export const PublicJobApplyPage: React.FC<PublicJobApplyPageProps> = ({ jobId, o
 
               {job.requiredSkills.length > 0 && (
                 <div className="pt-4 border-t border-black/[0.06]">
-                  <h2 className="font-display text-xs font-semibold uppercase tracking-wider text-neutral-400 mb-2">
+                  <h2 className="font-display text-xs font-semibold text-neutral-500 mb-2">
                     {applyCopy[lang].keySkills}
                   </h2>
                   <p className="text-[13px] text-neutral-800 leading-relaxed">
@@ -475,7 +518,7 @@ export const PublicJobApplyPage: React.FC<PublicJobApplyPageProps> = ({ jobId, o
 
               {job.qualifications.length > 0 && (
                 <div className="pt-4 border-t border-black/[0.06]">
-                  <h2 className="font-display text-xs font-semibold uppercase tracking-wider text-neutral-400 mb-2.5">
+                  <h2 className="font-display text-xs font-semibold text-neutral-500 mb-2.5">
                     {applyCopy[lang].qualifications}
                   </h2>
                   <ul className="space-y-1.5 text-[13px] text-neutral-700 list-disc pl-4 leading-relaxed">
@@ -488,7 +531,7 @@ export const PublicJobApplyPage: React.FC<PublicJobApplyPageProps> = ({ jobId, o
             </section>
 
             {/* Right: Minimal SaaS CV Upload & Form */}
-            <section className="lg:col-span-7 bg-white border border-black/[0.07] rounded-xl p-6 sm:p-8">
+            <section className="lg:col-span-7 saas-surface rounded-xl p-6 sm:p-8">
               <div className="flex items-center justify-between gap-4">
                 <h2 className="font-display text-base font-semibold tracking-tight text-neutral-950">
                   {applyCopy[lang].applyHeading}
@@ -496,7 +539,7 @@ export const PublicJobApplyPage: React.FC<PublicJobApplyPageProps> = ({ jobId, o
                 <button
                   type="button"
                   onClick={() => setShowPasteBox((v) => !v)}
-                  className="inline-flex items-center gap-1 text-xs font-medium text-neutral-500 hover:text-neutral-950 transition-colors"
+                  className="inline-flex items-center gap-1 text-xs font-medium text-neutral-500 hover:text-neutral-950 transition-colors whitespace-nowrap"
                 >
                   <span>{showPasteBox ? applyCopy[lang].hideText : applyCopy[lang].pasteText}</span>
                   <ChevronDown className={`w-3.5 h-3.5 transition-transform ${showPasteBox ? 'rotate-180' : ''}`} />
@@ -511,7 +554,7 @@ export const PublicJobApplyPage: React.FC<PublicJobApplyPageProps> = ({ jobId, o
                   className={`block border border-dashed rounded-xl p-6 text-center cursor-pointer transition-colors ${
                     isDragging
                       ? 'border-neutral-950 bg-neutral-100/70'
-                      : 'border-black/[0.15] hover:border-neutral-950 hover:bg-neutral-50/70'
+                      : 'border-black/[0.15] bg-[#FAFAFA]/60 hover:border-neutral-950 hover:bg-neutral-50'
                   }`}
                 >
                   <input
@@ -521,12 +564,14 @@ export const PublicJobApplyPage: React.FC<PublicJobApplyPageProps> = ({ jobId, o
                     onChange={handleFileChange}
                     className="sr-only"
                   />
-                  {extracting ? (
-                    <Loader2 className="w-5 h-5 animate-spin text-neutral-900 mx-auto mb-2" />
-                  ) : (
-                    <Upload className="w-5 h-5 text-neutral-700 mx-auto mb-2" />
-                  )}
-                  <p className="text-sm font-medium text-neutral-950">
+                  <div className="w-10 h-10 rounded-xl bg-white border border-black/[0.07] flex items-center justify-center mx-auto mb-3">
+                    {extracting ? (
+                      <Loader2 className="w-4 h-4 animate-spin text-neutral-900" />
+                    ) : (
+                      <Upload className="w-4 h-4 text-neutral-700" />
+                    )}
+                  </div>
+                  <p className="text-sm font-medium text-neutral-950 truncate px-2">
                     {extracting
                       ? applyCopy[lang].parsing
                       : selectedFile
@@ -534,7 +579,7 @@ export const PublicJobApplyPage: React.FC<PublicJobApplyPageProps> = ({ jobId, o
                         : applyCopy[lang].dropHint}
                   </p>
                   <p className="mt-1 text-xs text-neutral-500">
-                    PDF, DOCX, or TXT · Max 5 MB
+                    {applyCopy[lang].dropSub}
                   </p>
                 </label>
 
@@ -543,7 +588,7 @@ export const PublicJobApplyPage: React.FC<PublicJobApplyPageProps> = ({ jobId, o
                     <button
                       type="button"
                       onClick={handleClearFile}
-                      className="inline-flex items-center gap-1 text-xs font-medium text-neutral-500 hover:text-red-600 transition-colors"
+                      className="inline-flex items-center gap-1 text-xs font-medium text-neutral-500 hover:text-red-600 transition-colors whitespace-nowrap"
                     >
                       <X className="w-3 h-3" />
                       <span>{applyCopy[lang].removeFile}</span>
@@ -557,7 +602,7 @@ export const PublicJobApplyPage: React.FC<PublicJobApplyPageProps> = ({ jobId, o
                       rows={3}
                       value={pastedCv}
                       onChange={(e) => setPastedCv(e.target.value)}
-                      placeholder="Paste your CV text..."
+                      placeholder={applyCopy[lang].pastePlaceholder}
                       className="saas-input flex-1 text-xs"
                     />
                     <button
@@ -593,7 +638,7 @@ export const PublicJobApplyPage: React.FC<PublicJobApplyPageProps> = ({ jobId, o
                       maxLength={120}
                       value={fullName}
                       onChange={(e) => setFullName(e.target.value)}
-                      placeholder="Your full name"
+                      placeholder={applyCopy[lang].fullNamePlaceholder}
                       className="saas-input"
                     />
                   </div>
@@ -623,7 +668,7 @@ export const PublicJobApplyPage: React.FC<PublicJobApplyPageProps> = ({ jobId, o
                       maxLength={40}
                       value={phone}
                       onChange={(e) => setPhone(e.target.value)}
-                      placeholder="Phone number"
+                      placeholder={applyCopy[lang].phonePlaceholder}
                       className="saas-input"
                     />
                   </div>
@@ -651,7 +696,7 @@ export const PublicJobApplyPage: React.FC<PublicJobApplyPageProps> = ({ jobId, o
                     maxLength={240}
                     value={education}
                     onChange={(e) => setEducation(e.target.value)}
-                    placeholder="Highest degree & institution"
+                    placeholder={applyCopy[lang].educationPlaceholder}
                     className="saas-input"
                   />
                 </div>
@@ -664,7 +709,7 @@ export const PublicJobApplyPage: React.FC<PublicJobApplyPageProps> = ({ jobId, o
                     type="text"
                     value={skillsText}
                     onChange={(e) => setSkillsText(e.target.value)}
-                    placeholder="Skills relevant to this role"
+                    placeholder={applyCopy[lang].skillsPlaceholder}
                     className="saas-input"
                   />
                 </div>
@@ -678,7 +723,7 @@ export const PublicJobApplyPage: React.FC<PublicJobApplyPageProps> = ({ jobId, o
                     maxLength={1000}
                     value={summary}
                     onChange={(e) => setSummary(e.target.value)}
-                    placeholder="Brief overview of your relevant background..."
+                    placeholder={applyCopy[lang].summaryPlaceholder}
                     className="saas-input"
                   />
                 </div>
@@ -687,7 +732,7 @@ export const PublicJobApplyPage: React.FC<PublicJobApplyPageProps> = ({ jobId, o
                   <div className="flex items-center gap-2 text-xs text-neutral-500">
                     <FileText className="w-3.5 h-3.5 text-neutral-400 shrink-0" />
                     <span className="font-mono tabular-nums">
-                      CV attached ({cvText.length.toLocaleString()} chars)
+                      {applyCopy[lang].cvAttached} ({cvText.length.toLocaleString()} chars)
                     </span>
                   </div>
                 )}
@@ -696,14 +741,14 @@ export const PublicJobApplyPage: React.FC<PublicJobApplyPageProps> = ({ jobId, o
                   <p className="text-xs text-red-600 font-medium">{submitError}</p>
                 )}
 
-                <div className="pt-2 flex items-center justify-between gap-4">
+                <div className="pt-2 flex flex-wrap items-center justify-between gap-4">
                   <span className="text-xs text-neutral-400">
                     {applyCopy[lang].autoPurgeNote}
                   </span>
                   <button
                     type="submit"
                     disabled={submitting || extracting}
-                    className="px-5 py-2 text-sm font-medium text-white bg-neutral-950 rounded-lg hover:bg-neutral-800 transition-colors disabled:opacity-60 whitespace-nowrap shrink-0"
+                    className="px-5 py-2.5 text-sm font-medium text-white bg-neutral-950 rounded-lg hover:bg-neutral-800 transition-colors disabled:opacity-60 whitespace-nowrap shrink-0"
                   >
                     {submitting ? applyCopy[lang].submittingBtn : applyCopy[lang].submitBtn}
                   </button>

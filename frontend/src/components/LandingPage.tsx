@@ -1,7 +1,7 @@
 import React, { useState } from 'react';
-import { ArrowRight, ArrowUpRight, FileText } from 'lucide-react';
+import { ArrowRight, ArrowUpRight, CheckCircle2, FileText, ShieldCheck } from 'lucide-react';
 import type { User } from 'firebase/auth';
-import { isBootstrapAdminEmail } from '../types';
+import { isBootstrapAdminEmail, type LanguageCode } from '../types';
 
 interface LandingPageProps {
   user: User | null;
@@ -11,47 +11,156 @@ interface LandingPageProps {
   onNavigate: (path: string) => void;
 }
 
-const HERO_IMG = '/src/assets/images/hero_hiring_workspace_1797107215141.jpg';
-const INTERVIEW_IMG = '/src/assets/images/candidate_interview_studio_1797107216187.jpg';
-
-const WORKFLOW_STAGES = [
-  {
-    num: '01',
-    title: 'AI Job Post & Distribution',
-    meta: 'EN & বাংলা',
-    desc: 'Generate structured role criteria and ready-to-share social copy.',
+const LANDING_COPY = {
+  en: {
+    navCapabilities: 'Capabilities',
+    navProctoring: 'Proctoring',
+    navPrivacy: 'Privacy',
+    navActionSignedIn: 'Open Workspace',
+    navActionSignIn: 'Start Hiring',
+    navActionBusy: 'Signing in...',
+    heroTitle: 'Shortlist top candidates without sorting hundreds of CVs.',
+    heroSub:
+      'Publish roles, rank incoming resumes automatically, run proctored mock interviews, and invite finalists from one workspace.',
+    ctaSignedIn: 'Go to Workspace',
+    ctaSignIn: 'Continue with Google',
+    superAdmin: 'Super Admin',
+    trustMeta: ['No candidate sign-up', '24h CV auto-purge'],
+    previewTabScreening: 'CV Ranking',
+    previewTabProctoring: 'Exam Integrity',
+    previewRole: 'Full-Stack Engineer · Remote',
+    previewSampleApplicants: [
+      {
+        rank: '#1',
+        name: 'Nadia Rahman',
+        meta: '5 yrs · React, Python, PostgreSQL',
+        score: '94%',
+        state: 'Shortlisted',
+      },
+      {
+        rank: '#2',
+        name: 'Tanvir Hasan',
+        meta: '4 yrs · TypeScript, Node.js, Firebase',
+        score: '89%',
+        state: 'Shortlisted',
+      },
+      {
+        rank: '#3',
+        name: 'Farhana Kabir',
+        meta: '3 yrs · React, Tailwind, REST APIs',
+        score: '76%',
+        state: 'In Review',
+      },
+    ],
+    previewExamPrompt: 'Explain how you would prevent duplicate job submissions under concurrent traffic.',
+    previewExamReply:
+      'Use an idempotency key per candidate email and role inside a transactional write, backed by server validation.',
+    previewTelemetry: [
+      { label: 'Tab Switches', value: '0' },
+      { label: 'Paste Blocks', value: '0' },
+      { label: 'Focus Losses', value: '0' },
+      { label: 'Integrity', value: '98%' },
+    ],
+    pillars: [
+      {
+        id: 'capabilities',
+        num: '01',
+        title: 'Direct CV Intake & AI Ranking',
+        desc: 'Share a clean apply link where candidates drop PDF or DOCX resumes without signing up, then rank everyone by skill and role fit.',
+      },
+      {
+        id: 'proctoring',
+        num: '02',
+        title: 'Proctored Adaptive Mock Exams',
+        desc: 'Shortlisted applicants receive private interview links with adaptive follow-up questions plus live tab, focus, and paste tracking.',
+      },
+      {
+        id: 'privacy',
+        num: '03',
+        title: 'Finalist Mailer & 24h Auto-Purge',
+        desc: 'Send interview invites to top scorers, transparent skill feedback to others, and automatically erase raw CVs 24 hours after closing.',
+      },
+    ],
+    closingTitle: 'Ready to review your next shortlist?',
+    closingSub: 'Launch a hiring pipeline in minutes using your Google workspace account.',
+    closingCtaSignedIn: 'Open Workspace',
+    closingCtaSignIn: 'Start Hiring',
   },
-  {
-    num: '02',
-    title: 'Direct CV Upload Portal',
-    meta: 'PDF, DOCX & TXT',
-    desc: 'Candidates submit resumes with zero sign-up; skills and history parse instantly.',
+  bn: {
+    navCapabilities: 'সুবিধাসমূহ',
+    navProctoring: 'প্রোক্টরিং',
+    navPrivacy: 'প্রাইভেসি',
+    navActionSignedIn: 'ওয়ার্কস্পেস খুলুন',
+    navActionSignIn: 'শুরু করুন',
+    navActionBusy: 'সাইন ইন হচ্ছে...',
+    heroTitle: 'শত শত সিভি হাতে না ঘেঁটেই সেরা প্রার্থী বাছাই করুন।',
+    heroSub:
+      'জব পাবলিশ করুন, এআই দিয়ে সিভি র‍্যাংক করুন, প্রোক্টরড মক ইন্টারভিউ নিন এবং টপ প্রার্থীদের এক জায়গা থেকেই ইনভাইট পাঠান।',
+    ctaSignedIn: 'ওয়ার্কস্পেসে যান',
+    ctaSignIn: 'গুগল দিয়ে শুরু করুন',
+    superAdmin: 'সুপার এডমিন',
+    trustMeta: ['প্রার্থীর সাইন-আপ লাগবে না', '২৪ ঘন্টায় সিভি অটো-রিমুভ'],
+    previewTabScreening: 'সিভি র‍্যাংকিং',
+    previewTabProctoring: 'এক্সাম প্রোক্টরিং',
+    previewRole: 'ফুল-স্ট্যাক ইঞ্জিনিয়ার · রিমোট',
+    previewSampleApplicants: [
+      {
+        rank: '#1',
+        name: 'নাদিয়া রহমান',
+        meta: '৫ বছর · React, Python, PostgreSQL',
+        score: '94%',
+        state: 'Shortlisted',
+      },
+      {
+        rank: '#2',
+        name: 'তানভীর হাসান',
+        meta: '৪ বছর · TypeScript, Node.js, Firebase',
+        score: '89%',
+        state: 'Shortlisted',
+      },
+      {
+        rank: '#3',
+        name: 'ফারহানা কবির',
+        meta: '৩ বছর · React, Tailwind, REST APIs',
+        score: '76%',
+        state: 'In Review',
+      },
+    ],
+    previewExamPrompt: 'একসাথে অনেক আবেদন এলে ডুপ্লিকেট সাবমিশন কীভাবে প্রতিরোধ করবেন?',
+    previewExamReply:
+      'প্রতিটি প্রার্থী ও রোলের জন্য ইউনিক কী ব্যবহার করে ট্রানজ্যাকশনাল রাইট এবং সার্ভার-সাইড ভ্যালিডেশন প্রয়োগ করবো।',
+    previewTelemetry: [
+      { label: 'Tab Switches', value: '0' },
+      { label: 'Paste Blocks', value: '0' },
+      { label: 'Focus Losses', value: '0' },
+      { label: 'Integrity', value: '98%' },
+    ],
+    pillars: [
+      {
+        id: 'capabilities',
+        num: '01',
+        title: 'সরাসরি সিভি সংগ্রহ ও এআই র‍্যাংকিং',
+        desc: 'প্রার্থীরা কোনো একাউন্ট ছাড়াই পোর্টাল লিংকে PDF বা DOCX সিভি জমা দেবে, আর সিস্টেম দক্ষতা অনুযায়ী র‍্যাংক তৈরি করবে।',
+      },
+      {
+        id: 'proctoring',
+        num: '02',
+        title: 'প্রোক্টরড অ্যাডাপ্টিভ মক ইন্টারভিউ',
+        desc: 'শর্টলিস্টেড প্রার্থীদের প্রাইভেট এক্সাম লিংক পাঠান—যেখানে উত্তরের ওপর ভিত্তি করে প্রশ্ন হবে এবং ট্যাব/পেস্ট লগ থাকবে।',
+      },
+      {
+        id: 'privacy',
+        num: '03',
+        title: 'টপ-এন মেইলার ও ২৪ ঘন্টায় অটো-রিমুভ',
+        desc: 'টপ প্রার্থীদের ইন্টারভিউ ইনভাইট, অন্যদের স্কিল ফিডব্যাক পাঠান এবং হায়ারিং শেষের ২৪ ঘন্টা পর সব সিভি স্বয়ংক্রিয়ভাবে মুছে ফেলুন।',
+      },
+    ],
+    closingTitle: 'পরবর্তী শর্টলিস্ট তৈরি করতে প্রস্তুত?',
+    closingSub: 'আপনার গুগল একাউন্ট দিয়ে কয়েক মিনিটেই প্রথম হায়ারিং পাইপলাইন চালু করুন।',
+    closingCtaSignedIn: 'ওয়ার্কস্পেস খুলুন',
+    closingCtaSignIn: 'এখনই শুরু করুন',
   },
-  {
-    num: '03',
-    title: 'Automated CV Ranking',
-    meta: '0–100 Match Score',
-    desc: 'Score and rank large applicant batches using deterministic skills plus AI context.',
-  },
-  {
-    num: '04',
-    title: 'Proctored Mock Interviews',
-    meta: 'Adaptive Chat',
-    desc: 'Shortlisted applicants complete private interviews with tab, paste, and focus logs.',
-  },
-  {
-    num: '05',
-    title: 'Top-N Finalist Mailer',
-    meta: 'Batch Invites',
-    desc: 'Send interview invites to top candidates and transparent skill feedback to others.',
-  },
-  {
-    num: '06',
-    title: '24-Hour Auto-Purge',
-    meta: 'Privacy-First',
-    desc: 'Raw CVs and transcripts delete automatically 24 hours after a cycle closes.',
-  },
-];
+} as const;
 
 export const LandingPage: React.FC<LandingPageProps> = ({
   user,
@@ -60,10 +169,12 @@ export const LandingPage: React.FC<LandingPageProps> = ({
   onSignIn,
   onNavigate,
 }) => {
+  const [lang, setLang] = useState<LanguageCode>('en');
+  const [previewMode, setPreviewMode] = useState<'screening' | 'proctoring'>('screening');
   const [signingIn, setSigningIn] = useState(false);
   const [localAuthError, setLocalAuthError] = useState('');
-  const [imgErr, setImgErr] = useState<Record<string, boolean>>({});
   const displayedAuthError = localAuthError || externalAuthError || '';
+  const copyText = LANDING_COPY[lang];
 
   const isSuperAdmin =
     Boolean(user?.emailVerified) && isBootstrapAdminEmail(user?.email);
@@ -86,8 +197,9 @@ export const LandingPage: React.FC<LandingPageProps> = ({
   };
 
   return (
-    <div className="min-h-screen bg-[#FAFAFA] text-neutral-900">
-      <header className="sticky top-0 z-30 bg-[#FAFAFA]/85 backdrop-blur-md border-b border-black/[0.06]">
+    <div className="min-h-screen bg-[#FAFAFA] text-neutral-900 flex flex-col">
+      {/* Strict 3-Zone Top Navigation Contract */}
+      <header className="sticky top-0 z-30 bg-[#FAFAFA]/90 backdrop-blur-md border-b border-black/[0.06]">
         <div className="max-w-6xl mx-auto px-4 sm:px-6 lg:px-8 h-14 flex items-center justify-between gap-8">
           <a
             href="/"
@@ -103,43 +215,52 @@ export const LandingPage: React.FC<LandingPageProps> = ({
             <span>HireMe</span>
           </a>
 
-          <nav className="hidden md:flex items-center gap-7 text-[13px] font-medium text-neutral-600">
-            <a href="#workflow" className="hover:text-neutral-950 transition-colors whitespace-nowrap shrink-0">
-              Workflow
+          <nav className="hidden md:flex items-center gap-8 text-[13px] font-medium text-neutral-600">
+            <a
+              href="#capabilities"
+              className="hover:text-neutral-950 hover:underline underline-offset-4 transition-colors whitespace-nowrap shrink-0"
+            >
+              {copyText.navCapabilities}
             </a>
-            <a href="#proctoring" className="hover:text-neutral-950 transition-colors whitespace-nowrap shrink-0">
-              Proctoring
+            <a
+              href="#proctoring"
+              className="hover:text-neutral-950 hover:underline underline-offset-4 transition-colors whitespace-nowrap shrink-0"
+            >
+              {copyText.navProctoring}
             </a>
-            <a href="#privacy" className="hover:text-neutral-950 transition-colors whitespace-nowrap shrink-0">
-              Privacy
+            <a
+              href="#privacy"
+              className="hover:text-neutral-950 hover:underline underline-offset-4 transition-colors whitespace-nowrap shrink-0"
+            >
+              {copyText.navPrivacy}
             </a>
           </nav>
 
-          <div className="shrink-0">
-            <button
-              type="button"
-              disabled={signingIn || authLoading}
-              onClick={handlePrimaryAction}
-              className="px-3.5 py-1.5 text-[13px] font-medium text-white bg-neutral-950 rounded-lg hover:bg-neutral-800 transition-colors disabled:opacity-60 whitespace-nowrap shrink-0"
-            >
-              {user ? 'Open Workspace' : signingIn ? 'Signing in...' : 'Start Hiring'}
-            </button>
-          </div>
+          <button
+            type="button"
+            disabled={signingIn || authLoading}
+            onClick={() => void handlePrimaryAction()}
+            className="px-4 py-2 text-[13px] font-medium text-white bg-neutral-950 rounded-lg hover:bg-neutral-800 transition-colors disabled:opacity-60 whitespace-nowrap shrink-0"
+          >
+            {user
+              ? copyText.navActionSignedIn
+              : signingIn
+                ? copyText.navActionBusy
+                : copyText.navActionSignIn}
+          </button>
         </div>
       </header>
 
-      <main>
-        <section className="max-w-6xl mx-auto px-4 sm:px-6 lg:px-8 pt-14 pb-12 lg:pt-20 lg:pb-16">
-          <div className="grid grid-cols-1 lg:grid-cols-12 gap-10 lg:gap-14 items-stretch">
+      <main className="flex-1">
+        {/* Hero Split with Interactive Product Preview */}
+        <section className="max-w-6xl mx-auto px-4 sm:px-6 lg:px-8 pt-12 pb-14 lg:pt-20 lg:pb-20">
+          <div className="grid grid-cols-1 lg:grid-cols-12 gap-10 lg:gap-12 items-stretch">
             <div className="lg:col-span-6 flex flex-col justify-center">
-              <p className="text-[13px] font-medium text-neutral-500">
-                AI Recruitment Platform
-              </p>
-              <h1 className="mt-3 font-display text-4xl sm:text-[48px] font-bold tracking-[-0.03em] text-neutral-950 leading-[1.07] max-w-xl">
-                Shortlist top candidates without sorting hundreds of CVs.
+              <h1 className="font-display text-[36px] sm:text-[46px] lg:text-[52px] font-bold tracking-[-0.03em] text-neutral-950 leading-[1.06] max-w-xl">
+                {copyText.heroTitle}
               </h1>
-              <p className="mt-4 text-base text-neutral-600 leading-relaxed max-w-lg">
-                Publish roles, parse incoming resumes automatically, run proctored mock interviews, and invite finalists from one workspace.
+              <p className="mt-4 text-[15px] sm:text-base text-neutral-600 leading-relaxed max-w-lg">
+                {copyText.heroSub}
               </p>
 
               {displayedAuthError && (
@@ -148,14 +269,14 @@ export const LandingPage: React.FC<LandingPageProps> = ({
                 </p>
               )}
 
-              <div className="mt-8 flex flex-wrap items-center gap-3">
+              <div className="mt-7 flex flex-wrap items-center gap-3">
                 <button
                   type="button"
                   disabled={signingIn || authLoading}
-                  onClick={handlePrimaryAction}
-                  className="inline-flex items-center gap-2 px-5 py-2.5 text-sm font-medium text-white bg-neutral-950 rounded-lg hover:bg-neutral-800 transition-colors whitespace-nowrap shrink-0"
+                  onClick={() => void handlePrimaryAction()}
+                  className="inline-flex items-center gap-2 px-5 py-2.5 text-sm font-medium text-white bg-neutral-950 rounded-lg hover:bg-neutral-800 transition-colors disabled:opacity-60 whitespace-nowrap shrink-0"
                 >
-                  <span>{user ? 'Go to Workspace' : 'Continue with Google'}</span>
+                  <span>{user ? copyText.ctaSignedIn : copyText.ctaSignIn}</span>
                   <ArrowRight className="w-4 h-4" />
                 </button>
                 {isSuperAdmin && (
@@ -164,174 +285,212 @@ export const LandingPage: React.FC<LandingPageProps> = ({
                     onClick={() => onNavigate('/admin')}
                     className="inline-flex items-center gap-1.5 px-4 py-2.5 text-sm font-medium text-neutral-700 hover:text-neutral-950 rounded-lg border border-black/[0.09] bg-white hover:bg-neutral-50 transition-colors whitespace-nowrap shrink-0"
                   >
-                    <span>Super Admin</span>
+                    <span>{copyText.superAdmin}</span>
                     <ArrowUpRight className="w-3.5 h-3.5 text-neutral-400" />
                   </button>
                 )}
               </div>
 
-              <div className="mt-7 flex flex-wrap items-center gap-x-3 gap-y-1 text-xs text-neutral-500">
-                <span>No candidate sign-up</span>
-                <span aria-hidden="true">·</span>
-                <span>24h CV auto-purge</span>
-                <span aria-hidden="true">·</span>
-                <span>English & বাংলা</span>
-              </div>
-            </div>
+              <div className="mt-7 pt-5 border-t border-black/[0.06] flex flex-wrap items-center justify-between gap-4">
+                <div className="flex flex-wrap items-center gap-x-2.5 gap-y-1 text-xs text-neutral-500">
+                  <span>{copyText.trustMeta[0]}</span>
+                  <span aria-hidden="true">·</span>
+                  <span>{copyText.trustMeta[1]}</span>
+                </div>
 
-            <div className="lg:col-span-6">
-              <div className="h-full min-h-[340px] rounded-2xl overflow-hidden border border-black/[0.07] bg-neutral-100">
-                {!imgErr.hero ? (
-                  <img
-                    src={HERO_IMG}
-                    alt="Modern recruiting workspace reviewing candidate portfolios"
-                    referrerPolicy="no-referrer"
-                    onError={() => setImgErr((p) => ({ ...p, hero: true }))}
-                    className="w-full h-full object-cover"
-                  />
-                ) : (
-                  <div className="w-full h-full min-h-[340px] flex flex-col items-center justify-center p-8 text-center bg-neutral-100">
-                    <FileText className="w-9 h-9 text-neutral-400 mb-3" />
-                    <p className="font-display font-medium text-neutral-700">HireMe Recruiting Workspace</p>
-                  </div>
-                )}
-              </div>
-            </div>
-          </div>
-
-          <div className="mt-14 pt-8 border-t border-black/[0.07] grid grid-cols-2 lg:grid-cols-4 gap-8">
-            <div>
-              <p className="font-mono text-2xl font-semibold tracking-tight text-neutral-950 tabular-nums">
-                6 Stages
-              </p>
-              <p className="mt-1 text-[13px] text-neutral-500 leading-snug">
-                Role brief to final offer invite
-              </p>
-            </div>
-            <div>
-              <p className="font-mono text-2xl font-semibold tracking-tight text-neutral-950 tabular-nums">
-                6 Agents
-              </p>
-              <p className="mt-1 text-[13px] text-neutral-500 leading-snug">
-                Parsing, ranking, interviews & evaluation
-              </p>
-            </div>
-            <div>
-              <p className="font-mono text-2xl font-semibold tracking-tight text-neutral-950 tabular-nums">
-                24 Hours
-              </p>
-              <p className="mt-1 text-[13px] text-neutral-500 leading-snug">
-                Automatic CV removal after closing
-              </p>
-            </div>
-            <div>
-              <p className="font-mono text-2xl font-semibold tracking-tight text-neutral-950 tabular-nums">
-                Multi-LLM
-              </p>
-              <p className="mt-1 text-[13px] text-neutral-500 leading-snug">
-                Groq, Gemini & OpenAI key rotation
-              </p>
-            </div>
-          </div>
-        </section>
-
-        <section id="workflow" className="bg-white border-y border-black/[0.06] py-16 lg:py-20">
-          <div className="max-w-6xl mx-auto px-4 sm:px-6 lg:px-8">
-            <div className="grid grid-cols-1 lg:grid-cols-12 gap-12 items-start">
-              <div className="lg:col-span-4 lg:sticky lg:top-24">
-                <h2 className="font-display text-2xl sm:text-3xl font-bold tracking-tight text-neutral-950">
-                  Built like a linear workflow.
-                </h2>
-                <p className="mt-3 text-sm text-neutral-600 leading-relaxed">
-                  Applicants move from your job link to CV ranking, proctored evaluation, and final scheduling without manual spreadsheets.
-                </p>
-              </div>
-
-              <div className="lg:col-span-8 divide-y divide-black/[0.06] border-t border-b border-black/[0.06]">
-                {WORKFLOW_STAGES.map((stage) => (
-                  <div
-                    key={stage.num}
-                    className="py-5 sm:px-4 hover:bg-neutral-50/70 transition-colors flex flex-col sm:flex-row sm:items-baseline gap-3 sm:gap-8"
+                <div className="inline-flex items-center p-0.5 bg-black/[0.05] rounded-md shrink-0">
+                  <button
+                    type="button"
+                    onClick={() => setLang('en')}
+                    className={`px-2 py-0.5 text-[11px] font-medium rounded transition-colors whitespace-nowrap ${
+                      lang === 'en' ? 'bg-white text-neutral-950 shadow-2xs' : 'text-neutral-500 hover:text-neutral-900'
+                    }`}
                   >
-                    <span className="font-mono text-xs font-semibold text-neutral-400 tabular-nums shrink-0">
-                      {stage.num}
-                    </span>
-                    <div className="flex-1 min-w-0">
-                      <div className="flex flex-wrap items-baseline justify-between gap-2">
-                        <h3 className="font-display text-base font-semibold text-neutral-950">
-                          {stage.title}
-                        </h3>
-                        <span className="text-xs text-neutral-400 whitespace-nowrap">{stage.meta}</span>
+                    EN
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setLang('bn')}
+                    className={`px-2 py-0.5 text-[11px] font-medium rounded transition-colors whitespace-nowrap ${
+                      lang === 'bn' ? 'bg-white text-neutral-950 shadow-2xs' : 'text-neutral-500 hover:text-neutral-900'
+                    }`}
+                  >
+                    বাং
+                  </button>
+                </div>
+              </div>
+            </div>
+
+            {/* Interactive Product Preview Surface */}
+            <div className="lg:col-span-6 flex">
+              <div className="w-full saas-surface rounded-2xl overflow-hidden flex flex-col justify-between">
+                <div className="px-5 py-3.5 border-b border-black/[0.06] bg-[#FAFAFA] flex flex-wrap items-center justify-between gap-3">
+                  <div className="min-w-0">
+                    <p className="text-xs font-semibold text-neutral-900 truncate">{copyText.previewRole}</p>
+                  </div>
+
+                  <div className="inline-flex items-center p-0.5 bg-black/[0.05] rounded-lg shrink-0">
+                    <button
+                      type="button"
+                      onClick={() => setPreviewMode('screening')}
+                      className={`inline-flex items-center gap-1.5 px-2.5 py-1 text-xs font-medium rounded-md transition-colors whitespace-nowrap ${
+                        previewMode === 'screening'
+                          ? 'bg-white text-neutral-950 shadow-2xs'
+                          : 'text-neutral-600 hover:text-neutral-950'
+                      }`}
+                    >
+                      <FileText className="w-3 h-3" />
+                      <span>{copyText.previewTabScreening}</span>
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => setPreviewMode('proctoring')}
+                      className={`inline-flex items-center gap-1.5 px-2.5 py-1 text-xs font-medium rounded-md transition-colors whitespace-nowrap ${
+                        previewMode === 'proctoring'
+                          ? 'bg-white text-neutral-950 shadow-2xs'
+                          : 'text-neutral-600 hover:text-neutral-950'
+                      }`}
+                    >
+                      <ShieldCheck className="w-3 h-3" />
+                      <span>{copyText.previewTabProctoring}</span>
+                    </button>
+                  </div>
+                </div>
+
+                {previewMode === 'screening' ? (
+                  <div className="divide-y divide-black/[0.05] flex-1">
+                    {copyText.previewSampleApplicants.map((row) => (
+                      <div
+                        key={row.rank}
+                        className="px-5 py-4 flex items-center justify-between gap-4 hover:bg-neutral-50/70 transition-colors"
+                      >
+                        <div className="flex items-baseline gap-3.5 min-w-0">
+                          <span className="font-mono text-xs font-semibold text-neutral-400 tabular-nums shrink-0">
+                            {row.rank}
+                          </span>
+                          <div className="min-w-0">
+                            <p className="text-[13px] font-semibold text-neutral-950 truncate">{row.name}</p>
+                            <p className="text-xs text-neutral-500 truncate mt-0.5">{row.meta}</p>
+                          </div>
+                        </div>
+
+                        <div className="text-right shrink-0">
+                          <p className="font-mono text-sm font-semibold text-neutral-950 tabular-nums">
+                            {row.score}
+                          </p>
+                          <p
+                            className={`text-[11px] font-medium mt-0.5 ${
+                              row.state === 'Shortlisted' ? 'text-emerald-700' : 'text-neutral-500'
+                            }`}
+                          >
+                            {row.state}
+                          </p>
+                        </div>
                       </div>
-                      <p className="mt-1 text-sm text-neutral-600 leading-relaxed">
-                        {stage.desc}
-                      </p>
+                    ))}
+                  </div>
+                ) : (
+                  <div className="p-5 space-y-4 flex-1 flex flex-col justify-between bg-white">
+                    <div className="space-y-3">
+                      <div className="rounded-xl border border-black/[0.06] bg-[#FAFAFA] p-3.5">
+                        <p className="text-[11px] font-medium text-neutral-400 mb-1">Adaptive Prompt</p>
+                        <p className="text-[13px] text-neutral-900 leading-relaxed">{copyText.previewExamPrompt}</p>
+                      </div>
+                      <div className="rounded-xl bg-neutral-950 text-white p-3.5 ml-6">
+                        <p className="text-[13px] leading-relaxed text-neutral-100">{copyText.previewExamReply}</p>
+                      </div>
+                    </div>
+
+                    <div className="grid grid-cols-2 sm:grid-cols-4 saas-grid-frame rounded-xl overflow-hidden gap-px">
+                      {copyText.previewTelemetry.map((metric) => (
+                        <div key={metric.label} className="bg-white px-3 py-2.5">
+                          <p className="text-[11px] text-neutral-500 truncate">{metric.label}</p>
+                          <p className="mt-0.5 font-mono text-sm font-semibold text-neutral-950 tabular-nums">
+                            {metric.value}
+                          </p>
+                        </div>
+                      ))}
                     </div>
                   </div>
-                ))}
+                )}
+
+                <div className="px-5 py-3 border-t border-black/[0.06] bg-[#FAFAFA] flex items-center justify-between text-xs text-neutral-500">
+                  <span className="inline-flex items-center gap-1.5">
+                    <CheckCircle2 className="w-3.5 h-3.5 text-emerald-700 shrink-0" />
+                    <span className="truncate">
+                      {previewMode === 'screening'
+                        ? lang === 'en'
+                          ? 'Ranked by skills, scope, and years of experience'
+                          : 'স্কিল ও অভিজ্ঞতা অনুযায়ী স্বয়ংক্রিয় র‍্যাংকিং'
+                        : lang === 'en'
+                          ? 'Tab, paste, and focus logs verified on submission'
+                          : 'সাবমিশনের সাথে ট্যাব, পেস্ট ও ফোকাস রিপোর্ট সংযুক্ত'}
+                    </span>
+                  </span>
+                </div>
               </div>
             </div>
           </div>
         </section>
 
-        <section id="proctoring" className="max-w-6xl mx-auto px-4 sm:px-6 lg:px-8 py-16 lg:py-20">
-          <div className="grid grid-cols-1 lg:grid-cols-12 gap-10 lg:gap-14 items-stretch">
-            <div className="lg:col-span-5">
-              <div className="h-full min-h-[300px] rounded-2xl overflow-hidden border border-black/[0.07] bg-neutral-100">
-                {!imgErr.interview ? (
-                  <img
-                    src={INTERVIEW_IMG}
-                    alt="Candidate completing a proctored mock interview"
-                    referrerPolicy="no-referrer"
-                    onError={() => setImgErr((p) => ({ ...p, interview: true }))}
-                    className="w-full h-full object-cover"
-                  />
-                ) : (
-                  <div className="w-full h-full min-h-[300px] flex items-center justify-center bg-neutral-100 text-neutral-500 text-sm">
-                    Proctored Exam Environment
-                  </div>
-                )}
-              </div>
+        {/* Core Capabilities — 3 Clean Outcome Blocks */}
+        <section id="capabilities" className="bg-white border-y border-black/[0.06]">
+          <div className="max-w-6xl mx-auto px-4 sm:px-6 lg:px-8">
+            <div className="grid grid-cols-1 md:grid-cols-3 divide-y md:divide-y-0 md:divide-x divide-black/[0.06]">
+              {copyText.pillars.map((pillar) => (
+                <div key={pillar.id} id={pillar.id === 'capabilities' ? undefined : pillar.id} className="py-10 md:px-7 first:md:pl-0 last:md:pr-0">
+                  <p className="font-mono text-xs font-medium text-neutral-400 tabular-nums">
+                    {pillar.num}
+                  </p>
+                  <h2 className="mt-2.5 font-display text-lg font-semibold tracking-tight text-neutral-950">
+                    {pillar.title}
+                  </h2>
+                  <p className="mt-2 text-sm text-neutral-600 leading-relaxed">
+                    {pillar.desc}
+                  </p>
+                </div>
+              ))}
             </div>
+          </div>
+        </section>
 
-            <div className="lg:col-span-7 flex flex-col justify-center" id="privacy">
-              <h2 className="font-display text-2xl sm:text-3xl font-bold tracking-tight text-neutral-950">
-                Verifiable interview integrity and privacy-first data retention.
+        {/* Closing Conversion Band */}
+        <section className="max-w-6xl mx-auto px-4 sm:px-6 lg:px-8 py-14 lg:py-16">
+          <div className="rounded-2xl bg-neutral-950 text-white px-6 py-9 sm:px-10 sm:py-11 flex flex-col sm:flex-row sm:items-center justify-between gap-6">
+            <div className="max-w-lg">
+              <h2 className="font-display text-2xl sm:text-[28px] font-bold tracking-tight text-white">
+                {copyText.closingTitle}
               </h2>
-              <p className="mt-3 text-sm sm:text-base text-neutral-600 leading-relaxed">
-                Real-time proctoring captures tab switches, focus changes, paste blocks, and turn timing while automatic 24-hour cleanup protects candidate privacy.
+              <p className="mt-2 text-sm text-neutral-300 leading-relaxed">
+                {copyText.closingSub}
               </p>
-
-              <div className="mt-8 grid grid-cols-1 sm:grid-cols-2 gap-8 pt-6 border-t border-black/[0.06]">
-                <div>
-                  <h3 className="font-display text-sm font-semibold text-neutral-950">
-                    Exam Integrity Scoring
-                  </h3>
-                  <p className="mt-1.5 text-sm text-neutral-600 leading-relaxed">
-                    Follow-up questions adapt to candidate replies with automated technical and risk summaries.
-                  </p>
-                </div>
-                <div>
-                  <h3 className="font-display text-sm font-semibold text-neutral-950">
-                    Multi-Provider Failover
-                  </h3>
-                  <p className="mt-1.5 text-sm text-neutral-600 leading-relaxed">
-                    Manage Groq, Gemini, or OpenAI-compatible API pools and agent behavior from Super Admin.
-                  </p>
-                </div>
-              </div>
             </div>
+            <button
+              type="button"
+              disabled={signingIn || authLoading}
+              onClick={() => void handlePrimaryAction()}
+              className="inline-flex items-center justify-center gap-2 px-5 py-2.5 text-sm font-medium text-neutral-950 bg-white rounded-lg hover:bg-neutral-100 transition-colors disabled:opacity-60 whitespace-nowrap shrink-0 self-start sm:self-center"
+            >
+              <span>{user ? copyText.closingCtaSignedIn : copyText.closingCtaSignIn}</span>
+              <ArrowRight className="w-4 h-4" />
+            </button>
           </div>
         </section>
       </main>
 
-      <footer className="bg-white border-t border-black/[0.06] py-8">
+      <footer className="bg-white border-t border-black/[0.06] py-7">
         <div className="max-w-6xl mx-auto px-4 sm:px-6 lg:px-8 flex flex-col sm:flex-row items-center justify-between gap-4 text-xs text-neutral-500">
           <p>© {new Date().getFullYear()} HireMe.</p>
           <div className="flex items-center gap-6">
-            <a href="#workflow" className="hover:text-neutral-950 transition-colors">Workflow</a>
-            <a href="#proctoring" className="hover:text-neutral-950 transition-colors">Proctoring</a>
-            <a href="#privacy" className="hover:text-neutral-950 transition-colors">Privacy</a>
+            <a href="#capabilities" className="hover:text-neutral-950 transition-colors whitespace-nowrap">
+              {copyText.navCapabilities}
+            </a>
+            <a href="#proctoring" className="hover:text-neutral-950 transition-colors whitespace-nowrap">
+              {copyText.navProctoring}
+            </a>
+            <a href="#privacy" className="hover:text-neutral-950 transition-colors whitespace-nowrap">
+              {copyText.navPrivacy}
+            </a>
           </div>
         </div>
       </footer>

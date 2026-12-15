@@ -248,11 +248,11 @@ export const CompanyOnboardingPage: React.FC<CompanyOnboardingPageProps> = ({
 
   return (
     <div className="min-h-screen bg-[#FAFAFA] text-neutral-900 flex flex-col">
-      <header className="h-14 border-b border-black/[0.06] bg-white/85 backdrop-blur-md px-4 sm:px-6 lg:px-8 flex items-center justify-between">
+      <header className="h-14 border-b border-black/[0.06] bg-white/85 backdrop-blur-md px-4 sm:px-6 lg:px-8 flex items-center justify-between gap-6">
         <button
           type="button"
           onClick={() => onNavigate('/')}
-          className="font-display text-sm font-bold tracking-tight text-neutral-950 flex items-center gap-2"
+          className="font-display text-sm font-bold tracking-tight text-neutral-950 flex items-center gap-2 whitespace-nowrap shrink-0"
         >
           <span className="inline-flex h-5 w-5 items-center justify-center rounded bg-neutral-950 text-[11px] font-bold text-white">
             H
@@ -260,7 +260,7 @@ export const CompanyOnboardingPage: React.FC<CompanyOnboardingPageProps> = ({
           <span>HireMe</span>
         </button>
 
-        <div className="flex items-center gap-4 text-xs">
+        <div className="flex items-center gap-4 text-xs shrink-0">
           <span className="hidden sm:inline-flex items-center gap-1.5 text-neutral-500">
             <CheckCircle2 className="w-3.5 h-3.5 text-emerald-600" />
             <span>{user.email}</span>
@@ -268,7 +268,7 @@ export const CompanyOnboardingPage: React.FC<CompanyOnboardingPageProps> = ({
           <button
             type="button"
             onClick={() => void onSignOut()}
-            className="inline-flex items-center gap-1.5 font-medium text-neutral-600 hover:text-neutral-950 transition-colors"
+            className="inline-flex items-center gap-1.5 font-medium text-neutral-600 hover:text-neutral-950 transition-colors whitespace-nowrap shrink-0"
           >
             <LogOut className="w-3.5 h-3.5" />
             <span>Sign Out</span>

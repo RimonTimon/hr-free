@@ -599,7 +599,7 @@ export const MockInterviewExamPage: React.FC<MockInterviewExamPageProps> = ({
 
       <main className="flex-1 max-w-4xl w-full mx-auto px-4 sm:px-6 py-8">
         {submittedDone ? (
-          <div className="bg-white border border-black/[0.07] rounded-xl p-8 sm:p-10 text-center max-w-md mx-auto">
+          <div className="saas-surface rounded-xl p-8 sm:p-10 text-center max-w-md mx-auto">
             <CheckCircle2 className="w-9 h-9 text-emerald-700 mx-auto mb-4" />
             <h1 className="font-display text-xl font-semibold tracking-tight text-neutral-950">
               Interview Submitted
@@ -618,7 +618,7 @@ export const MockInterviewExamPage: React.FC<MockInterviewExamPageProps> = ({
             </div>
           </div>
         ) : !started ? (
-          <div className="bg-white border border-black/[0.07] rounded-xl p-7 sm:p-9 max-w-xl mx-auto">
+          <div className="saas-surface rounded-xl p-7 sm:p-9 max-w-xl mx-auto">
             <p className="text-xs font-medium text-neutral-500">{session.companyName}</p>
             <h1 className="mt-1 font-display text-2xl font-bold tracking-tight text-neutral-950">
               {session.jobTitle}
@@ -662,7 +662,7 @@ export const MockInterviewExamPage: React.FC<MockInterviewExamPageProps> = ({
                 type="button"
                 disabled={isLockedUntilSchedule}
                 onClick={() => void handleStartExam()}
-                className="px-5 py-2 text-sm font-medium text-white bg-neutral-950 rounded-lg hover:bg-neutral-800 disabled:opacity-45 transition-colors"
+                className="px-5 py-2.5 text-sm font-medium text-white bg-neutral-950 rounded-lg hover:bg-neutral-800 disabled:opacity-45 transition-colors whitespace-nowrap shrink-0"
               >
                 {isLockedUntilSchedule ? 'Locked Until Scheduled Time' : 'Begin Interview'}
               </button>
@@ -670,9 +670,9 @@ export const MockInterviewExamPage: React.FC<MockInterviewExamPageProps> = ({
           </div>
         ) : (
           <div className="space-y-4">
-            <div className="bg-white border border-black/[0.07] rounded-xl px-5 py-2.5 flex flex-wrap items-center justify-between gap-4 text-xs">
-              <div className="flex items-center gap-2 text-neutral-700 font-medium">
-                <ShieldCheck className="w-3.5 h-3.5 text-neutral-500" />
+            <div className="saas-surface rounded-xl px-5 py-3 flex flex-wrap items-center justify-between gap-4 text-xs">
+              <div className="flex items-center gap-2 text-neutral-800 font-medium">
+                <ShieldCheck className="w-3.5 h-3.5 text-emerald-700" />
                 <span>Proctoring Active</span>
               </div>
               <div className="flex flex-wrap items-center gap-3 text-neutral-500 font-mono tabular-nums">
@@ -695,7 +695,23 @@ export const MockInterviewExamPage: React.FC<MockInterviewExamPageProps> = ({
               </div>
             )}
 
-            <div className="bg-white border border-black/[0.07] rounded-xl flex flex-col overflow-hidden">
+            <div className="saas-surface rounded-xl flex flex-col overflow-hidden">
+              {/* Segmented Turn Progress Strip */}
+              <div className="px-5 py-3 border-b border-black/[0.06] bg-white flex items-center gap-1.5">
+                {Array.from({ length: maxTurns }).map((_, idx) => {
+                  const completed = idx < answersList.length;
+                  const active = !chatComplete && idx === answersList.length;
+                  return (
+                    <div
+                      key={idx}
+                      className={`h-1 flex-1 rounded-full transition-colors ${
+                        completed ? 'bg-neutral-950' : active ? 'bg-neutral-500' : 'bg-neutral-200'
+                      }`}
+                    />
+                  );
+                })}
+              </div>
+
               <div className="p-5 sm:p-6 space-y-4 max-h-[54vh] min-h-[320px] overflow-y-auto bg-[#FAFAFA]/60">
                 {chatMessages.map((msg) => (
                   <div

@@ -971,9 +971,9 @@ export const SuperAdminPanel: React.FC<SuperAdminPanelProps> = ({ user, onSignOu
           </div>
         ) : (
           <>
-            {/* Compact KPI Strip */}
-            <div className="bg-white border border-black/[0.07] rounded-xl grid grid-cols-2 lg:grid-cols-4 divide-y lg:divide-y-0 lg:divide-x divide-black/[0.06]">
-              <div className="p-4 sm:p-5">
+            {/* Compact Symmetrical KPI Strip */}
+            <div className="saas-grid-frame rounded-xl overflow-hidden grid grid-cols-2 lg:grid-cols-4 gap-px">
+              <div className="bg-white p-4 sm:p-5">
                 <p className="text-xs font-medium text-neutral-500">Users / Companies</p>
                 <p className="mt-1 font-mono text-2xl font-semibold text-neutral-950 tabular-nums">
                   {usersList.length}
@@ -982,7 +982,7 @@ export const SuperAdminPanel: React.FC<SuperAdminPanelProps> = ({ user, onSignOu
                   {userCounts.active} active · {userCounts.suspended} suspended · {userCounts.pending_review} pending
                 </p>
               </div>
-              <div className="p-4 sm:p-5">
+              <div className="bg-white p-4 sm:p-5">
                 <p className="text-xs font-medium text-neutral-500">API Keys Ready</p>
                 <p
                   className={`mt-1 font-mono text-2xl font-semibold tabular-nums ${
@@ -995,7 +995,7 @@ export const SuperAdminPanel: React.FC<SuperAdminPanelProps> = ({ user, onSignOu
                   {agentStatus?.keyRotation.provider.toUpperCase()} · {agentStatus?.keyRotation.model}
                 </p>
               </div>
-              <div className="p-4 sm:p-5">
+              <div className="bg-white p-4 sm:p-5">
                 <p className="text-xs font-medium text-neutral-500">Active AI Agents</p>
                 <p className="mt-1 font-mono text-2xl font-semibold text-neutral-950 tabular-nums">
                   {(agentStatus?.agentConfigs || []).filter((a) => a.enabled).length} / {(agentStatus?.agentConfigs || []).length}
@@ -1004,7 +1004,7 @@ export const SuperAdminPanel: React.FC<SuperAdminPanelProps> = ({ user, onSignOu
                   {(agentStatus?.agentConfigs || []).reduce((sum, a) => sum + (a.calls || 0), 0)} AI calls
                 </p>
               </div>
-              <div className="p-4 sm:p-5">
+              <div className="bg-white p-4 sm:p-5">
                 <p className="text-xs font-medium text-neutral-500">Jobs / Archived</p>
                 <p className="mt-1 font-mono text-2xl font-semibold text-neutral-950 tabular-nums">
                   {allJobs.length} / {allHistories.length}
@@ -1528,10 +1528,10 @@ export const SuperAdminPanel: React.FC<SuperAdminPanelProps> = ({ user, onSignOu
                         <tbody className="divide-y divide-black/[0.05]">
                           {(agentStatus?.keyRotation.slots || []).map((slot) => (
                             <tr key={slot.slotId} className="hover:bg-neutral-50/60 transition-colors">
-                              <td className="py-3 px-5 font-mono font-medium text-neutral-900">
-                                <div>{slot.slotId}</div>
-                                <div className="text-[10px] text-neutral-400 uppercase">{slot.provider}</div>
-                              </td>
+                                <td className="py-3 px-5 font-mono font-medium text-neutral-900">
+                                  <div>{slot.slotId}</div>
+                                  <div className="text-[11px] text-neutral-400 capitalize">{slot.provider.replace('_', ' ')}</div>
+                                </td>
                               <td className="py-3 px-4 font-mono text-neutral-600">
                                 <div>{slot.envVarName}</div>
                                 <div className="text-[11px] text-neutral-400">{slot.keyHint}</div>
@@ -2111,7 +2111,7 @@ export const SuperAdminPanel: React.FC<SuperAdminPanelProps> = ({ user, onSignOu
           <aside className="relative z-10 w-full max-w-md bg-white h-full border-l border-black/[0.08] shadow-xl flex flex-col">
             <div className="px-6 py-4 border-b border-black/[0.06] flex items-start justify-between gap-4">
               <div className="min-w-0">
-                <p className="text-[11px] font-medium uppercase tracking-wider text-neutral-400">
+                <p className="text-xs font-medium text-neutral-400">
                   Company Account
                 </p>
                 <h3 className="font-display text-base font-semibold text-neutral-950 truncate mt-0.5">

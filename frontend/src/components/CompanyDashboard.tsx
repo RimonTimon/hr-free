@@ -1375,8 +1375,8 @@ export const CompanyDashboard: React.FC<CompanyDashboardProps> = ({
                 onClick={() => setActiveTab(item.key)}
                 className={`w-full flex items-center gap-2.5 px-2.5 py-2 text-[13px] rounded-lg transition-colors whitespace-nowrap ${
                   active
-                    ? 'bg-black/[0.06] text-neutral-950 font-medium'
-                    : 'text-neutral-600 hover:text-neutral-950 hover:bg-black/[0.03]'
+                    ? 'bg-white text-neutral-950 font-medium border border-black/[0.07] shadow-2xs'
+                    : 'border border-transparent text-neutral-600 hover:text-neutral-950 hover:bg-black/[0.03]'
                 }`}
               >
                 <Icon className={`w-4 h-4 shrink-0 ${active ? 'text-neutral-950' : 'text-neutral-400'}`} />
@@ -1588,34 +1588,34 @@ export const CompanyDashboard: React.FC<CompanyDashboardProps> = ({
               {/* TAB 1: OVERVIEW */}
               {activeTab === 'overview' && (
                 <div className="space-y-6">
-                  {/* Unified 4-Column Hairline KPI Bar */}
-                  <div className="saas-surface rounded-xl grid grid-cols-2 lg:grid-cols-4 divide-y lg:divide-y-0 lg:divide-x divide-black/[0.06]">
-                    <div className="p-5">
-                      <p className="text-[11px] font-medium text-neutral-500 uppercase tracking-wider">
+                  {/* Unified 4-Column Symmetrical Hairline KPI Bar */}
+                  <div className="saas-grid-frame rounded-xl overflow-hidden grid grid-cols-2 lg:grid-cols-4 gap-px">
+                    <div className="bg-white p-5">
+                      <p className="text-xs font-medium text-neutral-500">
                         {t(lang, 'publishedJobsKpi')}
                       </p>
                       <p className="mt-2 font-mono text-2xl font-semibold text-neutral-950 tabular-nums">
                         {activeJobsCount}
                       </p>
                     </div>
-                    <div className="p-5">
-                      <p className="text-[11px] font-medium text-neutral-500 uppercase tracking-wider">
+                    <div className="bg-white p-5">
+                      <p className="text-xs font-medium text-neutral-500">
                         {t(lang, 'cvsSelectedKpi')}
                       </p>
                       <p className="mt-2 font-mono text-2xl font-semibold text-neutral-950 tabular-nums">
                         {applications.length}
                       </p>
                     </div>
-                    <div className="p-5">
-                      <p className="text-[11px] font-medium text-neutral-500 uppercase tracking-wider">
+                    <div className="bg-white p-5">
+                      <p className="text-xs font-medium text-neutral-500">
                         {t(lang, 'shortlistedKpi')}
                       </p>
                       <p className="mt-2 font-mono text-2xl font-semibold text-neutral-950 tabular-nums">
                         {shortlistedCount}
                       </p>
                     </div>
-                    <div className="p-5">
-                      <p className="text-[11px] font-medium text-neutral-500 uppercase tracking-wider">
+                    <div className="bg-white p-5">
+                      <p className="text-xs font-medium text-neutral-500">
                         {t(lang, 'pendingPurgeKpi')}
                       </p>
                       <p className="mt-2 font-mono text-2xl font-semibold text-neutral-950 tabular-nums">
@@ -1745,7 +1745,7 @@ export const CompanyDashboard: React.FC<CompanyDashboardProps> = ({
                       <div className="overflow-x-auto">
                         <table className="w-full text-left border-collapse">
                           <thead>
-                            <tr className="border-b border-black/[0.06] text-[11px] font-medium uppercase tracking-wider text-neutral-400">
+                            <tr className="border-b border-black/[0.06] text-xs font-medium text-neutral-500">
                               <th className="py-2.5 px-5">Role & Department</th>
                               <th className="py-2.5 px-4">Status</th>
                               <th className="py-2.5 px-4">Share & CV Drop</th>
@@ -2230,7 +2230,7 @@ export const CompanyDashboard: React.FC<CompanyDashboardProps> = ({
                                   {job.title}
                                 </span>
                                 <span
-                                  className={`font-mono text-[11px] uppercase ${
+                                  className={`text-xs font-medium capitalize ${
                                     job.status === 'published'
                                       ? 'text-emerald-700'
                                       : job.status === 'completed'
@@ -2498,7 +2498,7 @@ export const CompanyDashboard: React.FC<CompanyDashboardProps> = ({
                           <div className="overflow-x-auto">
                             <table className="w-full text-left border-collapse">
                               <thead>
-                                <tr className="border-b border-black/[0.06] text-[11px] font-medium uppercase tracking-wider text-neutral-400">
+                                <tr className="border-b border-black/[0.06] text-xs font-medium text-neutral-500">
                                   <th className="py-2.5 px-4">Rank</th>
                                   <th className="py-2.5 px-4">Candidate</th>
                                   <th className="py-2.5 px-4 text-right">AI Match</th>
@@ -2700,7 +2700,7 @@ export const CompanyDashboard: React.FC<CompanyDashboardProps> = ({
                       <div className="overflow-x-auto">
                         <table className="w-full text-left border-collapse">
                           <thead>
-                            <tr className="border-b border-black/[0.06] text-[11px] font-medium uppercase tracking-wider text-neutral-400">
+                            <tr className="border-b border-black/[0.06] text-xs font-medium text-neutral-500">
                               <th className="py-2.5 px-5">Candidate & Role</th>
                               <th className="py-2.5 px-4">Exam Status</th>
                               <th className="py-2.5 px-4 text-right">Overall / Integrity</th>
@@ -3323,7 +3323,7 @@ export const CompanyDashboard: React.FC<CompanyDashboardProps> = ({
                       <div className="overflow-x-auto">
                         <table className="w-full text-left border-collapse">
                           <thead>
-                            <tr className="border-b border-black/[0.06] text-[11px] font-medium uppercase tracking-wider text-neutral-400">
+                            <tr className="border-b border-black/[0.06] text-xs font-medium text-neutral-500">
                               <th className="py-2.5 px-5">Role</th>
                               <th className="py-2.5 px-4 text-right">CVs / Shortlisted / Invited</th>
                               <th className="py-2.5 px-4">Invited Top Candidates</th>
@@ -3380,7 +3380,7 @@ export const CompanyDashboard: React.FC<CompanyDashboardProps> = ({
           <aside className="relative z-10 w-full max-w-xl bg-white h-full border-l border-black/[0.08] shadow-xl flex flex-col">
             <div className="px-6 py-4 border-b border-black/[0.06] flex items-start justify-between gap-4">
               <div className="min-w-0">
-                <p className="text-[11px] font-medium uppercase tracking-wider text-neutral-400">
+                <p className="text-xs font-medium text-neutral-400">
                   Candidate CV Dossier
                 </p>
                 <h3 className="font-display text-lg font-semibold text-neutral-950 truncate mt-0.5">
@@ -3576,7 +3576,7 @@ export const CompanyDashboard: React.FC<CompanyDashboardProps> = ({
           <aside className="relative z-10 w-full max-w-xl bg-white h-full border-l border-black/[0.08] shadow-xl flex flex-col">
             <div className="px-6 py-4 border-b border-black/[0.06] flex items-start justify-between gap-4">
               <div className="min-w-0">
-                <p className="text-[11px] font-medium uppercase tracking-wider text-neutral-400">
+                <p className="text-xs font-medium text-neutral-400">
                   Exam Prompts & Rubrics
                 </p>
                 <h3 className="font-display text-lg font-semibold text-neutral-950 truncate mt-0.5">
@@ -3620,7 +3620,7 @@ export const CompanyDashboard: React.FC<CompanyDashboardProps> = ({
           <aside className="relative z-10 w-full max-w-2xl bg-white h-full border-l border-black/[0.08] shadow-xl flex flex-col">
             <div className="px-6 py-4 border-b border-black/[0.06] flex items-start justify-between gap-4">
               <div className="min-w-0">
-                <p className="text-[11px] font-medium uppercase tracking-wider text-blue-600">
+                <p className="text-xs font-medium text-blue-600">
                   AI Exam & Proctoring Report
                 </p>
                 <h3 className="font-display text-lg font-semibold text-neutral-950 truncate mt-0.5">
@@ -3652,26 +3652,26 @@ export const CompanyDashboard: React.FC<CompanyDashboardProps> = ({
             </div>
 
             <div className="flex-1 overflow-y-auto p-6 space-y-6">
-              <div className="grid grid-cols-2 sm:grid-cols-4 divide-y sm:divide-y-0 sm:divide-x divide-black/[0.06] border border-black/[0.07] rounded-xl bg-[#FAFAFA]">
-                <div className="p-4">
+              <div className="saas-grid-frame rounded-xl overflow-hidden grid grid-cols-2 sm:grid-cols-4 gap-px">
+                <div className="bg-[#FAFAFA] p-4">
                   <p className="text-[11px] text-neutral-500">Overall</p>
                   <p className="font-mono text-xl font-semibold text-neutral-950 tabular-nums mt-1">
                     {selectedInterviewReport.aiReport.overallScore}%
                   </p>
                 </div>
-                <div className="p-4">
+                <div className="bg-[#FAFAFA] p-4">
                   <p className="text-[11px] text-neutral-500">Technical</p>
                   <p className="font-mono text-xl font-semibold text-neutral-950 tabular-nums mt-1">
                     {selectedInterviewReport.aiReport.technicalScore}%
                   </p>
                 </div>
-                <div className="p-4">
+                <div className="bg-[#FAFAFA] p-4">
                   <p className="text-[11px] text-neutral-500">Communication</p>
                   <p className="font-mono text-xl font-semibold text-neutral-950 tabular-nums mt-1">
                     {selectedInterviewReport.aiReport.communicationScore}%
                   </p>
                 </div>
-                <div className="p-4">
+                <div className="bg-[#FAFAFA] p-4">
                   <p className="text-[11px] text-neutral-500">Integrity</p>
                   <p className="font-mono text-xl font-semibold text-emerald-700 tabular-nums mt-1">
                     {selectedInterviewReport.aiReport.integrityScore}%
@@ -3758,7 +3758,7 @@ export const CompanyDashboard: React.FC<CompanyDashboardProps> = ({
             <div className="max-h-80 overflow-y-auto p-2 space-y-3 text-xs">
               {cmdMatches.views.length > 0 && (
                 <div>
-                  <p className="px-2.5 py-1 text-[10px] font-medium uppercase tracking-wider text-neutral-400">
+                  <p className="px-2.5 py-1 text-[11px] font-medium text-neutral-400">
                     Workspace Views
                   </p>
                   {cmdMatches.views.map((item) => {
@@ -3783,7 +3783,7 @@ export const CompanyDashboard: React.FC<CompanyDashboardProps> = ({
 
               {cmdMatches.jobMatches.length > 0 && (
                 <div>
-                  <p className="px-2.5 py-1 text-[10px] font-medium uppercase tracking-wider text-neutral-400">
+                  <p className="px-2.5 py-1 text-[11px] font-medium text-neutral-400">
                     Job Pipelines
                   </p>
                   {cmdMatches.jobMatches.map((j) => (
@@ -3806,7 +3806,7 @@ export const CompanyDashboard: React.FC<CompanyDashboardProps> = ({
 
               {cmdMatches.appMatches.length > 0 && (
                 <div>
-                  <p className="px-2.5 py-1 text-[10px] font-medium uppercase tracking-wider text-neutral-400">
+                  <p className="px-2.5 py-1 text-[11px] font-medium text-neutral-400">
                     Candidates in Selected Role
                   </p>
                   {cmdMatches.appMatches.map((a) => (
