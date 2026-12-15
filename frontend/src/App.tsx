@@ -296,6 +296,10 @@ function AppShell() {
     <Suspense fallback={<RouteLoader />}>
       <LandingPage
         user={user}
+        isSuperAdmin={Boolean(
+          user?.emailVerified &&
+            (isBootstrapAdminEmail(user.email) || profile?.role === 'super_admin')
+        )}
         authLoading={!authReady}
         authError={authError}
         onSignIn={handleSignIn}

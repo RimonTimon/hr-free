@@ -1,9 +1,10 @@
-import React, { useCallback, useEffect, useMemo, useState } from 'react';
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import type { User } from 'firebase/auth';
 import {
   collection,
   deleteDoc,
   doc,
+  getDoc,
   getDocs,
   limit,
   query,
@@ -82,6 +83,93 @@ function formatCountdown(targetMs: number, nowMs: number): string {
   return `${String(h).padStart(2, '0')}:${String(m).padStart(2, '0')}:${String(s).padStart(2, '0')}`;
 }
 
+const PurgeCountdownBadge: React.FC<{ targetMs: number }> = ({ targetMs }) => {
+  const [nowMs, setNowMs] = useState(() => Date.now());
+  useEffect(() => {
+    const id = window.setInterval(() => setNowMs(Date.now()), 1000);
+    return () => window.clearInterval(id);
+  }, []);
+  return (
+    <span className="font-mono text-amber-700 font-medium tabular-nums">
+      Auto-purge countdown: {formatCountdown(targetMs, nowMs)}
+    </span>
+  );
+};
+
+function saveLocalJobAliases(jobId: string, aliases: string[]): void {
+  try {
+    if (aliases.length > 0) {
+      window.localStorage.setItem(`hireme_job_aliases_${jobId}`, JSON.stringify(aliases.slice(0, 25)));
+    }
+  } catch {
+    // Ignore storage quota errors
+  }
+}
+
+function loadLocalJobAliases(jobId: string): string[] {
+  try {
+    const raw = window.localStorage.getItem(`hireme_job_aliases_${jobId}`);
+    if (!raw) return [];
+    const parsed = JSON.parse(raw);
+    return Array.isArray(parsed) ? parsed.map((x) => String(x)).filter(Boolean).slice(0, 25) : [];
+  } catch {
+    return [];
+  }
+}
+
+function buildGmailComposeUrl(email: string, subject: string, body: string): string {
+  const safeBody = body.slice(0, 1600);
+  const params = new URLSearchParams({
+    view: 'cm',
+    fs: '1',
+    to: email,
+    su: subject,
+    body: safeBody,
+  });
+  return `https://mail.google.com/mail/?${params.toString()}`;
+}
+
+function downloadEmlFile(res: EmailDispatchItemResult): void {
+  const cleanHeader = (val: string) => val.replace(/[\r\n\0]+/g, ' ').trim();
+  const body = res.bodyPreview.replace(/\r?\n/g, '\r\n');
+  const emlContent = [
+    `To: ${cleanHeader(res.fullName)} <${cleanHeader(res.email)}>`,
+    `Subject: ${cleanHeader(res.subject)}`,
+    'MIME-Version: 1.0',
+    'Content-Type: text/plain; charset=UTF-8',
+    'Content-Transfer-Encoding: 8bit',
+    '',
+    body,
+  ].join('\r\n');
+
+  const blob = new Blob([emlContent], { type: 'message/rfc822;charset=utf-8' });
+  const url = URL.createObjectURL(blob);
+  const anchor = document.createElement('a');
+  const safeSlug = (res.fullName || 'candidate')
+    .toLowerCase()
+    .replace(/[^a-z0-9]+/g, '-')
+    .replace(/^-+|-+$/g, '')
+    .slice(0, 40);
+  anchor.href = url;
+  anchor.download = `${safeSlug || 'candidate'}-invite.eml`;
+  document.body.appendChild(anchor);
+  anchor.click();
+  document.body.removeChild(anchor);
+  window.setTimeout(() => URL.revokeObjectURL(url), 1000);
+}
+
+function formatEmailStatusMeta(res: EmailDispatchItemResult): { label: string; className: string } {
+  if (res.status === 'sent_smtp') {
+    if (res.provider === 'brevo') return { label: 'Sent (Brevo)', className: 'text-emerald-700' };
+    if (res.provider === 'resend') return { label: 'Sent (Resend)', className: 'text-emerald-700' };
+    return { label: 'Sent (Python SMTP)', className: 'text-emerald-700' };
+  }
+  if (res.status === 'queued_ready') {
+    return { label: 'Ready (Free Send)', className: 'text-blue-600' };
+  }
+  return { label: 'Failed', className: 'text-red-700' };
+}
+
 export const CompanyDashboard: React.FC<CompanyDashboardProps> = ({
   user,
   profile,
@@ -108,7 +196,7 @@ export const CompanyDashboard: React.FC<CompanyDashboardProps> = ({
   const [loadingApps, setLoadingApps] = useState(false);
   const [bannerMsg, setBannerMsg] = useState<{ type: 'info' | 'error'; text: string } | null>(null);
   const [copiedId, setCopiedId] = useState('');
-  const [nowTick, setNowTick] = useState(() => Date.now());
+  const appsCacheRef = useRef<Map<string, { items: CandidateApplication[]; cachedAt: number }>>(new Map());
 
   // Company name quick edit
   const [companyNameInput, setCompanyNameInput] = useState(
@@ -130,6 +218,7 @@ export const CompanyDashboard: React.FC<CompanyDashboardProps> = ({
     responsibilities: string[];
     requiredSkills: string[];
     qualifications: string[];
+    semanticAliases?: string[];
     facebookPost: string;
     rotatedSlot?: string;
   } | null>(null);
@@ -143,12 +232,17 @@ export const CompanyDashboard: React.FC<CompanyDashboardProps> = ({
   const [searchQuery, setSearchQuery] = useState('');
   const [statusFilter, setStatusFilter] = useState<'all' | CandidateApplication['status']>('all');
   const [aiTopLimit, setAiTopLimit] = useState<10 | 15 | 20>(15);
+  const [strictPassGate, setStrictPassGate] = useState(true);
   const [extraFilterSkills, setExtraFilterSkills] = useState('');
   const [lastScreeningMeta, setLastScreeningMeta] = useState<{
     totalCandidates: number;
+    stage1PassedCount: number;
+    borderlineRescuedCount: number;
     aiEvaluatedCount: number;
     preFilteredSkippedCount: number;
     tokensSavedPct: number;
+    indexTimeMs: number;
+    strictPassGate: boolean;
   } | null>(null);
   const [screeningLoading, setScreeningLoading] = useState(false);
   const [inspectedApp, setInspectedApp] = useState<CandidateApplication | null>(null);
@@ -182,9 +276,13 @@ export const CompanyDashboard: React.FC<CompanyDashboardProps> = ({
   const [feedbackCustomMessage, setFeedbackCustomMessage] = useState('');
   const [feedbackDispatching, setFeedbackDispatching] = useState(false);
   const [feedbackResults, setFeedbackResults] = useState<EmailDispatchItemResult[]>([]);
+  const [autoCloseAfterTopN, setAutoCloseAfterTopN] = useState(true);
 
-  // Retention / 24h cleanup
+  // Retention / configurable auto-purge & platform policy sync
   const [retentionBusyJobId, setRetentionBusyJobId] = useState('');
+  const [platformRetentionHours, setPlatformRetentionHours] = useState(24);
+  const [platformMaxAppsPerJob, setPlatformMaxAppsPerJob] = useState(100);
+  const staleAutoClosedRef = useRef<Set<string>>(new Set());
 
   const isSuperAdmin =
     Boolean(user.emailVerified) &&
@@ -202,11 +300,6 @@ export const CompanyDashboard: React.FC<CompanyDashboardProps> = ({
     setConfirmDeleteAppId('');
     setLastScreeningMeta(null);
   }, [selectedJobId]);
-
-  useEffect(() => {
-    const id = window.setInterval(() => setNowTick(Date.now()), 1000);
-    return () => window.clearInterval(id);
-  }, []);
 
   // Global Cmd+K / Ctrl+K shortcut + Escape dismissal for command palette & drawers
   useEffect(() => {
@@ -250,12 +343,23 @@ export const CompanyDashboard: React.FC<CompanyDashboardProps> = ({
   const loadWorkspaceData = useCallback(async () => {
     setLoadingData(true);
     try {
-      const [jobsSnap, interviewsSnap, historiesSnap, dispatchesSnap] = await Promise.all([
+      const [jobsSnap, interviewsSnap, historiesSnap, dispatchesSnap, settingsSnap] = await Promise.all([
         getDocs(query(collection(db, 'jobs'), where('companyId', '==', user.uid), limit(50))),
         getDocs(query(collection(db, 'interviews'), where('companyId', '==', user.uid), limit(100))),
         getDocs(query(collection(db, 'hiring_histories'), where('companyId', '==', user.uid), limit(50))),
         getDocs(query(collection(db, 'email_dispatches'), where('companyId', '==', user.uid), limit(50))),
+        getDoc(doc(db, 'system_settings', 'global')).catch(() => null),
       ]);
+
+      if (settingsSnap && settingsSnap.exists()) {
+        const s = settingsSnap.data() as { retentionHours?: number; maxAppsPerJob?: number };
+        if (typeof s.retentionHours === 'number') {
+          setPlatformRetentionHours(Math.max(1, Math.min(168, s.retentionHours)));
+        }
+        if (typeof s.maxAppsPerJob === 'number') {
+          setPlatformMaxAppsPerJob(Math.max(5, Math.min(500, s.maxAppsPerJob)));
+        }
+      }
 
       const jobList = jobsSnap.docs
         .map((d) => ({ id: d.id, ...(d.data() as Omit<JobPost, 'id'>) }))
@@ -294,9 +398,14 @@ export const CompanyDashboard: React.FC<CompanyDashboardProps> = ({
   }, [loadWorkspaceData]);
 
   const loadApplicationsForJob = useCallback(
-    async (jobId: string) => {
+    async (jobId: string, forceRefresh = true) => {
       if (!jobId) {
         setApplications([]);
+        return;
+      }
+      const cached = appsCacheRef.current.get(jobId);
+      if (!forceRefresh && cached && Date.now() - cached.cachedAt < 60_000) {
+        setApplications(cached.items);
         return;
       }
       setLoadingApps(true);
@@ -316,6 +425,7 @@ export const CompanyDashboard: React.FC<CompanyDashboardProps> = ({
             if (b.aiScore !== a.aiScore) return b.aiScore - a.aiScore;
             return (b.createdAt?.toMillis?.() || 0) - (a.createdAt?.toMillis?.() || 0);
           });
+        appsCacheRef.current.set(jobId, { items: list, cachedAt: Date.now() });
         setApplications(list);
       } catch (err) {
         console.error(`Failed to load applications for ${path}:`, err);
@@ -328,12 +438,26 @@ export const CompanyDashboard: React.FC<CompanyDashboardProps> = ({
   );
 
   useEffect(() => {
-    void loadApplicationsForJob(selectedJobId);
+    void loadApplicationsForJob(selectedJobId, false);
   }, [selectedJobId, loadApplicationsForJob]);
 
+  // O(1) Lookup Indexes for Jobs, Interviews & Candidate Search
+  const jobById = useMemo(() => new Map(jobs.map((j) => [j.id, j])), [jobs]);
+  const interviewById = useMemo(() => new Map(interviews.map((i) => [i.id, i])), [interviews]);
+  const appSearchIndex = useMemo(() => {
+    const idx = new Map<string, string>();
+    for (const a of applications) {
+      idx.set(
+        a.id,
+        `${a.fullName} ${a.email} ${a.education} ${a.skills.join(' ')} ${a.aiReasoning}`.toLowerCase()
+      );
+    }
+    return idx;
+  }, [applications]);
+
   const selectedJob = useMemo(
-    () => jobs.find((j) => j.id === selectedJobId) || null,
-    [jobs, selectedJobId]
+    () => (selectedJobId ? jobById.get(selectedJobId) || null : null),
+    [jobById, selectedJobId]
   );
 
   const jobInterviews = useMemo(
@@ -346,13 +470,9 @@ export const CompanyDashboard: React.FC<CompanyDashboardProps> = ({
     return applications.filter((app) => {
       if (statusFilter !== 'all' && app.status !== statusFilter) return false;
       if (!q) return true;
-      return (
-        app.fullName.toLowerCase().includes(q) ||
-        app.email.toLowerCase().includes(q) ||
-        app.skills.some((s) => s.toLowerCase().includes(q))
-      );
+      return (appSearchIndex.get(app.id) || '').includes(q);
     });
-  }, [applications, searchQuery, statusFilter]);
+  }, [applications, searchQuery, statusFilter, appSearchIndex]);
 
   const rankedForMailer = useMemo(() => {
     return [...applications]
@@ -568,6 +688,7 @@ export const CompanyDashboard: React.FC<CompanyDashboardProps> = ({
         responsibilities: data.responsibilities,
         requiredSkills: data.requiredSkills,
         qualifications: data.qualifications,
+        semanticAliases: data.semanticAliases || [],
         facebookPost: data.facebookPost,
         rotatedSlot: data.meta?.rotatedSlot,
       });
@@ -602,8 +723,14 @@ export const CompanyDashboard: React.FC<CompanyDashboardProps> = ({
       generatedDraft.requiredSkills.map((s) => s.trim()).filter(Boolean).slice(0, 15);
     const safeQualifications =
       generatedDraft.qualifications.map((q) => q.trim()).filter(Boolean).slice(0, 10);
+    const safeSemanticAliases = (generatedDraft.semanticAliases || [])
+      .map((a) => a.trim().slice(0, 180))
+      .filter(Boolean)
+      .slice(0, 25);
 
-    const payload = {
+    saveLocalJobAliases(jobId, safeSemanticAliases);
+
+    const basePayload = {
       companyName: (companyNameInput.trim() || 'HireMe Partner').slice(0, 120),
       title: roleTitle.trim().slice(0, 140),
       department: (department.trim() || 'General').slice(0, 80),
@@ -622,18 +749,33 @@ export const CompanyDashboard: React.FC<CompanyDashboardProps> = ({
       status: targetStatus,
       updatedAt: serverTimestamp(),
     };
+    const payloadWithAliases =
+      safeSemanticAliases.length > 0 ? { ...basePayload, semanticAliases: safeSemanticAliases } : basePayload;
 
-    try {
+    const writeJobDoc = async (docPayload: Record<string, unknown>) => {
       if (editingJobId) {
-        await updateDoc(doc(db, 'jobs', editingJobId), payload);
+        await updateDoc(doc(db, 'jobs', editingJobId), docPayload);
       } else {
         await setDoc(doc(db, 'jobs', jobId), {
-          ...payload,
+          ...docPayload,
           companyId: user.uid,
           completedAt: null,
           purgeAfterAt: null,
           createdAt: serverTimestamp(),
         });
+      }
+    };
+
+    try {
+      try {
+        await writeJobDoc(payloadWithAliases);
+      } catch (err) {
+        const msg = err instanceof Error ? err.message.toLowerCase() : '';
+        if (safeSemanticAliases.length > 0 && (msg.includes('permission') || msg.includes('missing or insufficient'))) {
+          await writeJobDoc(basePayload);
+        } else {
+          throw err;
+        }
       }
 
       const wasEditing = Boolean(editingJobId);
@@ -674,11 +816,13 @@ export const CompanyDashboard: React.FC<CompanyDashboardProps> = ({
     setSkillsInput(job.requiredSkills.join(', '));
     setJobLang(job.language || 'en');
     setJobNotes('');
+    const mergedAliases = job.semanticAliases?.length ? job.semanticAliases : loadLocalJobAliases(job.id);
     setGeneratedDraft({
       summary: job.summary,
       responsibilities: [...job.responsibilities],
       requiredSkills: [...job.requiredSkills],
       qualifications: [...job.qualifications],
+      semanticAliases: [...mergedAliases],
       facebookPost: job.facebookPost,
     });
     setActiveTab('jobs');
@@ -776,6 +920,10 @@ export const CompanyDashboard: React.FC<CompanyDashboardProps> = ({
           responsibilities: selectedJob.responsibilities,
           requiredSkills: selectedJob.requiredSkills,
           qualifications: selectedJob.qualifications,
+          semanticAliases:
+            selectedJob.semanticAliases && selectedJob.semanticAliases.length > 0
+              ? selectedJob.semanticAliases
+              : loadLocalJobAliases(selectedJob.id),
         },
         candidates: applications.map((a) => ({
           id: a.id,
@@ -789,11 +937,13 @@ export const CompanyDashboard: React.FC<CompanyDashboardProps> = ({
         shortlistThreshold: 70,
         aiTopLimit,
         additionalSkills,
+        strictPassGate,
       });
 
-      const batch = writeBatch(db);
+      const appById = new Map(applications.map((a) => [a.id, a]));
+      const dirtyUpdates: Array<{ id: string; data: Record<string, unknown> }> = [];
       for (const item of result.rankedCandidates) {
-        const existingApp = applications.find((a) => a.id === item.candidateId);
+        const existingApp = appById.get(item.candidateId);
         if (!existingApp) continue;
         const nextStatus =
           existingApp.status === 'submitted'
@@ -801,37 +951,78 @@ export const CompanyDashboard: React.FC<CompanyDashboardProps> = ({
               ? 'shortlisted'
               : 'submitted'
             : existingApp.status;
-        batch.update(doc(db, 'jobs', selectedJob.id, 'applications', item.candidateId), {
-          aiScore: item.aiScore,
-          skillMatchScore: item.skillMatchScore,
-          responsibilityMatchScore: item.responsibilityMatchScore,
-          aiRank: item.aiRank,
-          matchedSkills: item.matchedSkills.slice(0, 15),
-          missingSkills: item.missingSkills.slice(0, 15),
-          aiReasoning: item.aiReasoning.slice(0, 800),
-          status: nextStatus,
-          updatedAt: serverTimestamp(),
+        const nextMatched = item.matchedSkills.slice(0, 15);
+        const nextMissing = item.missingSkills.slice(0, 15);
+        const nextReason = item.aiReasoning.slice(0, 800);
+        if (
+          existingApp.aiScore === item.aiScore &&
+          existingApp.skillMatchScore === item.skillMatchScore &&
+          existingApp.responsibilityMatchScore === item.responsibilityMatchScore &&
+          existingApp.aiRank === item.aiRank &&
+          existingApp.status === nextStatus &&
+          existingApp.aiReasoning === nextReason
+        ) {
+          continue;
+        }
+        dirtyUpdates.push({
+          id: item.candidateId,
+          data: {
+            aiScore: item.aiScore,
+            skillMatchScore: item.skillMatchScore,
+            responsibilityMatchScore: item.responsibilityMatchScore,
+            aiRank: item.aiRank,
+            matchedSkills: nextMatched,
+            missingSkills: nextMissing,
+            aiReasoning: nextReason,
+            status: nextStatus,
+            updatedAt: serverTimestamp(),
+          },
         });
       }
-      await batch.commit();
-      await loadApplicationsForJob(selectedJob.id);
+
+      for (let i = 0; i < dirtyUpdates.length; i += 400) {
+        const chunk = dirtyUpdates.slice(i, i + 400);
+        const batch = writeBatch(db);
+        for (const upd of chunk) {
+          batch.update(doc(db, 'jobs', selectedJob.id, 'applications', upd.id), upd.data);
+        }
+        await batch.commit();
+      }
+      await loadApplicationsForJob(selectedJob.id, true);
 
       const total = result.meta?.totalCandidates ?? result.rankedCandidates.length;
+      const stage1PassedCount = result.meta?.stage1PassedCount ?? 0;
+      const borderlineRescuedCount = result.meta?.borderlineRescuedCount ?? 0;
       const aiCount = result.meta?.aiEvaluatedCount ?? 0;
       const skipped = result.meta?.preFilteredSkippedCount ?? 0;
       const savedPct = result.meta?.tokensSavedPct ?? 0;
+      const indexTimeMs = result.meta?.indexTimeMs ?? 0;
+      const usedStrict = result.meta?.strictPassGate ?? strictPassGate;
       setLastScreeningMeta({
         totalCandidates: total,
+        stage1PassedCount,
+        borderlineRescuedCount,
         aiEvaluatedCount: aiCount,
         preFilteredSkippedCount: skipped,
         tokensSavedPct: savedPct,
+        indexTimeMs,
+        strictPassGate: usedStrict,
       });
 
-      showBanner(
-        aiCount > 0 && skipped > 0
-          ? `Pre-filtered ${total} CVs locally (0 AI tokens) → AI deep-ranked Top ${aiCount} finalists (${savedPct}% AI tokens saved).`
-          : `Ranked ${result.rankedCandidates.length} candidate(s) with Python CV Agent (API Pool ${result.meta?.rotatedSlot || 'slot-1'}).`
-      );
+      if (usedStrict && stage1PassedCount === 0 && borderlineRescuedCount === 0) {
+        showBanner(
+          `0 of ${total} CVs met 100% of all 5 strict Stage-1 criteria (${indexTimeMs}ms indexed) — 0 AI tokens spent. Switch to Flexible Top-K if needed.`
+        );
+      } else if (aiCount > 0) {
+        const rescueNote = borderlineRescuedCount > 0 ? ` (+${borderlineRescuedCount} semantic borderline)` : '';
+        showBanner(
+          `Stage-1 PASS: ${stage1PassedCount}/${total} CVs${rescueNote} → AI ranked Top ${aiCount} finalists (${savedPct}% AI tokens saved, ${indexTimeMs}ms indexed).`
+        );
+      } else {
+        showBanner(
+          `Stage-1 PASS: ${stage1PassedCount} of ${total} CVs ranked deterministically (${result.meta?.rotatedSlot || 'python-fallback'}).`
+        );
+      }
     } catch (err) {
       showBanner(err instanceof Error ? err.message : 'AI screening failed.', 'error');
     } finally {
@@ -1035,7 +1226,10 @@ export const CompanyDashboard: React.FC<CompanyDashboardProps> = ({
           jobId: selectedJob.id,
           companyId: user.uid,
           applicationId: app.id,
-          candidateFirstName: app.fullName.split(' ')[0].slice(0, 80) || app.fullName.slice(0, 80),
+          candidateFirstName:
+            app.fullName.trim().split(/\s+/)[0]?.slice(0, 80) ||
+            app.fullName.trim().slice(0, 80) ||
+            'Candidate',
           jobTitle: selectedJob.title,
           companyName: selectedJob.companyName,
           accessMode: 'token_link',
@@ -1088,8 +1282,8 @@ export const CompanyDashboard: React.FC<CompanyDashboardProps> = ({
       setActiveTab('interviews');
       showBanner(
         inviteRes.smtpConfigured
-          ? `Created & emailed ${recipients.length} mock interview room(s) via SMTP.`
-          : `Created ${recipients.length} mock interview room(s). Email previews are ready in the Mock Interviews tab.`
+          ? `Created & emailed ${recipients.length} mock interview room(s) via ${inviteRes.emailProviderLabel || 'Email Agent'}.`
+          : `Created ${recipients.length} mock interview room(s). Use 1-click Gmail Web, .eml download, or Open Mail in Mock Interviews.`
       );
     } catch (err) {
       showBanner(err instanceof Error ? err.message : 'Unable to send bulk mock interviews.', 'error');
@@ -1170,8 +1364,8 @@ export const CompanyDashboard: React.FC<CompanyDashboardProps> = ({
 
       showBanner(
         res.smtpConfigured
-          ? `Sent transparent feedback emails to ${res.dispatchedCount} non-selected candidate(s).`
-          : `Prepared ${res.dispatchedCount} feedback email(s). Open or send directly from the Mailer previews below.`
+          ? `Sent transparent feedback emails to ${res.dispatchedCount} candidate(s) via ${res.emailProviderLabel || 'Email Agent'}.`
+          : `Prepared ${res.dispatchedCount} feedback email(s). Send for free with Gmail Web, .eml download, or Open Mail below.`
       );
     } catch (err) {
       showBanner(err instanceof Error ? err.message : 'Failed to prepare feedback emails.', 'error');
@@ -1229,11 +1423,21 @@ export const CompanyDashboard: React.FC<CompanyDashboardProps> = ({
       });
 
       await Promise.all([loadWorkspaceData(), loadApplicationsForJob(selectedJob.id)]);
-      showBanner(
-        res.smtpConfigured
-          ? `Sent ${res.dispatchedCount} main interview invitation email(s) via SMTP.`
-          : `Prepared ${res.dispatchedCount} main interview invitation(s). Configure SMTP in Settings > Secrets for direct sending, or open any ready email below.`
-      );
+
+      if (autoCloseAfterTopN && res.dispatchedCount > 0 && selectedJob.status === 'published') {
+        await handleCompleteHiringProcess(selectedJob, { silentTabSwitch: true });
+        showBanner(
+          res.smtpConfigured
+            ? `Sent ${res.dispatchedCount} main interview invite(s) via ${res.emailProviderLabel || 'Email Agent'}, closed "${selectedJob.title}", saved permanent history, and scheduled ${platformRetentionHours}h CV purge.`
+            : `Prepared ${res.dispatchedCount} main interview invite(s) (send free via Gmail Web or .eml below), closed "${selectedJob.title}", saved permanent history, and scheduled ${platformRetentionHours}h CV purge.`
+        );
+      } else {
+        showBanner(
+          res.smtpConfigured
+            ? `Sent ${res.dispatchedCount} main interview invitation email(s) via ${res.emailProviderLabel || 'Email Agent'}.`
+            : `Prepared ${res.dispatchedCount} main interview invitation(s). Send for free with Gmail Web, .eml download, or Open Mail below.`
+        );
+      }
     } catch (err) {
       showBanner(err instanceof Error ? err.message : 'Failed to send invitations.', 'error');
     } finally {
@@ -1241,10 +1445,15 @@ export const CompanyDashboard: React.FC<CompanyDashboardProps> = ({
     }
   };
 
-  // Complete Hiring Process -> Compact Permanent History + 24h Auto-Purge Schedule
-  const handleCompleteHiringProcess = async (job: JobPost) => {
+  // Complete Hiring Process -> Compact Permanent History + Immediate Rejected-CV Cleanup + Auto-Purge Schedule
+  const handleCompleteHiringProcess = useCallback(async (
+    job: JobPost,
+    options?: { silentTabSwitch?: boolean }
+  ) => {
     setRetentionBusyJobId(job.id);
-    setBannerMsg(null);
+    if (!options?.silentTabSwitch) {
+      setBannerMsg(null);
+    }
     try {
       const [appSnap, intSnap] = await Promise.all([
         getDocs(query(collection(db, 'jobs', job.id, 'applications'), where('companyId', '==', user.uid), limit(250))),
@@ -1258,7 +1467,7 @@ export const CompanyDashboard: React.FC<CompanyDashboardProps> = ({
         ),
       ]);
 
-      const jobApps = appSnap.docs.map((d) => ({ id: d.id, ...d.data() }));
+      const jobApps = appSnap.docs.map((d) => ({ id: d.id, ...d.data() })) as Array<Record<string, unknown> & { id: string }>;
       const jobInts = intSnap.docs.map((d) => ({ id: d.id, ...d.data() }));
 
       const plan = await apiPlanRetention({
@@ -1270,7 +1479,7 @@ export const CompanyDashboard: React.FC<CompanyDashboardProps> = ({
         },
         applications: jobApps,
         interviews: jobInts,
-        retentionHours: 24,
+        retentionHours: platformRetentionHours,
       });
 
       const purgeAfterDate = new Date(plan.compactHistory.purgeAfterIso);
@@ -1303,17 +1512,44 @@ export const CompanyDashboard: React.FC<CompanyDashboardProps> = ({
         createdAt: serverTimestamp(),
       });
 
+      // Immediately purge rejected CVs so unselected PII/CV text never lingers in Firestore
+      const rejectedDocs = appSnap.docs.filter((d) => d.data()?.status === 'rejected');
+      for (let i = 0; i < rejectedDocs.length; i += 100) {
+        const chunk = rejectedDocs.slice(i, i + 100);
+        const batch = writeBatch(db);
+        chunk.forEach((d) => batch.delete(d.ref));
+        await batch.commit();
+      }
+
       await loadWorkspaceData();
-      setActiveTab('retention');
-      showBanner(
-        `Hiring closed for "${job.title}". Compact summary saved; all CVs & interview answers will auto-purge in 24 hours.`
-      );
+      if (!options?.silentTabSwitch) {
+        setActiveTab('retention');
+        showBanner(
+          `Hiring closed for "${job.title}". Compact summary saved${rejectedDocs.length > 0 ? `, ${rejectedDocs.length} rejected CV(s) purged immediately` : ''}; remaining CVs auto-purge in ${plan.compactHistory.retentionHours}h.`
+        );
+      }
     } catch (err) {
       showBanner(err instanceof Error ? err.message : 'Failed to complete hiring process.', 'error');
     } finally {
       setRetentionBusyJobId('');
     }
-  };
+  }, [loadWorkspaceData, platformRetentionHours, user.uid]);
+
+  // Auto-close abandoned published jobs older than 14 days so CVs never linger indefinitely
+  useEffect(() => {
+    const FOURTEEN_DAYS_MS = 14 * 86_400_000;
+    const staleJob = jobs.find(
+      (j) =>
+        j.status === 'published' &&
+        !staleAutoClosedRef.current.has(j.id) &&
+        j.createdAt?.toMillis &&
+        Date.now() - j.createdAt.toMillis() >= FOURTEEN_DAYS_MS
+    );
+    if (staleJob && !retentionBusyJobId) {
+      staleAutoClosedRef.current.add(staleJob.id);
+      void handleCompleteHiringProcess(staleJob, { silentTabSwitch: true });
+    }
+  }, [jobs, retentionBusyJobId, handleCompleteHiringProcess]);
 
   const navItems: Array<{ key: TabKey; label: string; icon: React.ComponentType<{ className?: string }> }> = [
     { key: 'overview', label: t(lang, 'overview'), icon: LayoutDashboard },
@@ -2383,7 +2619,9 @@ export const CompanyDashboard: React.FC<CompanyDashboardProps> = ({
                               {selectedJob.title}
                             </h2>
                             <div className="mt-1 flex flex-wrap items-center gap-2.5 text-xs text-neutral-500">
-                              <span className="font-mono tabular-nums">{applications.length} CVs</span>
+                              <span className="font-mono tabular-nums">
+                                {applications.length} / {platformMaxAppsPerJob} CVs
+                              </span>
                               <span aria-hidden="true">·</span>
                               <span className="truncate">Skills: {selectedJob.requiredSkills.slice(0, 5).join(', ')}</span>
                               <span aria-hidden="true">·</span>
@@ -2438,12 +2676,12 @@ export const CompanyDashboard: React.FC<CompanyDashboardProps> = ({
                           </div>
                         </div>
 
-                        {/* Two-Stage Pre-Filter Bar (0-Token Local Filter -> AI Deep-Rank Top-K) */}
+                        {/* Two-Phase Gate Bar (0-Token 5-Pillar Stage-1 Gate -> AI Shortlist on Experience & Extra Skills) */}
                         <div className="pt-4 border-t border-black/[0.06] flex flex-col lg:flex-row lg:items-end justify-between gap-3">
                           <div className="flex-1 grid grid-cols-1 sm:grid-cols-12 gap-3">
-                            <div className="sm:col-span-8">
+                            <div className="sm:col-span-6">
                               <label className="block text-[11px] font-medium text-neutral-500 mb-1">
-                                Additional Relevant Skills for Local Pre-Filter (optional, 0 AI tokens)
+                                Additional Relevant Skills (Stage-1 &amp; AI Ranking)
                               </label>
                               <input
                                 type="text"
@@ -2453,9 +2691,23 @@ export const CompanyDashboard: React.FC<CompanyDashboardProps> = ({
                                 className="saas-input py-1.5 text-xs"
                               />
                             </div>
-                            <div className="sm:col-span-4">
+                            <div className="sm:col-span-3">
                               <label className="block text-[11px] font-medium text-neutral-500 mb-1">
-                                AI Deep-Rank Finalists Cap
+                                Stage-1 Gate
+                              </label>
+                              <select
+                                value={strictPassGate ? 'strict' : 'flexible'}
+                                onChange={(e) => setStrictPassGate(e.target.value === 'strict')}
+                                aria-label="Stage-1 qualification gate"
+                                className="saas-input py-1.5 text-xs font-medium"
+                              >
+                                <option value="strict">Strict 100% Pass</option>
+                                <option value="flexible">Flexible Top-K</option>
+                              </select>
+                            </div>
+                            <div className="sm:col-span-3">
+                              <label className="block text-[11px] font-medium text-neutral-500 mb-1">
+                                AI Finalists Cap
                               </label>
                               <select
                                 value={aiTopLimit}
@@ -2477,18 +2729,27 @@ export const CompanyDashboard: React.FC<CompanyDashboardProps> = ({
                             className="px-4 py-2 text-xs font-medium text-white bg-neutral-950 rounded-lg hover:bg-neutral-800 disabled:opacity-40 whitespace-nowrap shrink-0"
                           >
                             {screeningLoading
-                              ? 'Pre-filtering & AI Ranking...'
-                              : applications.length > aiTopLimit
-                                ? `Pre-filter ${applications.length} → AI Top ${aiTopLimit}`
-                                : t(lang, 'rankWithAi')}
+                              ? 'Checking Stage-1 & AI Ranking...'
+                              : strictPassGate
+                                ? `Stage-1 Pass (${applications.length}) → AI Top ${aiTopLimit}`
+                                : applications.length > aiTopLimit
+                                  ? `Pre-filter ${applications.length} → AI Top ${aiTopLimit}`
+                                  : t(lang, 'rankWithAi')}
                           </button>
                         </div>
 
                         {lastScreeningMeta && (
                           <div className="text-xs text-neutral-600 bg-neutral-50 border border-black/[0.06] rounded-lg px-3 py-2 flex flex-wrap items-center justify-between gap-2">
                             <span>
-                              Stage 1 pre-filtered <strong className="text-neutral-950">{lastScreeningMeta.totalCandidates}</strong> CVs by skills, role fit &amp; experience (0 AI tokens)
-                              {' → '}Stage 2 AI ranked Top <strong className="text-neutral-950">{lastScreeningMeta.aiEvaluatedCount}</strong>.
+                              Stage-1 PASS:{' '}
+                              <strong className="text-neutral-950">{lastScreeningMeta.stage1PassedCount}</strong> /{' '}
+                              <strong className="text-neutral-950">{lastScreeningMeta.totalCandidates}</strong>
+                              {lastScreeningMeta.borderlineRescuedCount > 0 && (
+                                <span className="text-neutral-700"> (+{lastScreeningMeta.borderlineRescuedCount} semantic intent)</span>
+                              )}
+                              {' → '}AI ranked Top <strong className="text-neutral-950">{lastScreeningMeta.aiEvaluatedCount}</strong>
+                              {' '}({lastScreeningMeta.strictPassGate ? 'Strict Gate' : 'Flexible Top-K'}
+                              {lastScreeningMeta.indexTimeMs > 0 ? ` · ${lastScreeningMeta.indexTimeMs}ms` : ''}).
                             </span>
                             {lastScreeningMeta.tokensSavedPct > 0 && (
                               <span className="font-mono font-semibold text-emerald-700 tabular-nums">
@@ -2717,7 +2978,7 @@ export const CompanyDashboard: React.FC<CompanyDashboardProps> = ({
                                           </button>
                                         ) : (
                                           (() => {
-                                            const linkedInt = interviews.find((i) => i.id === app.interviewId);
+                                            const linkedInt = interviewById.get(app.interviewId);
                                             return (
                                               <>
                                                 {linkedInt?.aiReport && (
@@ -2963,54 +3224,63 @@ export const CompanyDashboard: React.FC<CompanyDashboardProps> = ({
                       <h3 className="font-display text-sm font-semibold text-neutral-950">
                         Mock Exam Invite Dispatch ({mockInviteResults.length})
                       </h3>
-                      {mockInviteResults.map((res) => (
-                        <div
-                          key={res.candidateId || res.email}
-                          className="pt-3 border-t border-black/[0.06] first:border-t-0 first:pt-0 flex items-center justify-between gap-4 text-xs"
-                        >
-                          <div className="min-w-0">
-                            <p className="font-medium text-neutral-900 truncate">
-                              {res.fullName} ({res.email})
-                            </p>
-                            <p className="text-neutral-500 truncate">{res.subject}</p>
+                      {mockInviteResults.map((res) => {
+                        const statusMeta = formatEmailStatusMeta(res);
+                        return (
+                          <div
+                            key={res.candidateId || res.email}
+                            className="pt-3 border-t border-black/[0.06] first:border-t-0 first:pt-0 flex flex-col sm:flex-row sm:items-center justify-between gap-3 text-xs"
+                          >
+                            <div className="min-w-0">
+                              <p className="font-medium text-neutral-900 truncate">
+                                {res.fullName} ({res.email})
+                              </p>
+                              <p className="text-neutral-500 truncate">{res.subject}</p>
+                              {res.error && (
+                                <p className="text-red-600 text-[11px] truncate">{res.error}</p>
+                              )}
+                            </div>
+                            <div className="flex flex-wrap items-center gap-3 shrink-0">
+                              <span className={`font-medium ${statusMeta.className}`}>
+                                {statusMeta.label}
+                              </span>
+                              <a
+                                href={buildGmailComposeUrl(res.email, res.subject, res.bodyPreview)}
+                                target="_blank"
+                                rel="noopener noreferrer"
+                                className="font-medium text-neutral-900 hover:underline"
+                              >
+                                Gmail Web
+                              </a>
+                              <button
+                                type="button"
+                                onClick={() => downloadEmlFile(res)}
+                                className="text-neutral-600 hover:text-neutral-950"
+                              >
+                                .eml
+                              </button>
+                              <button
+                                type="button"
+                                onClick={() =>
+                                  void copyToClipboard(
+                                    `To: ${res.email}\nSubject: ${res.subject}\n\n${res.bodyPreview}`,
+                                    `mock-mail-${res.candidateId || res.email}`
+                                  )
+                                }
+                                className="text-neutral-600 hover:text-neutral-950"
+                              >
+                                {copiedId === `mock-mail-${res.candidateId || res.email}` ? 'Copied' : 'Copy Email'}
+                              </button>
+                              <a
+                                href={`mailto:${encodeURIComponent(res.email)}?subject=${encodeURIComponent(res.subject)}&body=${encodeURIComponent(res.bodyPreview)}`}
+                                className="font-medium text-neutral-900 underline"
+                              >
+                                Open Mail
+                              </a>
+                            </div>
                           </div>
-                          <div className="flex items-center gap-3 shrink-0">
-                            <span
-                              className={`font-medium ${
-                                res.status === 'sent_smtp'
-                                  ? 'text-emerald-700'
-                                  : res.status === 'queued_ready'
-                                    ? 'text-blue-600'
-                                    : 'text-red-700'
-                              }`}
-                            >
-                              {res.status === 'sent_smtp'
-                                ? 'Sent via SMTP'
-                                : res.status === 'queued_ready'
-                                  ? 'Ready to Mail'
-                                  : 'Failed'}
-                            </span>
-                            <button
-                              type="button"
-                              onClick={() =>
-                                void copyToClipboard(
-                                  `To: ${res.email}\nSubject: ${res.subject}\n\n${res.bodyPreview}`,
-                                  `mock-mail-${res.candidateId || res.email}`
-                                )
-                              }
-                              className="text-neutral-600 hover:text-neutral-950"
-                            >
-                              {copiedId === `mock-mail-${res.candidateId || res.email}` ? 'Copied' : 'Copy Email'}
-                            </button>
-                            <a
-                              href={`mailto:${encodeURIComponent(res.email)}?subject=${encodeURIComponent(res.subject)}&body=${encodeURIComponent(res.bodyPreview)}`}
-                              className="font-medium text-neutral-900 underline"
-                            >
-                              Open Mail
-                            </a>
-                          </div>
-                        </div>
-                      ))}
+                        );
+                      })}
                     </div>
                   )}
                 </div>
@@ -3108,6 +3378,18 @@ export const CompanyDashboard: React.FC<CompanyDashboardProps> = ({
                       />
                     </div>
 
+                    <label className="flex items-center gap-2 text-xs text-neutral-600 cursor-pointer select-none">
+                      <input
+                        type="checkbox"
+                        checked={autoCloseAfterTopN}
+                        onChange={(e) => setAutoCloseAfterTopN(e.target.checked)}
+                        className="rounded border-neutral-300 text-neutral-950"
+                      />
+                      <span>
+                        Close job &amp; start {platformRetentionHours}h CV auto-purge after sending Top-N invites
+                      </span>
+                    </label>
+
                     <button
                       type="submit"
                       disabled={dispatchingEmails || activeMailerRecipients.length === 0 || !selectedJob}
@@ -3176,54 +3458,63 @@ export const CompanyDashboard: React.FC<CompanyDashboardProps> = ({
                         <h3 className="font-display text-sm font-semibold text-neutral-950">
                           Latest Dispatch Batch
                         </h3>
-                        {lastDispatchResults.map((res) => (
-                          <div
-                            key={res.candidateId || res.email}
-                            className="pt-3 border-t border-black/[0.06] first:border-t-0 first:pt-0 flex items-center justify-between gap-4 text-xs"
-                          >
-                            <div className="min-w-0">
-                              <p className="font-medium text-neutral-900 truncate">
-                                {res.fullName} ({res.email})
-                              </p>
-                              <p className="text-neutral-500 truncate">{res.subject}</p>
+                        {lastDispatchResults.map((res) => {
+                          const statusMeta = formatEmailStatusMeta(res);
+                          return (
+                            <div
+                              key={res.candidateId || res.email}
+                              className="pt-3 border-t border-black/[0.06] first:border-t-0 first:pt-0 flex flex-col sm:flex-row sm:items-center justify-between gap-3 text-xs"
+                            >
+                              <div className="min-w-0">
+                                <p className="font-medium text-neutral-900 truncate">
+                                  {res.fullName} ({res.email})
+                                </p>
+                                <p className="text-neutral-500 truncate">{res.subject}</p>
+                                {res.error && (
+                                  <p className="text-red-600 text-[11px] truncate">{res.error}</p>
+                                )}
+                              </div>
+                              <div className="flex flex-wrap items-center gap-3 shrink-0">
+                                <span className={`font-medium ${statusMeta.className}`}>
+                                  {statusMeta.label}
+                                </span>
+                                <a
+                                  href={buildGmailComposeUrl(res.email, res.subject, res.bodyPreview)}
+                                  target="_blank"
+                                  rel="noopener noreferrer"
+                                  className="font-medium text-neutral-900 hover:underline"
+                                >
+                                  Gmail Web
+                                </a>
+                                <button
+                                  type="button"
+                                  onClick={() => downloadEmlFile(res)}
+                                  className="text-neutral-600 hover:text-neutral-950"
+                                >
+                                  .eml
+                                </button>
+                                <button
+                                  type="button"
+                                  onClick={() =>
+                                    void copyToClipboard(
+                                      `To: ${res.email}\nSubject: ${res.subject}\n\n${res.bodyPreview}`,
+                                      `top-mail-${res.candidateId || res.email}`
+                                    )
+                                  }
+                                  className="text-neutral-600 hover:text-neutral-950"
+                                >
+                                  {copiedId === `top-mail-${res.candidateId || res.email}` ? 'Copied' : 'Copy Email'}
+                                </button>
+                                <a
+                                  href={`mailto:${encodeURIComponent(res.email)}?subject=${encodeURIComponent(res.subject)}&body=${encodeURIComponent(res.bodyPreview)}`}
+                                  className="font-medium text-neutral-900 underline"
+                                >
+                                  Open Mail
+                                </a>
+                              </div>
                             </div>
-                            <div className="flex items-center gap-3 shrink-0">
-                              <span
-                                className={`font-medium ${
-                                  res.status === 'sent_smtp'
-                                    ? 'text-emerald-700'
-                                    : res.status === 'queued_ready'
-                                      ? 'text-blue-600'
-                                      : 'text-red-700'
-                                }`}
-                              >
-                                {res.status === 'sent_smtp'
-                                  ? 'Sent via SMTP'
-                                  : res.status === 'queued_ready'
-                                    ? 'Ready to Mail'
-                                    : 'Failed'}
-                              </span>
-                              <button
-                                type="button"
-                                onClick={() =>
-                                  void copyToClipboard(
-                                    `To: ${res.email}\nSubject: ${res.subject}\n\n${res.bodyPreview}`,
-                                    `top-mail-${res.candidateId || res.email}`
-                                  )
-                                }
-                                className="text-neutral-600 hover:text-neutral-950"
-                              >
-                                {copiedId === `top-mail-${res.candidateId || res.email}` ? 'Copied' : 'Copy Email'}
-                              </button>
-                              <a
-                                href={`mailto:${encodeURIComponent(res.email)}?subject=${encodeURIComponent(res.subject)}&body=${encodeURIComponent(res.bodyPreview)}`}
-                                className="font-medium text-neutral-900 underline"
-                              >
-                                Open Mail
-                              </a>
-                            </div>
-                          </div>
-                        ))}
+                          );
+                        })}
                       </div>
                     )}
 
@@ -3280,51 +3571,62 @@ export const CompanyDashboard: React.FC<CompanyDashboardProps> = ({
                       {feedbackResults.length > 0 && (
                         <div className="pt-3 border-t border-black/[0.06] space-y-2">
                           <p className="text-xs font-medium text-neutral-600">Feedback Email Batch</p>
-                          {feedbackResults.map((res) => (
-                            <div
-                              key={res.candidateId || res.email}
-                              className="flex items-center justify-between gap-4 text-xs py-1"
-                            >
-                              <span className="text-neutral-800 truncate">
-                                {res.fullName} ({res.email})
-                              </span>
-                              <div className="flex items-center gap-3 shrink-0">
-                                <span
-                                  className={`font-medium ${
-                                    res.status === 'sent_smtp'
-                                      ? 'text-emerald-700'
-                                      : res.status === 'queued_ready'
-                                        ? 'text-blue-600'
-                                        : 'text-red-700'
-                                  }`}
-                                >
-                                  {res.status === 'sent_smtp'
-                                    ? 'Sent via SMTP'
-                                    : res.status === 'queued_ready'
-                                      ? 'Ready to Mail'
-                                      : 'Failed'}
-                                </span>
-                                <button
-                                  type="button"
-                                  onClick={() =>
-                                    void copyToClipboard(
-                                      `To: ${res.email}\nSubject: ${res.subject}\n\n${res.bodyPreview}`,
-                                      `fb-mail-${res.candidateId || res.email}`
-                                    )
-                                  }
-                                  className="text-neutral-600 hover:text-neutral-950"
-                                >
-                                  {copiedId === `fb-mail-${res.candidateId || res.email}` ? 'Copied' : 'Copy Email'}
-                                </button>
-                                <a
-                                  href={`mailto:${encodeURIComponent(res.email)}?subject=${encodeURIComponent(res.subject)}&body=${encodeURIComponent(res.bodyPreview)}`}
-                                  className="font-medium text-neutral-900 underline"
-                                >
-                                  Open Mail
-                                </a>
+                          {feedbackResults.map((res) => {
+                            const statusMeta = formatEmailStatusMeta(res);
+                            return (
+                              <div
+                                key={res.candidateId || res.email}
+                                className="flex flex-col sm:flex-row sm:items-center justify-between gap-2 text-xs py-1"
+                              >
+                                <div className="min-w-0">
+                                  <span className="text-neutral-800 truncate block">
+                                    {res.fullName} ({res.email})
+                                  </span>
+                                  {res.error && (
+                                    <span className="text-red-600 text-[11px] truncate block">{res.error}</span>
+                                  )}
+                                </div>
+                                <div className="flex flex-wrap items-center gap-3 shrink-0">
+                                  <span className={`font-medium ${statusMeta.className}`}>
+                                    {statusMeta.label}
+                                  </span>
+                                  <a
+                                    href={buildGmailComposeUrl(res.email, res.subject, res.bodyPreview)}
+                                    target="_blank"
+                                    rel="noopener noreferrer"
+                                    className="font-medium text-neutral-900 hover:underline"
+                                  >
+                                    Gmail Web
+                                  </a>
+                                  <button
+                                    type="button"
+                                    onClick={() => downloadEmlFile(res)}
+                                    className="text-neutral-600 hover:text-neutral-950"
+                                  >
+                                    .eml
+                                  </button>
+                                  <button
+                                    type="button"
+                                    onClick={() =>
+                                      void copyToClipboard(
+                                        `To: ${res.email}\nSubject: ${res.subject}\n\n${res.bodyPreview}`,
+                                        `fb-mail-${res.candidateId || res.email}`
+                                      )
+                                    }
+                                    className="text-neutral-600 hover:text-neutral-950"
+                                  >
+                                    {copiedId === `fb-mail-${res.candidateId || res.email}` ? 'Copied' : 'Copy Email'}
+                                  </button>
+                                  <a
+                                    href={`mailto:${encodeURIComponent(res.email)}?subject=${encodeURIComponent(res.subject)}&body=${encodeURIComponent(res.bodyPreview)}`}
+                                    className="font-medium text-neutral-900 underline"
+                                  >
+                                    Open Mail
+                                  </a>
+                                </div>
                               </div>
-                            </div>
-                          ))}
+                            );
+                          })}
                         </div>
                       )}
                     </div>
@@ -3388,9 +3690,7 @@ export const CompanyDashboard: React.FC<CompanyDashboardProps> = ({
                                     {job.status === 'published' ? (
                                       'Hiring currently active'
                                     ) : (
-                                      <span className="font-mono text-amber-700 font-medium tabular-nums">
-                                        Auto-purge countdown: {formatCountdown(purgeMs, nowTick)}
-                                      </span>
+                                      <PurgeCountdownBadge targetMs={purgeMs} />
                                     )}
                                   </p>
                                 </div>

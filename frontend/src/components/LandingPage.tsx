@@ -5,6 +5,7 @@ import { isBootstrapAdminEmail, type LanguageCode } from '../types';
 
 interface LandingPageProps {
   user: User | null;
+  isSuperAdmin?: boolean;
   authLoading: boolean;
   authError?: string;
   onSignIn: () => Promise<void>;
@@ -164,6 +165,7 @@ const LANDING_COPY = {
 
 export const LandingPage: React.FC<LandingPageProps> = ({
   user,
+  isSuperAdmin: isSuperAdminProp,
   authLoading,
   authError: externalAuthError,
   onSignIn,
@@ -177,7 +179,8 @@ export const LandingPage: React.FC<LandingPageProps> = ({
   const copyText = LANDING_COPY[lang];
 
   const isSuperAdmin =
-    Boolean(user?.emailVerified) && isBootstrapAdminEmail(user?.email);
+    Boolean(user?.emailVerified) &&
+    (isSuperAdminProp ?? isBootstrapAdminEmail(user?.email));
 
   const handlePrimaryAction = async () => {
     if (user) {

@@ -101,6 +101,49 @@ def _clean_text(text: str) -> str:
     return text.strip()[:12000]
 
 
+MAX_COMPRESSED_CV_CHARS = 2400
+
+_BOILERPLATE_LINE_RE = re.compile(
+    r"^(?:"
+    r"curriculum\s+vitae|resume|cv|biodata|"
+    r"page\s+\d+(?:\s+of\s+\d+)?|"
+    r"references?\s*(?:are\s+)?available\s+(?:on|upon)\s+request\.?|"
+    r"i\s+hereby\s+declare\s+that.*|"
+    r"declaration\s*:?|"
+    r"[-=_*~•·]{3,}"
+    r")$",
+    re.IGNORECASE,
+)
+
+
+def compress_cv_text(text: str, max_chars: int = MAX_COMPRESSED_CV_CHARS) -> str:
+    """Compact CV text into a dense, AI-ready digest (~75-80% smaller for Firestore)."""
+    cleaned = _clean_text(text)
+    if not cleaned:
+        return ""
+
+    seen_lines: set[str] = set()
+    kept_lines: list[str] = []
+    for raw_line in cleaned.split("\n"):
+        line = re.sub(r"\s+", " ", raw_line).strip(" \t|•·-")
+        if len(line) < 2 or _BOILERPLATE_LINE_RE.match(line):
+            continue
+        low = line.lower()
+        if low in seen_lines:
+            continue
+        seen_lines.add(low)
+        kept_lines.append(line)
+
+    compact = "\n".join(kept_lines)
+    if len(compact) <= max_chars:
+        return compact
+
+    # Preserve start (70% core experience/skills) and tail (30% education/certs)
+    head_len = int(max_chars * 0.70)
+    tail_len = max_chars - head_len - 5
+    return f"{compact[:head_len].rstrip()}\n...\n{compact[-tail_len:].lstrip()}"
+
+
 def parse_document(payload: dict[str, Any]) -> dict[str, Any]:
     file_name = str(payload.get("fileName", "")).strip()
     mime_type = str(payload.get("mimeType", "")).strip().lower()
@@ -132,6 +175,15 @@ def parse_document(payload: dict[str, Any]) -> dict[str, Any]:
             extracted = raw_text or fallback[:10000]
 
     cleaned = _clean_text(extracted)
+    compressed = compress_cv_text(cleaned, max_chars=MAX_COMPRESSED_CV_CHARS)
+    original_chars = len(cleaned)
+    compressed_chars = len(compressed)
+    saved_pct = (
+        max(0, round(((original_chars - compressed_chars) / original_chars) * 100))
+        if original_chars > compressed_chars and original_chars > 0
+        else 0
+    )
+
     email_match = EMAIL_RE.search(cleaned)
     phone_match = PHONE_RE.search(cleaned)
     exp_matches = [int(m) for m in EXP_RE.findall(cleaned) if int(m) <= 45]
@@ -151,8 +203,10 @@ def parse_document(payload: dict[str, Any]) -> dict[str, Any]:
     return {
         "agent": "document_parser",
         "sourceFormat": source_format,
-        "cleanedText": cleaned,
-        "charCount": len(cleaned),
+        "cleanedText": compressed,
+        "charCount": compressed_chars,
+        "originalCharCount": original_chars,
+        "compressionSavedPct": saved_pct,
         "heuristics": {
             "fullName": guessed_name,
             "email": email_match.group(0) if email_match else "",

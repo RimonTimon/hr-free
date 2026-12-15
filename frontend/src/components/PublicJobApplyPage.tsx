@@ -10,6 +10,37 @@ interface PublicJobApplyPageProps {
   onNavigate: (path: string) => void;
 }
 
+const MAX_COMPRESSED_CV_CHARS = 2400;
+
+function compressCvTextClient(raw: string, maxChars = MAX_COMPRESSED_CV_CHARS): string {
+  const cleaned = raw
+    .replace(/\r\n/g, '\n')
+    .replace(/\r/g, '\n')
+    .replace(/[ \t]+/g, ' ')
+    .trim();
+  if (!cleaned) return '';
+
+  const boilerplateRe =
+    /^(curriculum\s+vitae|resume|cv|biodata|page\s+\d+(?:\s+of\s+\d+)?|references?\s*(?:are\s+)?available\s+(?:on|upon)\s+request\.?|i\s+hereby\s+declare.*|declaration\s*:?|[-=_*~•·]{3,})$/i;
+  const seen = new Set<string>();
+  const kept: string[] = [];
+
+  for (const rawLine of cleaned.split('\n')) {
+    const line = rawLine.replace(/\s+/g, ' ').replace(/^[\s|•·-]+|[\s|•·-]+$/g, '');
+    if (line.length < 2 || boilerplateRe.test(line)) continue;
+    const low = line.toLowerCase();
+    if (seen.has(low)) continue;
+    seen.add(low);
+    kept.push(line);
+  }
+
+  const compact = kept.join('\n');
+  if (compact.length <= maxChars) return compact;
+  const head = Math.floor(maxChars * 0.7);
+  const tail = maxChars - head - 5;
+  return `${compact.slice(0, head).trimEnd()}\n...\n${compact.slice(-tail).trimStart()}`;
+}
+
 const applyCopy: Record<
   LanguageCode,
   {
@@ -215,7 +246,7 @@ export const PublicJobApplyPage: React.FC<PublicJobApplyPageProps> = ({ jobId, o
       setEducation(data.education || '');
       setSkillsText((data.skills || []).join(', '));
       setSummary(data.summary || '');
-      setCvText(data.cvText || pastedCv);
+      setCvText(data.cvText || compressCvTextClient(pastedCv));
       setCvFileName(data.cvFileName || fileToUse?.name || 'pasted-cv.txt');
 
       if (data.meta?.fallbackUsed) {
@@ -225,6 +256,10 @@ export const PublicJobApplyPage: React.FC<PublicJobApplyPageProps> = ({ jobId, o
         } else {
           setExtractNotice('Fields auto-filled from document parser. Please review before submitting.');
         }
+      } else if ((data.meta?.compressionSavedPct ?? 0) >= 15) {
+        setExtractNotice(
+          `CV parsed & compressed (~${data.meta.compressionSavedPct}% smaller) for fast review and minimal storage.`
+        );
       }
     } catch (err) {
       setExtractError(err instanceof Error ? err.message : 'CV extraction failed.');
@@ -289,12 +324,12 @@ export const PublicJobApplyPage: React.FC<PublicJobApplyPageProps> = ({ jobId, o
       setSubmitError('Please enter your full name.');
       return;
     }
-    if (!cleanEmail.includes('@') || cleanEmail.length < 5) {
-      setSubmitError('Please enter a valid email address.');
+    if (!/^[^\s@,;<>()[\]\\]{1,64}@[^\s@,;<>()[\]\\]{1,190}\.[^\s@,;<>()[\]\\]{2,24}$/.test(cleanEmail)) {
+      setSubmitError('Please enter a valid email address (e.g. name@example.com).');
       return;
     }
 
-    const effectiveCvText = (cvText || pastedCv || summary).trim().slice(0, 12000);
+    const effectiveCvText = compressCvTextClient(cvText || pastedCv || summary, MAX_COMPRESSED_CV_CHARS);
     if (effectiveCvText.length < 20) {
       setSubmitError('Upload a CV file or add at least 20 characters in your summary or pasted CV.');
       return;
@@ -356,10 +391,18 @@ export const PublicJobApplyPage: React.FC<PublicJobApplyPageProps> = ({ jobId, o
       }
       setSubmittedRef(appId);
     } catch (err) {
-      try {
-        handleFirestoreError(err, OperationType.CREATE, path);
-      } catch {
-        setSubmitError('Unable to submit application. Please check your details and try again.');
+      const code = (err as { code?: string })?.code || '';
+      const rawMsg = err instanceof Error ? err.message : '';
+      if (code === 'permission-denied' || rawMsg.toLowerCase().includes('permission')) {
+        setSubmitError(
+          'Submissions are currently closed for this role or an application field exceeded the allowed limit.'
+        );
+      } else {
+        try {
+          handleFirestoreError(err, OperationType.CREATE, path);
+        } catch {
+          setSubmitError('Unable to submit application. Please check your details and try again.');
+        }
       }
     } finally {
       setSubmitting(false);

@@ -52,6 +52,7 @@
         "responsibilities": { "type": "array", "description": "Up to 12 job responsibilities" },
         "requiredSkills": { "type": "array", "description": "Up to 15 required skills" },
         "qualifications": { "type": "array", "description": "Up to 10 qualifications" },
+        "semanticAliases": { "type": "array", "description": "Up to 25 job-level semantic alias mappings for 0-token intent matching" },
         "facebookPost": { "type": "string", "maxLength": 3000 },
         "language": { "type": "string", "enum": ["en", "bn"] },
         "status": { "type": "string", "enum": ["draft", "published", "completed", "purged"] },

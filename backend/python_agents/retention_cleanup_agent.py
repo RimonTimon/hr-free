@@ -36,9 +36,9 @@ def build_retention_plan(payload: dict[str, Any]) -> dict[str, Any]:
 
     compact_history = {
         "jobId": str(job.get("id", "")),
-        "jobTitle": str(job.get("title", "Untitled Role"))[:120],
-        "companyName": str(job.get("companyName", ""))[:100],
-        "department": str(job.get("department", ""))[:60],
+        "jobTitle": (str(job.get("title", "")).strip() or "Untitled Role")[:120],
+        "companyName": (str(job.get("companyName", "")).strip() or "HireMe Partner")[:100],
+        "department": (str(job.get("department", "")).strip() or "General")[:60],
         "totalApplicants": len(applications),
         "shortlistedCount": len(shortlisted),
         "interviewedCount": len([i for i in interviews if i.get("status") in ("submitted", "evaluated")]),

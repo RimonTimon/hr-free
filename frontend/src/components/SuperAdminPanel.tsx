@@ -1,4 +1,4 @@
-import React, { useCallback, useEffect, useMemo, useState } from 'react';
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import type { User } from 'firebase/auth';
 import {
   collection,
@@ -115,6 +115,7 @@ export const SuperAdminPanel: React.FC<SuperAdminPanelProps> = ({ user, onSignOu
     'all' | 'published' | 'completed' | 'purged' | 'draft'
   >('all');
   const [busyJobId, setBusyJobId] = useState<string | null>(null);
+  const autoPurgedJobIdsRef = useRef<Set<string>>(new Set());
 
   const [loading, setLoading] = useState(true);
   const [pingResult, setPingResult] = useState<string>('');
@@ -260,14 +261,37 @@ export const SuperAdminPanel: React.FC<SuperAdminPanelProps> = ({ user, onSignOu
   );
 
   const userCounts = useMemo(() => {
-    return {
-      all: usersList.length,
-      active: usersList.filter((u) => u.status === 'active').length,
-      suspended: usersList.filter((u) => u.status === 'suspended').length,
-      pending_review: usersList.filter((u) => u.verificationStatus === 'pending_review').length,
-      admins: usersList.filter((u) => userIsAdmin(u)).length,
-    };
+    let active = 0;
+    let suspended = 0;
+    let pending_review = 0;
+    let admins = 0;
+    for (const u of usersList) {
+      if (u.status === 'active') active += 1;
+      else if (u.status === 'suspended') suspended += 1;
+      if (u.verificationStatus === 'pending_review') pending_review += 1;
+      if (userIsAdmin(u)) admins += 1;
+    }
+    return { all: usersList.length, active, suspended, pending_review, admins };
   }, [usersList, userIsAdmin]);
+
+  const jobCountByCompanyId = useMemo(() => {
+    const map = new Map<string, number>();
+    for (const j of allJobs) {
+      map.set(j.companyId, (map.get(j.companyId) || 0) + 1);
+    }
+    return map;
+  }, [allJobs]);
+
+  const userSearchIndex = useMemo(() => {
+    const map = new Map<string, string>();
+    for (const u of usersList) {
+      map.set(
+        u.uid,
+        `${u.companyName || ''} ${u.displayName || ''} ${u.email || ''} ${u.country || ''}`.toLowerCase()
+      );
+    }
+    return map;
+  }, [usersList]);
 
   const filteredUsers = useMemo(() => {
     const q = userSearch.trim().toLowerCase();
@@ -277,14 +301,9 @@ export const SuperAdminPanel: React.FC<SuperAdminPanelProps> = ({ user, onSignOu
       if (userFilter === 'pending_review' && u.verificationStatus !== 'pending_review') return false;
       if (userFilter === 'admins' && !userIsAdmin(u)) return false;
       if (!q) return true;
-      return (
-        (u.companyName || '').toLowerCase().includes(q) ||
-        (u.displayName || '').toLowerCase().includes(q) ||
-        (u.email || '').toLowerCase().includes(q) ||
-        (u.country || '').toLowerCase().includes(q)
-      );
+      return (userSearchIndex.get(u.uid) || '').includes(q);
     });
-  }, [usersList, userFilter, userSearch, userIsAdmin]);
+  }, [usersList, userFilter, userSearch, userIsAdmin, userSearchIndex]);
 
   const filteredJobs = useMemo(() => {
     const q = jobSearch.trim().toLowerCase();
@@ -783,7 +802,7 @@ export const SuperAdminPanel: React.FC<SuperAdminPanelProps> = ({ user, onSignOu
     }
   };
 
-  const handleAdminPurgeJob = async (job: JobPost) => {
+  const handleAdminPurgeJob = useCallback(async (job: JobPost) => {
     setBusyJobId(job.id);
     try {
       let deletedApps = 0;
@@ -836,7 +855,22 @@ export const SuperAdminPanel: React.FC<SuperAdminPanelProps> = ({ user, onSignOu
     } finally {
       setBusyJobId(null);
     }
-  };
+  }, [loadAllAdminData]);
+
+  // Platform-wide automatic purge sweeper for expired completed hiring cycles
+  useEffect(() => {
+    const expired = allJobs.find(
+      (j) =>
+        j.status === 'completed' &&
+        !autoPurgedJobIdsRef.current.has(j.id) &&
+        j.purgeAfterAt?.toMillis &&
+        j.purgeAfterAt.toMillis() <= Date.now()
+    );
+    if (expired && !busyJobId) {
+      autoPurgedJobIdsRef.current.add(expired.id);
+      void handleAdminPurgeJob(expired);
+    }
+  }, [allJobs, busyJobId, handleAdminPurgeJob]);
 
   const handleAdminDeleteJob = async (job: JobPost) => {
     setBusyJobId(job.id);
@@ -1010,7 +1044,10 @@ export const SuperAdminPanel: React.FC<SuperAdminPanelProps> = ({ user, onSignOu
                   {allJobs.length} / {allHistories.length}
                 </p>
                 <p className="mt-1 text-[11px] font-mono text-neutral-400 tabular-nums">
-                  {allJobs.filter((j) => j.status === 'published').length} live · SMTP {agentStatus?.smtpConfigured ? 'on' : 'manual'}
+                  {allJobs.filter((j) => j.status === 'published').length} live ·{' '}
+                  {agentStatus?.smtpConfigured
+                    ? `Mail ${agentStatus.emailProvider || 'SMTP'}`
+                    : 'Mail Free/Web'}
                 </p>
               </div>
             </div>
@@ -1096,7 +1133,7 @@ export const SuperAdminPanel: React.FC<SuperAdminPanelProps> = ({ user, onSignOu
                     const needsApproval = vStatus === 'pending_review' || isSuspended;
                     const rowBusy = busyUserUid === u.uid;
                     const confirmingDelete = confirmRemoveUid === u.uid;
-                    const userJobsCount = allJobs.filter((j) => j.companyId === u.uid).length;
+                    const userJobsCount = jobCountByCompanyId.get(u.uid) || 0;
 
                     return (
                       <div
@@ -2053,20 +2090,20 @@ export const SuperAdminPanel: React.FC<SuperAdminPanelProps> = ({ user, onSignOu
                   <div className="bg-white border border-black/[0.07] rounded-xl p-6 space-y-2">
                     <div className="flex items-center justify-between">
                       <h2 className="font-display text-sm font-semibold text-neutral-950">
-                        Email & SMTP Delivery
+                        Email Delivery Engine
                       </h2>
                       <span
                         className={`text-xs font-medium ${
-                          agentStatus?.smtpConfigured ? 'text-emerald-700' : 'text-amber-700'
+                          agentStatus?.smtpConfigured ? 'text-emerald-700' : 'text-blue-700'
                         }`}
                       >
-                        {agentStatus?.smtpConfigured ? 'Active' : 'Manual Mode'}
+                        {agentStatus?.smtpConfigured ? 'Auto-Send Active' : 'Free Browser Mode'}
                       </span>
                     </div>
                     <p className="text-xs text-neutral-500">
-                      {agentStatus?.smtpConfigured
-                        ? `Direct SMTP configured (${agentStatus.smtpHost || 'SMTP Host'}).`
-                        : 'SMTP env vars not set. Mailer generates ready-to-send email previews.'}
+                      {agentStatus?.emailProviderLabel
+                        ? `Active driver: ${agentStatus.emailProviderLabel}${agentStatus.smtpHost ? ` (${agentStatus.smtpHost})` : ''}.`
+                        : 'Python email_agent.py ready (Brevo / Resend / Python smtplib) with free 1-click Gmail Web & .eml dispatch in Mailer.'}
                     </p>
                   </div>
 

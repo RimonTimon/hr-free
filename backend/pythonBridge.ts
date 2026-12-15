@@ -14,6 +14,8 @@ const ALLOWED_ACTIONS = new Set([
   'fallback_generate_questions',
   'fallback_evaluate_answers',
   'build_retention_plan',
+  'email_health',
+  'send_emails',
 ]);
 
 export interface PythonAgentStats {
@@ -28,6 +30,7 @@ const agentTelemetry: Record<string, PythonAgentStats> = {
   cv_screening_agent: { calls: 0, lastRunAt: null, lastError: null },
   mock_interview_agent: { calls: 0, lastRunAt: null, lastError: null },
   retention_cleanup_agent: { calls: 0, lastRunAt: null, lastError: null },
+  email_agent: { calls: 0, lastRunAt: null, lastError: null },
 };
 
 function mapActionToAgent(action: string): string | null {
@@ -44,6 +47,7 @@ function mapActionToAgent(action: string): string | null {
     return 'mock_interview_agent';
   }
   if (action === 'build_retention_plan') return 'retention_cleanup_agent';
+  if (action === 'email_health' || action === 'send_emails') return 'email_agent';
   return null;
 }
 

@@ -21,6 +21,7 @@ from mock_interview_agent import (
     synthesize_report,
 )
 from retention_cleanup_agent import build_retention_plan
+from email_agent import email_health, send_emails
 
 ACTIONS: dict[str, Callable[[dict[str, Any]], dict[str, Any]]] = {
     "health": lambda _payload: {
@@ -32,6 +33,7 @@ ACTIONS: dict[str, Callable[[dict[str, Any]], dict[str, Any]]] = {
             "cv_screening_agent",
             "mock_interview_agent",
             "retention_cleanup_agent",
+            "email_agent",
         ],
     },
     "parse_document": parse_document,
@@ -45,6 +47,8 @@ ACTIONS: dict[str, Callable[[dict[str, Any]], dict[str, Any]]] = {
     "fallback_generate_questions": fallback_generate_questions,
     "fallback_evaluate_answers": fallback_evaluate_answers,
     "build_retention_plan": build_retention_plan,
+    "email_health": email_health,
+    "send_emails": send_emails,
 }
 
 

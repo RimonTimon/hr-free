@@ -35,6 +35,7 @@ export interface JobPost {
   responsibilities: string[];
   requiredSkills: string[];
   qualifications: string[];
+  semanticAliases?: string[];
   facebookPost: string;
   language: LanguageCode;
   status: 'draft' | 'published' | 'completed' | 'purged';

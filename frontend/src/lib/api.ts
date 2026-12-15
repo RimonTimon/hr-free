@@ -83,6 +83,7 @@ export async function apiGenerateJobPost(payload: {
     responsibilities: string[];
     requiredSkills: string[];
     qualifications: string[];
+    semanticAliases?: string[];
     facebookPost: string;
     meta: { model: string; rotatedSlot: string };
   }>(res);
@@ -121,6 +122,8 @@ export async function apiExtractCv(file: File | null, rawText: string, jobId?: s
       rotatedSlot: string;
       fallbackUsed?: boolean;
       fallbackReason?: string;
+      compressedCharCount?: number;
+      compressionSavedPct?: number;
     };
   }>(res);
 }
@@ -133,6 +136,7 @@ export async function apiScreenCandidates(payload: {
     responsibilities: string[];
     requiredSkills: string[];
     qualifications: string[];
+    semanticAliases?: string[];
   };
   candidates: Array<{
     id: string;
@@ -146,6 +150,7 @@ export async function apiScreenCandidates(payload: {
   shortlistThreshold?: number;
   aiTopLimit?: number;
   additionalSkills?: string[];
+  strictPassGate?: boolean;
 }) {
   const headers = await getAuthHeaders();
   const res = await fetch(apiUrl('/api/agents/screen-candidates'), {
@@ -165,14 +170,20 @@ export async function apiScreenCandidates(payload: {
       aiReasoning: string;
       recommendedShortlist: boolean;
       aiEvaluated?: boolean;
+      passedStage1?: boolean;
     }>;
     meta: {
       model: string;
       rotatedSlot: string;
       totalCandidates?: number;
+      stage1PassedCount?: number;
+      borderlineRescuedCount?: number;
       aiEvaluatedCount?: number;
       preFilteredSkippedCount?: number;
       tokensSavedPct?: number;
+      indexTimeMs?: number;
+      strictPassGate?: boolean;
+      blindMode?: boolean;
     };
   }>(res);
 }
@@ -270,11 +281,14 @@ export async function apiEvaluateInterview(payload: {
   }>(res);
 }
 
+export type EmailDeliveryProvider = 'brevo' | 'resend' | 'python_smtp' | 'manual';
+
 export interface EmailDispatchItemResult {
   candidateId: string;
   fullName: string;
   email: string;
   status: 'sent_smtp' | 'queued_ready' | 'failed';
+  provider?: EmailDeliveryProvider;
   subject: string;
   bodyPreview: string;
   error?: string;
@@ -297,6 +311,8 @@ export async function apiSendTopInvites(payload: {
   });
   return parseResponse<{
     smtpConfigured: boolean;
+    emailProvider?: EmailDeliveryProvider;
+    emailProviderLabel?: string;
     dispatchedCount: number;
     results: EmailDispatchItemResult[];
   }>(res);
@@ -317,6 +333,8 @@ export async function apiSendMockInvites(payload: {
   });
   return parseResponse<{
     smtpConfigured: boolean;
+    emailProvider?: EmailDeliveryProvider;
+    emailProviderLabel?: string;
     dispatchedCount: number;
     results: EmailDispatchItemResult[];
   }>(res);
@@ -344,6 +362,8 @@ export async function apiSendCandidateFeedback(payload: {
   });
   return parseResponse<{
     smtpConfigured: boolean;
+    emailProvider?: EmailDeliveryProvider;
+    emailProviderLabel?: string;
     dispatchedCount: number;
     results: EmailDispatchItemResult[];
   }>(res);
@@ -449,6 +469,8 @@ export interface AdminAgentStatusResponse {
     }>;
   };
   smtpConfigured: boolean;
+  emailProvider?: EmailDeliveryProvider;
+  emailProviderLabel?: string;
   smtpHost?: string;
 }
 

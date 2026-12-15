@@ -49,7 +49,9 @@ def build_job_prompt(payload: dict[str, Any]) -> dict[str, Any]:
         "2. 5 to 7 concrete, measurable job responsibilities.\n"
         "3. 6 to 10 prioritized required skills (short skill names).\n"
         "4. 3 to 5 clear qualifications.\n"
-        "5. An engaging Facebook job post copy optimized for reach and candidate clicks, "
+        "5. 8 to 16 semanticAliases strings formatted strictly as 'canonical term => synonym1 | synonym2 | synonym3' "
+        "mapping the role's key skills and core responsibility intents to alternative CV phrasing, abbreviations, and domain equivalents (include Bengali terms if language is bn).\n"
+        "6. An engaging Facebook job post copy optimized for reach and candidate clicks, "
         "including a clear call-to-action placeholder '{{APPLY_LINK}}' and 4-5 relevant hashtags."
     )
 
@@ -58,6 +60,38 @@ def build_job_prompt(payload: dict[str, Any]) -> dict[str, Any]:
         "prompt": prompt,
         "normalizedSkills": [str(s).strip() for s in key_skills[:15]],
     }
+
+
+def _fallback_semantic_aliases(skills: list[str], responsibilities: list[str], role_title: str) -> list[str]:
+    aliases: list[str] = []
+    corpus = " ".join([role_title] + skills + responsibilities).lower()
+    preset_clusters = [
+        ("database optimization", ["query tuning", "sql indexing", "latency reduction", "schema design", "query optimization"]),
+        ("api development", ["rest api", "restful services", "http endpoints", "microservices", "backend integration"]),
+        ("frontend architecture", ["ui components", "responsive design", "state management", "single page application", "web interface"]),
+        ("cloud & deployment", ["ci/cd", "docker", "containers", "cloud hosting", "production release", "devops"]),
+        ("b2b sales", ["enterprise sales", "client acquisition", "account management", "lead closing", "revenue growth"]),
+        ("digital marketing", ["performance marketing", "campaign optimization", "seo", "meta ads", "growth marketing"]),
+        ("financial analysis", ["financial modeling", "budgeting", "forecasting", "accounting", "reconciliation"]),
+        ("people operations", ["talent acquisition", "human resources", "recruitment", "onboarding", "employee relations"]),
+    ]
+    for canonical, syns in preset_clusters:
+        if any(tok in corpus for tok in [canonical.split()[0]] + syns[:2]):
+            aliases.append(f"{canonical} => {' | '.join(syns)}")
+    for sk in skills[:8]:
+        clean = sk.strip()
+        if clean:
+            aliases.append(f"{clean.lower()} => {clean.lower()}")
+    deduped: list[str] = []
+    seen: set[str] = set()
+    for a in aliases:
+        low = a.lower()
+        if low not in seen:
+            seen.add(low)
+            deduped.append(a[:180])
+        if len(deduped) >= 25:
+            break
+    return deduped
 
 
 def finalize_job_post(payload: dict[str, Any]) -> dict[str, Any]:
@@ -93,11 +127,30 @@ def finalize_job_post(payload: dict[str, Any]) -> dict[str, Any]:
         if str(q).strip()
     ][:8]
 
+    raw_aliases = generated.get("semanticAliases", []) or []
+    clean_aliases: list[str] = []
+    seen_alias: set[str] = set()
+    for item in raw_aliases:
+        line = re.sub(r"\s+", " ", str(item)).strip()[:180]
+        if line and line.lower() not in seen_alias:
+            seen_alias.add(line.lower())
+            clean_aliases.append(line)
+        if len(clean_aliases) >= 25:
+            break
+
+    if not clean_aliases:
+        clean_aliases = _fallback_semantic_aliases(
+            clean_skills[:12],
+            responsibilities,
+            str(payload.get("roleTitle", "") or ""),
+        )
+
     return {
         "agent": "job_post_agent",
         "summary": str(generated.get("summary", "")).strip()[:1200],
         "responsibilities": responsibilities,
         "requiredSkills": clean_skills[:12],
         "qualifications": qualifications,
+        "semanticAliases": clean_aliases[:25],
         "facebookPost": fb_post[:2500],
     }
