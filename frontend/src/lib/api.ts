@@ -88,7 +88,7 @@ export async function apiGenerateJobPost(payload: {
   }>(res);
 }
 
-export async function apiExtractCv(file: File | null, rawText: string) {
+export async function apiExtractCv(file: File | null, rawText: string, jobId?: string) {
   const form = new FormData();
   if (file) {
     form.append('cvFile', file);
@@ -96,7 +96,13 @@ export async function apiExtractCv(file: File | null, rawText: string) {
   if (rawText.trim()) {
     form.append('rawText', rawText.trim());
   }
-  const res = await fetch(apiUrl('/api/agents/extract-cv'), {
+  if (jobId) {
+    form.append('jobId', jobId);
+  }
+  const endpoint = jobId
+    ? `/api/jobs/${encodeURIComponent(jobId)}/extract-cv`
+    : '/api/agents/extract-cv';
+  const res = await fetch(apiUrl(endpoint), {
     method: 'POST',
     body: form,
   });
@@ -138,6 +144,8 @@ export async function apiScreenCandidates(payload: {
     cvText: string;
   }>;
   shortlistThreshold?: number;
+  aiTopLimit?: number;
+  additionalSkills?: string[];
 }) {
   const headers = await getAuthHeaders();
   const res = await fetch(apiUrl('/api/agents/screen-candidates'), {
@@ -156,8 +164,16 @@ export async function apiScreenCandidates(payload: {
       missingSkills: string[];
       aiReasoning: string;
       recommendedShortlist: boolean;
+      aiEvaluated?: boolean;
     }>;
-    meta: { model: string; rotatedSlot: string };
+    meta: {
+      model: string;
+      rotatedSlot: string;
+      totalCandidates?: number;
+      aiEvaluatedCount?: number;
+      preFilteredSkippedCount?: number;
+      tokensSavedPct?: number;
+    };
   }>(res);
 }
 
@@ -204,11 +220,14 @@ export async function apiFollowupQuestion(payload: {
   turnIndex: number;
   language?: 'en' | 'bn';
 }) {
-  const res = await fetch(apiUrl('/api/agents/followup-question'), {
-    method: 'POST',
-    headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify(payload),
-  });
+  const res = await fetch(
+    apiUrl(`/api/interviews/${encodeURIComponent(payload.interviewId)}/followup-question`),
+    {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(payload),
+    }
+  );
   return parseResponse<{
     isFollowUp: boolean;
     category: string;

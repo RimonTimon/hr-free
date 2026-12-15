@@ -265,6 +265,43 @@ async function verifyActiveTokenInterview(interviewId: string): Promise<boolean>
   }
 }
 
+const publishedJobCache = new Map<string, { valid: boolean; expiresAt: number }>();
+
+async function verifyPublishedJob(jobId: string): Promise<boolean> {
+  if (!/^[a-zA-Z0-9_-]{4,128}$/.test(jobId)) return false;
+  const now = Date.now();
+  const cached = publishedJobCache.get(jobId);
+  if (cached && now < cached.expiresAt) {
+    return cached.valid;
+  }
+  if (publishedJobCache.size > 500) {
+    for (const [k, v] of publishedJobCache.entries()) {
+      if (now >= v.expiresAt) publishedJobCache.delete(k);
+    }
+  }
+
+  const fb = getFirebaseConfigMeta();
+  if (!fb) return false;
+
+  try {
+    const controller = new AbortController();
+    const timer = setTimeout(() => controller.abort(), 1500);
+    const url = `https://firestore.googleapis.com/v1/projects/${fb.projectId}/databases/${fb.databaseId}/documents/jobs/${encodeURIComponent(jobId)}`;
+    const resp = await fetch(url, { signal: controller.signal }).finally(() => clearTimeout(timer));
+    if (!resp.ok) {
+      publishedJobCache.set(jobId, { valid: false, expiresAt: now + 15_000 });
+      return false;
+    }
+    const docData = (await resp.json()) as { fields?: Record<string, { stringValue?: string }> };
+    const status = docData.fields?.status?.stringValue;
+    const valid = status === 'published';
+    publishedJobCache.set(jobId, { valid, expiresAt: now + (valid ? 60_000 : 15_000) });
+    return valid;
+  } catch {
+    return false;
+  }
+}
+
 function parseGeminiJson<T>(rawText: string | undefined, fallback: T): T {
   if (!rawText) return fallback;
   const trimmed = rawText.trim().replace(/^```json\s*/i, '').replace(/```$/i, '').trim();
@@ -616,10 +653,27 @@ app.post('/api/agents/generate-job', requireActiveCompanyAuth, async (req, res) 
 });
 
 // ---------------------------------------------------------------------------
-// 2. Public CV Upload & AI Structured Data Extraction (Candidate Portal)
+// 2. Public CV Upload & AI Structured Data Extraction (Per-Job Endpoint)
 // ---------------------------------------------------------------------------
-app.post('/api/agents/extract-cv', upload.single('cvFile'), async (req, res) => {
+async function handleExtractCvRequest(
+  req: express.Request,
+  res: express.Response,
+  enforcedJobId?: string
+): Promise<void> {
   try {
+    const targetJobId = String(enforcedJobId || req.body?.jobId || '').trim();
+    if (enforcedJobId || targetJobId) {
+      if (!/^[a-zA-Z0-9_-]{4,128}$/.test(targetJobId)) {
+        res.status(400).json({ error: 'Invalid job post ID for CV drop.' });
+        return;
+      }
+      const isLiveJob = await verifyPublishedJob(targetJobId);
+      if (!isLiveJob) {
+        res.status(403).json({ error: 'This job post is closed or not accepting CV submissions.' });
+        return;
+      }
+    }
+
     const clientIp = getClientIp(req);
     if (!checkPublicRateLimit(`extract:${clientIp}`, 25, 15 * 60_000)) {
       res.status(429).json({ error: 'Too many CV uploads. Please wait a few minutes and try again.' });
@@ -766,6 +820,7 @@ app.post('/api/agents/extract-cv', upload.single('cvFile'), async (req, res) => 
       cvText: finalText,
       cvFileName: fileName.slice(0, 120),
       meta: {
+        jobId: targetJobId || undefined,
         sourceFormat: parsedDoc.sourceFormat,
         rotatedSlot: usedSlotId,
         fallbackUsed,
@@ -775,10 +830,21 @@ app.post('/api/agents/extract-cv', upload.single('cvFile'), async (req, res) => 
   } catch (err) {
     res.status(500).json({ error: sanitizeServerError(err, 'Failed to extract CV data') });
   }
-});
+}
+
+app.post('/api/jobs/:jobId/extract-cv', upload.single('cvFile'), (req, res) =>
+  handleExtractCvRequest(req, res, String(req.params.jobId || ''))
+);
+
+app.post('/api/agents/extract-cv', upload.single('cvFile'), (req, res) =>
+  handleExtractCvRequest(req, res)
+);
 
 // ---------------------------------------------------------------------------
-// 3. AI CV Screening, Skill Matching & Ranking (Company Authenticated)
+// 3. Two-Stage Token-Saving AI CV Screening & Ranking (Company Authenticated)
+//    Stage 1 (0 AI tokens): Python pre-filters ALL CVs by skills, additional
+//    role-relevant keywords, and experience/education alignment.
+//    Stage 2: Only Top-K finalists (default 20, max 30) are sent to the LLM.
 // ---------------------------------------------------------------------------
 app.post('/api/agents/screen-candidates', requireActiveCompanyAuth, async (req, res) => {
   try {
@@ -787,28 +853,48 @@ app.post('/api/agents/screen-candidates', requireActiveCompanyAuth, async (req, 
       res.status(429).json({ error: 'Hourly AI screening limit reached. Please try again later.' });
       return;
     }
-    const { job, candidates, shortlistThreshold = 70 } = req.body || {};
+    const {
+      job,
+      candidates,
+      shortlistThreshold = 70,
+      aiTopLimit = 20,
+      additionalSkills = [],
+    } = req.body || {};
     if (!job || !Array.isArray(candidates) || candidates.length === 0) {
       res.status(400).json({ error: 'Job details and at least one candidate are required.' });
       return;
     }
 
     const allCandidates = candidates.slice(0, 500) as Array<Record<string, unknown>>;
+    const clampedAiLimit = Math.max(5, Math.min(30, Number(aiTopLimit) || 20));
+    const cleanExtraSkills = Array.isArray(additionalSkills)
+      ? additionalSkills.map((s) => String(s || '').trim()).filter(Boolean).slice(0, 20)
+      : [];
 
-    // Step 1: Python deterministic skill & responsibility coverage baseline across ALL applicants
-    const baseline = await runPythonAgent<{ baselines: Record<string, unknown>[] }>(
-      'compute_baseline_match',
-      { job, candidates: allCandidates }
+    // Stage 1: Zero-token Python pre-filtering across ALL applicants
+    const baseline = await runPythonAgent<{
+      baselines: Record<string, unknown>[];
+      preShortlistedIds: string[];
+    }>('compute_baseline_match', {
+      job,
+      candidates: allCandidates,
+      additionalSkills: cleanExtraSkills,
+      aiTopLimit: clampedAiLimit,
+    });
+
+    const preShortlistSet = new Set(
+      (baseline.preShortlistedIds || []).map((id) => String(id))
     );
+    const finalistsForAi = allCandidates.filter((c) => preShortlistSet.has(String(c.id || '')));
 
-    // Step 2: Batch Gemini semantic match evaluation in chunks of 20 so no applicant is skipped
+    // Stage 2: Deep semantic AI evaluation ONLY on the Top-K pre-shortlisted candidates
     const CHUNK_SIZE = 20;
     const aiEvaluations: Record<string, unknown>[] = [];
     let lastUsedSlotId = 'python-fallback';
     let lastUsedModel = 'python-fallback';
 
-    for (let i = 0; i < allCandidates.length; i += CHUNK_SIZE) {
-      const chunk = allCandidates.slice(i, i + CHUNK_SIZE);
+    for (let i = 0; i < finalistsForAi.length; i += CHUNK_SIZE) {
+      const chunk = finalistsForAi.slice(i, i + CHUNK_SIZE);
       const screeningPrompt = JSON.stringify({
         job: {
           title: job.title,
@@ -816,6 +902,7 @@ app.post('/api/agents/screen-candidates', requireActiveCompanyAuth, async (req, 
           experienceLevel: job.experienceLevel,
           responsibilities: job.responsibilities || [],
           requiredSkills: job.requiredSkills || [],
+          additionalRelevantSkills: cleanExtraSkills,
           qualifications: job.qualifications || [],
         },
         candidates: chunk.map((c) => ({
@@ -831,7 +918,7 @@ app.post('/api/agents/screen-candidates', requireActiveCompanyAuth, async (req, 
 
       try {
         const { response, usedSlotId, usedModel } = await geminiRotator.generateForAgent('cv_screening', {
-          contents: `Evaluate every candidate against the job responsibilities and required skills. Return a JSON array with one evaluation object per candidateId.\n\n${screeningPrompt}`,
+          contents: `Evaluate every pre-shortlisted candidate against the job responsibilities, required skills, additional role skills, and experience level. Return a JSON array with one evaluation object per candidateId.\n\n${screeningPrompt}`,
           config: {
             responseMimeType: 'application/json',
             responseSchema: {
@@ -873,14 +960,14 @@ app.post('/api/agents/screen-candidates', requireActiveCompanyAuth, async (req, 
           return;
         }
         console.warn(
-          '[screen-candidates] AI unavailable for chunk, falling back to Python deterministic ranking:',
+          '[screen-candidates] AI unavailable for finalist chunk, falling back to Python deterministic ranking:',
           geminiErr instanceof Error ? geminiErr.message : String(geminiErr)
         );
         break;
       }
     }
 
-    // Step 3: Python Agent blends deterministic coverage + AI evaluation and assigns strict rank
+    // Stage 3: Merge AI finalists + zero-token pre-filtered tail & assign strict rank
     const ranked = await runPythonAgent<{ rankedCandidates: Record<string, unknown>[] }>(
       'merge_and_rank',
       {
@@ -890,11 +977,23 @@ app.post('/api/agents/screen-candidates', requireActiveCompanyAuth, async (req, 
       }
     );
 
+    const totalCount = allCandidates.length;
+    const aiEvaluatedCount = aiEvaluations.length > 0 ? finalistsForAi.length : 0;
+    const preFilteredSkippedCount = Math.max(0, totalCount - aiEvaluatedCount);
+    const tokensSavedPct =
+      totalCount > 0 && aiEvaluatedCount > 0
+        ? Math.round((preFilteredSkippedCount / totalCount) * 100)
+        : 0;
+
     res.json({
       rankedCandidates: ranked.rankedCandidates,
       meta: {
         model: lastUsedModel,
         rotatedSlot: lastUsedSlotId,
+        totalCandidates: totalCount,
+        aiEvaluatedCount,
+        preFilteredSkippedCount,
+        tokensSavedPct,
       },
     });
   } catch (err) {
@@ -1022,9 +1121,13 @@ Mix practical technical/role-specific questions, real-world scenario problem-sol
 });
 
 // ---------------------------------------------------------------------------
-// 4b. Dynamic Conversational Follow-Up Question (Candidate Exam Room + Fallback)
+// 4b. Dynamic Conversational Follow-Up Question (Per-Interview Endpoint + Fallback)
 // ---------------------------------------------------------------------------
-app.post('/api/agents/followup-question', async (req, res) => {
+async function handleFollowupQuestionRequest(
+  req: express.Request,
+  res: express.Response,
+  enforcedInterviewId?: string
+): Promise<void> {
   try {
     const clientIp = getClientIp(req);
     if (!checkPublicRateLimit(`followup:${clientIp}`, 90, 15 * 60_000)) {
@@ -1044,7 +1147,7 @@ app.post('/api/agents/followup-question', async (req, res) => {
       language = 'en',
     } = req.body || {};
 
-    const cleanInterviewId = String(interviewId || '').trim();
+    const cleanInterviewId = String(enforcedInterviewId || interviewId || '').trim();
     if (!/^[a-zA-Z0-9_-]{8,128}$/.test(cleanInterviewId)) {
       res.status(400).json({ error: 'A valid interview session ID is required.' });
       return;
@@ -1143,6 +1246,7 @@ Decide the next interviewer message:
       rubric: String(result.rubric || '').slice(0, 400),
       timeLimitSec: Math.max(90, Math.min(300, Number(result.timeLimitSec) || 150)),
       meta: {
+        interviewId: cleanInterviewId,
         model: fallbackUsed ? 'python-fallback' : usedModel,
         rotatedSlot: usedSlotId,
         fallbackUsed,
@@ -1151,7 +1255,15 @@ Decide the next interviewer message:
   } catch (err) {
     res.status(500).json({ error: sanitizeServerError(err, 'Failed to generate follow-up question') });
   }
-});
+}
+
+app.post('/api/interviews/:interviewId/followup-question', (req, res) =>
+  handleFollowupQuestionRequest(req, res, String(req.params.interviewId || ''))
+);
+
+app.post('/api/agents/followup-question', (req, res) =>
+  handleFollowupQuestionRequest(req, res)
+);
 
 // ---------------------------------------------------------------------------
 // 5. AI Mock Interview + Proctoring Security Evaluator (Company Auth + Python Fallback)

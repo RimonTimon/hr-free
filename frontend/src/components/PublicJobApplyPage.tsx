@@ -207,7 +207,7 @@ export const PublicJobApplyPage: React.FC<PublicJobApplyPageProps> = ({ jobId, o
     setExtractNotice('');
     setExtracting(true);
     try {
-      const data = await apiExtractCv(fileToUse, pastedCv);
+      const data = await apiExtractCv(fileToUse, pastedCv, job?.id || jobId);
       setFullName(data.fullName || fullName);
       setEmail(data.email || email);
       setPhone(data.phone || phone);

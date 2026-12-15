@@ -139,17 +139,26 @@ export const CompanyDashboard: React.FC<CompanyDashboardProps> = ({
   const [confirmDeleteJobId, setConfirmDeleteJobId] = useState('');
   const [busyJobId, setBusyJobId] = useState('');
 
-  // Candidate filtering & inspector drawer
+  // Candidate filtering, two-stage token-saving pre-filter & inspector drawer
   const [searchQuery, setSearchQuery] = useState('');
   const [statusFilter, setStatusFilter] = useState<'all' | CandidateApplication['status']>('all');
+  const [aiTopLimit, setAiTopLimit] = useState<10 | 15 | 20>(15);
+  const [extraFilterSkills, setExtraFilterSkills] = useState('');
+  const [lastScreeningMeta, setLastScreeningMeta] = useState<{
+    totalCandidates: number;
+    aiEvaluatedCount: number;
+    preFilteredSkippedCount: number;
+    tokensSavedPct: number;
+  } | null>(null);
   const [screeningLoading, setScreeningLoading] = useState(false);
   const [inspectedApp, setInspectedApp] = useState<CandidateApplication | null>(null);
   const [confirmDeleteAppId, setConfirmDeleteAppId] = useState('');
   const [busyAppId, setBusyAppId] = useState('');
 
-  // Mock interview generation, scheduling & evaluation drawer
+  // Mock interview generation, Top-N cap, scheduling & evaluation drawer
   const [creatingInterviewFor, setCreatingInterviewFor] = useState<string>('');
   const [bulkCreatingMocks, setBulkCreatingMocks] = useState(false);
+  const [mockCap, setMockCap] = useState<10 | 15 | 20>(15);
   const [mockScheduleMode, setMockScheduleMode] = useState<'now' | '2h' | 'custom'>('now');
   const [mockCustomTime, setMockCustomTime] = useState('');
   const [mockInviteResults, setMockInviteResults] = useState<EmailDispatchItemResult[]>([]);
@@ -191,6 +200,7 @@ export const CompanyDashboard: React.FC<CompanyDashboardProps> = ({
   useEffect(() => {
     setExcludedMailerIds([]);
     setConfirmDeleteAppId('');
+    setLastScreeningMeta(null);
   }, [selectedJobId]);
 
   useEffect(() => {
@@ -296,7 +306,7 @@ export const CompanyDashboard: React.FC<CompanyDashboardProps> = ({
           query(
             collection(db, 'jobs', jobId, 'applications'),
             where('companyId', '==', user.uid),
-            limit(100)
+            limit(250)
           )
         );
         const list = snap.docs
@@ -381,9 +391,16 @@ export const CompanyDashboard: React.FC<CompanyDashboardProps> = ({
   }, [applications]);
 
   const shortlistedPendingMock = useMemo(() => {
-    return applications.filter(
-      (a) => !a.interviewId && (a.status === 'shortlisted' || (a.status === 'submitted' && a.aiScore >= 70))
-    );
+    return [...applications]
+      .filter(
+        (a) => !a.interviewId && (a.status === 'shortlisted' || (a.status === 'submitted' && a.aiScore >= 70))
+      )
+      .sort((a, b) => {
+        const rankA = a.aiRank > 0 ? a.aiRank : 9999;
+        const rankB = b.aiRank > 0 ? b.aiRank : 9999;
+        if (rankA !== rankB) return rankA - rankB;
+        return b.aiScore - a.aiScore;
+      });
   }, [applications]);
 
   const getApplyUrl = (jobId: string) => `${window.location.origin}/apply/${jobId}`;
@@ -737,12 +754,20 @@ export const CompanyDashboard: React.FC<CompanyDashboardProps> = ({
     }
   };
 
-  // Run AI CV Screening & Ranking via Python + AI Router
+  // Two-Stage Token-Saving AI Screening:
+  // Stage 1 (0 AI tokens): Python pre-filters ALL CVs by skills, additional role skills, and experience
+  // Stage 2: Only Top-K finalists (10 / 15 / 20) use LLM semantic evaluation
   const handleRunAiScreening = async () => {
     if (!selectedJob || applications.length === 0) return;
     setScreeningLoading(true);
     setBannerMsg(null);
     try {
+      const additionalSkills = extraFilterSkills
+        .split(',')
+        .map((s) => s.trim())
+        .filter(Boolean)
+        .slice(0, 20);
+
       const result = await apiScreenCandidates({
         job: {
           title: selectedJob.title,
@@ -762,6 +787,8 @@ export const CompanyDashboard: React.FC<CompanyDashboardProps> = ({
           cvText: a.cvText,
         })),
         shortlistThreshold: 70,
+        aiTopLimit,
+        additionalSkills,
       });
 
       const batch = writeBatch(db);
@@ -788,8 +815,22 @@ export const CompanyDashboard: React.FC<CompanyDashboardProps> = ({
       }
       await batch.commit();
       await loadApplicationsForJob(selectedJob.id);
+
+      const total = result.meta?.totalCandidates ?? result.rankedCandidates.length;
+      const aiCount = result.meta?.aiEvaluatedCount ?? 0;
+      const skipped = result.meta?.preFilteredSkippedCount ?? 0;
+      const savedPct = result.meta?.tokensSavedPct ?? 0;
+      setLastScreeningMeta({
+        totalCandidates: total,
+        aiEvaluatedCount: aiCount,
+        preFilteredSkippedCount: skipped,
+        tokensSavedPct: savedPct,
+      });
+
       showBanner(
-        `Ranked ${result.rankedCandidates.length} candidate(s) with Python CV Agent (API Pool ${result.meta?.rotatedSlot || 'slot-1'}).`
+        aiCount > 0 && skipped > 0
+          ? `Pre-filtered ${total} CVs locally (0 AI tokens) → AI deep-ranked Top ${aiCount} finalists (${savedPct}% AI tokens saved).`
+          : `Ranked ${result.rankedCandidates.length} candidate(s) with Python CV Agent (API Pool ${result.meta?.rotatedSlot || 'slot-1'}).`
       );
     } catch (err) {
       showBanner(err instanceof Error ? err.message : 'AI screening failed.', 'error');
@@ -987,7 +1028,8 @@ export const CompanyDashboard: React.FC<CompanyDashboardProps> = ({
       const batch = writeBatch(db);
       const recipients: Array<{ id: string; fullName: string; email: string; interviewUrl: string }> = [];
 
-      for (const app of shortlistedPendingMock.slice(0, 40)) {
+      const targetBatch = shortlistedPendingMock.slice(0, mockCap);
+      for (const app of targetBatch) {
         const interviewId = generateSafeId('int');
         batch.set(doc(db, 'interviews', interviewId), {
           jobId: selectedJob.id,
@@ -1205,13 +1247,13 @@ export const CompanyDashboard: React.FC<CompanyDashboardProps> = ({
     setBannerMsg(null);
     try {
       const [appSnap, intSnap] = await Promise.all([
-        getDocs(query(collection(db, 'jobs', job.id, 'applications'), where('companyId', '==', user.uid), limit(100))),
+        getDocs(query(collection(db, 'jobs', job.id, 'applications'), where('companyId', '==', user.uid), limit(250))),
         getDocs(
           query(
             collection(db, 'interviews'),
             where('companyId', '==', user.uid),
             where('jobId', '==', job.id),
-            limit(100)
+            limit(250)
           )
         ),
       ]);
@@ -1760,6 +1802,11 @@ export const CompanyDashboard: React.FC<CompanyDashboardProps> = ({
                                   <p className="text-xs text-neutral-500 mt-0.5">
                                     {job.department} · {job.location} · {job.salaryRange}
                                   </p>
+                                  {job.status === 'published' && (
+                                    <p className="text-[11px] font-mono text-neutral-400 mt-0.5 truncate max-w-[260px]">
+                                      /apply/{job.id}
+                                    </p>
+                                  )}
                                 </td>
                                 <td className="py-3 px-4 whitespace-nowrap">
                                   <span
@@ -2328,80 +2375,152 @@ export const CompanyDashboard: React.FC<CompanyDashboardProps> = ({
                     </div>
                   ) : (
                     <>
-                      {/* Job Action Toolbar */}
-                      <div className="saas-surface rounded-xl p-5 flex flex-col lg:flex-row lg:items-center justify-between gap-4">
-                        <div className="min-w-0">
-                          <h2 className="font-display text-base font-semibold text-neutral-950 truncate">
-                            {selectedJob.title}
-                          </h2>
-                          <div className="mt-1 flex flex-wrap items-center gap-2.5 text-xs text-neutral-500">
-                            <span className="font-mono tabular-nums">{applications.length} CVs</span>
-                            <span aria-hidden="true">·</span>
-                            <span className="truncate">Skills: {selectedJob.requiredSkills.slice(0, 5).join(', ')}</span>
+                      {/* Job Action Toolbar + Two-Stage Pre-Filter Controls */}
+                      <div className="saas-surface rounded-xl p-5 space-y-4">
+                        <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-4">
+                          <div className="min-w-0">
+                            <h2 className="font-display text-base font-semibold text-neutral-950 truncate">
+                              {selectedJob.title}
+                            </h2>
+                            <div className="mt-1 flex flex-wrap items-center gap-2.5 text-xs text-neutral-500">
+                              <span className="font-mono tabular-nums">{applications.length} CVs</span>
+                              <span aria-hidden="true">·</span>
+                              <span className="truncate">Skills: {selectedJob.requiredSkills.slice(0, 5).join(', ')}</span>
+                              <span aria-hidden="true">·</span>
+                              <span className="font-mono text-[11px] text-neutral-400">
+                                /apply/{selectedJob.id}
+                              </span>
+                            </div>
+                          </div>
+
+                          <div className="flex flex-wrap items-center gap-2 shrink-0">
+                            {selectedJob.status === 'published' && (
+                              <>
+                                <button
+                                  type="button"
+                                  onClick={() => void copyToClipboard(getApplyUrl(selectedJob.id), `cand-url-${selectedJob.id}`)}
+                                  className="inline-flex items-center gap-1 px-2.5 py-1.5 text-xs font-medium text-neutral-700 bg-white border border-black/[0.09] rounded-lg hover:bg-neutral-50 whitespace-nowrap"
+                                >
+                                  {copiedId === `cand-url-${selectedJob.id}` ? (
+                                    <Check className="w-3 h-3 text-emerald-600" />
+                                  ) : (
+                                    <Copy className="w-3 h-3" />
+                                  )}
+                                  <span>{copiedId === `cand-url-${selectedJob.id}` ? 'Copied CV Link' : t(lang, 'copyApplyLink')}</span>
+                                </button>
+                                <a
+                                  href={getFacebookShareHref(selectedJob)}
+                                  target="_blank"
+                                  rel="noopener noreferrer"
+                                  className="inline-flex items-center gap-1 px-2.5 py-1.5 text-xs font-medium text-neutral-700 bg-white border border-black/[0.09] rounded-lg hover:bg-neutral-50 whitespace-nowrap"
+                                >
+                                  <Share2 className="w-3 h-3" />
+                                  <span>Facebook</span>
+                                </a>
+                                <a
+                                  href={getLinkedInShareHref(selectedJob)}
+                                  target="_blank"
+                                  rel="noopener noreferrer"
+                                  className="inline-flex items-center gap-1 px-2.5 py-1.5 text-xs font-medium text-neutral-700 bg-white border border-black/[0.09] rounded-lg hover:bg-neutral-50 whitespace-nowrap"
+                                >
+                                  <span>LinkedIn</span>
+                                </a>
+                                <button
+                                  type="button"
+                                  onClick={() => onNavigate(`/apply/${selectedJob.id}`)}
+                                  className="inline-flex items-center gap-1 px-2.5 py-1.5 text-xs font-medium text-neutral-700 bg-white border border-black/[0.09] rounded-lg hover:bg-neutral-50 whitespace-nowrap"
+                                >
+                                  <ExternalLink className="w-3 h-3" />
+                                  <span>{t(lang, 'previewPortal')}</span>
+                                </button>
+                              </>
+                            )}
                           </div>
                         </div>
 
-                        <div className="flex flex-wrap items-center gap-2 shrink-0">
-                          {selectedJob.status === 'published' && (
-                            <>
-                              <a
-                                href={getFacebookShareHref(selectedJob)}
-                                target="_blank"
-                                rel="noopener noreferrer"
-                                className="inline-flex items-center gap-1 px-2.5 py-1.5 text-xs font-medium text-neutral-700 bg-white border border-black/[0.09] rounded-lg hover:bg-neutral-50 whitespace-nowrap"
+                        {/* Two-Stage Pre-Filter Bar (0-Token Local Filter -> AI Deep-Rank Top-K) */}
+                        <div className="pt-4 border-t border-black/[0.06] flex flex-col lg:flex-row lg:items-end justify-between gap-3">
+                          <div className="flex-1 grid grid-cols-1 sm:grid-cols-12 gap-3">
+                            <div className="sm:col-span-8">
+                              <label className="block text-[11px] font-medium text-neutral-500 mb-1">
+                                Additional Relevant Skills for Local Pre-Filter (optional, 0 AI tokens)
+                              </label>
+                              <input
+                                type="text"
+                                value={extraFilterSkills}
+                                onChange={(e) => setExtraFilterSkills(e.target.value)}
+                                placeholder="e.g. Docker, Redis, GraphQL, B2B SaaS"
+                                className="saas-input py-1.5 text-xs"
+                              />
+                            </div>
+                            <div className="sm:col-span-4">
+                              <label className="block text-[11px] font-medium text-neutral-500 mb-1">
+                                AI Deep-Rank Finalists Cap
+                              </label>
+                              <select
+                                value={aiTopLimit}
+                                onChange={(e) => setAiTopLimit(Number(e.target.value) as 10 | 15 | 20)}
+                                aria-label="AI deep-rank candidate cap"
+                                className="saas-input py-1.5 text-xs font-medium"
                               >
-                                <Share2 className="w-3 h-3" />
-                                <span>Facebook</span>
-                              </a>
-                              <a
-                                href={getLinkedInShareHref(selectedJob)}
-                                target="_blank"
-                                rel="noopener noreferrer"
-                                className="inline-flex items-center gap-1 px-2.5 py-1.5 text-xs font-medium text-neutral-700 bg-white border border-black/[0.09] rounded-lg hover:bg-neutral-50 whitespace-nowrap"
-                              >
-                                <span>LinkedIn</span>
-                              </a>
-                              <a
-                                href={getXShareHref(selectedJob)}
-                                target="_blank"
-                                rel="noopener noreferrer"
-                                className="inline-flex items-center gap-1 px-2.5 py-1.5 text-xs font-medium text-neutral-700 bg-white border border-black/[0.09] rounded-lg hover:bg-neutral-50 whitespace-nowrap"
-                              >
-                                <span>X</span>
-                              </a>
-                              <button
-                                type="button"
-                                onClick={() => onNavigate(`/apply/${selectedJob.id}`)}
-                                className="inline-flex items-center gap-1 px-2.5 py-1.5 text-xs font-medium text-neutral-700 bg-white border border-black/[0.09] rounded-lg hover:bg-neutral-50 whitespace-nowrap"
-                              >
-                                <ExternalLink className="w-3 h-3" />
-                                <span>{t(lang, 'previewPortal')}</span>
-                              </button>
-                            </>
-                          )}
+                                <option value={10}>Top 10 Candidates</option>
+                                <option value={15}>Top 15 Candidates</option>
+                                <option value={20}>Top 20 Candidates</option>
+                              </select>
+                            </div>
+                          </div>
+
                           <button
                             type="button"
                             disabled={screeningLoading || applications.length === 0}
                             onClick={() => void handleRunAiScreening()}
-                            className="px-3.5 py-1.5 text-xs font-medium text-white bg-neutral-950 rounded-lg hover:bg-neutral-800 disabled:opacity-40 whitespace-nowrap"
+                            className="px-4 py-2 text-xs font-medium text-white bg-neutral-950 rounded-lg hover:bg-neutral-800 disabled:opacity-40 whitespace-nowrap shrink-0"
                           >
-                            {screeningLoading ? 'AI Ranking in progress...' : t(lang, 'rankWithAi')}
+                            {screeningLoading
+                              ? 'Pre-filtering & AI Ranking...'
+                              : applications.length > aiTopLimit
+                                ? `Pre-filter ${applications.length} → AI Top ${aiTopLimit}`
+                                : t(lang, 'rankWithAi')}
                           </button>
                         </div>
+
+                        {lastScreeningMeta && (
+                          <div className="text-xs text-neutral-600 bg-neutral-50 border border-black/[0.06] rounded-lg px-3 py-2 flex flex-wrap items-center justify-between gap-2">
+                            <span>
+                              Stage 1 pre-filtered <strong className="text-neutral-950">{lastScreeningMeta.totalCandidates}</strong> CVs by skills, role fit &amp; experience (0 AI tokens)
+                              {' → '}Stage 2 AI ranked Top <strong className="text-neutral-950">{lastScreeningMeta.aiEvaluatedCount}</strong>.
+                            </span>
+                            {lastScreeningMeta.tokensSavedPct > 0 && (
+                              <span className="font-mono font-semibold text-emerald-700 tabular-nums">
+                                ~{lastScreeningMeta.tokensSavedPct}% AI tokens saved
+                              </span>
+                            )}
+                          </div>
+                        )}
                       </div>
 
-                      {/* 1-Click Bulk Mock Interview Scheduler */}
+                      {/* 1-Click Bulk Mock Interview Scheduler (Capped Top 10-20) */}
                       {applications.length > 0 && (
                         <div className="saas-surface rounded-xl px-5 py-3.5 flex flex-col md:flex-row md:items-center justify-between gap-3">
                           <div className="text-xs">
                             <p className="font-medium text-neutral-900">
-                              1-Click Bulk Mock Exam & Invite ({shortlistedPendingMock.length} shortlisted ready)
+                              Bulk Mock Exam &amp; Invite ({Math.min(shortlistedPendingMock.length, mockCap)} of {shortlistedPendingMock.length} shortlisted)
                             </p>
                             <p className="text-neutral-500 mt-0.5">
-                              Create chat-based mock interviews for all shortlisted candidates and prepare/send exam links.
+                              Cap mock interviews to the top ranked finalists to avoid unnecessary interview token spend.
                             </p>
                           </div>
                           <div className="flex flex-wrap items-center gap-2 shrink-0">
+                            <select
+                              value={mockCap}
+                              onChange={(e) => setMockCap(Number(e.target.value) as 10 | 15 | 20)}
+                              aria-label="Mock interview batch cap"
+                              className="rounded-lg border border-black/[0.1] bg-white px-2.5 py-1.5 text-xs font-medium text-neutral-800"
+                            >
+                              <option value={10}>Top 10 Mock Cap</option>
+                              <option value={15}>Top 15 Mock Cap</option>
+                              <option value={20}>Top 20 Mock Cap</option>
+                            </select>
                             <select
                               value={mockScheduleMode}
                               onChange={(e) => setMockScheduleMode(e.target.value as 'now' | '2h' | 'custom')}
@@ -2428,7 +2547,7 @@ export const CompanyDashboard: React.FC<CompanyDashboardProps> = ({
                             >
                               {bulkCreatingMocks
                                 ? 'Creating Exams...'
-                                : `Send Mock Exams (${shortlistedPendingMock.length})`}
+                                : `Send Mock Exams (${Math.min(shortlistedPendingMock.length, mockCap)})`}
                             </button>
                           </div>
                         </div>
@@ -2714,6 +2833,9 @@ export const CompanyDashboard: React.FC<CompanyDashboardProps> = ({
                                 <td className="py-3 px-5">
                                   <p className="font-medium text-neutral-950 text-[13px]">{item.candidateFirstName}</p>
                                   <p className="text-xs text-neutral-500">{item.jobTitle}</p>
+                                  <p className="text-[11px] font-mono text-neutral-400 mt-0.5 truncate max-w-[220px]">
+                                    /interview/{item.id}
+                                  </p>
                                 </td>
                                 <td className="py-3 px-4 whitespace-nowrap text-xs font-medium">
                                   <span
