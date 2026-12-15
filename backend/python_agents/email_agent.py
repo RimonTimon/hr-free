@@ -160,8 +160,9 @@ def _send_via_brevo(
     to_email: str,
     subject: str,
     text_body: str,
+    html_body: str = "",
 ) -> None:
-    payload = {
+    payload: dict[str, Any] = {
         "sender": {
             "name": internal["brevoSenderName"] or "HireMe",
             "email": internal["brevoSenderEmail"],
@@ -170,6 +171,8 @@ def _send_via_brevo(
         "subject": subject,
         "textContent": text_body,
     }
+    if html_body:
+        payload["htmlContent"] = html_body
     req = urllib.request.Request(
         "https://api.brevo.com/v3/smtp/email",
         data=json.dumps(payload).encode("utf-8"),
@@ -190,13 +193,16 @@ def _send_via_resend(
     to_email: str,
     subject: str,
     text_body: str,
+    html_body: str = "",
 ) -> None:
-    payload = {
+    payload: dict[str, Any] = {
         "from": internal["resendFrom"],
         "to": [to_email],
         "subject": subject,
         "text": text_body,
     }
+    if html_body:
+        payload["html"] = html_body
     req = urllib.request.Request(
         "https://api.resend.com/emails",
         data=json.dumps(payload).encode("utf-8"),
@@ -234,6 +240,7 @@ def _send_via_python_smtp(
     to_email: str,
     subject: str,
     text_body: str,
+    html_body: str = "",
 ) -> None:
     msg = EmailMessage()
     sender_name, sender_addr = parseaddr(internal["smtpFrom"])
@@ -241,6 +248,8 @@ def _send_via_python_smtp(
     msg["To"] = formataddr((to_name, to_email)) if to_name else to_email
     msg["Subject"] = subject
     msg.set_content(text_body, subtype="plain", charset="utf-8")
+    if html_body:
+        msg.add_alternative(html_body, subtype="html", charset="utf-8")
     conn.send_message(msg)
 
 
@@ -268,6 +277,7 @@ def send_emails(payload: dict[str, Any]) -> dict[str, Any]:
             email_addr = _sanitize_header(raw.get("email", ""), 140)
             subject = _sanitize_header(raw.get("subject", "HireMe Update"), 200) or "HireMe Update"
             text_body = str(raw.get("textBody", "")).replace("\r\n", "\n").strip()[:6000]
+            html_body = str(raw.get("htmlBody", "")).strip()[:16000]
 
             if not _is_valid_email(email_addr):
                 results.append(
@@ -304,11 +314,11 @@ def send_emails(payload: dict[str, Any]) -> dict[str, Any]:
             for provider in available:
                 try:
                     if provider == "brevo":
-                        _send_via_brevo(internal, full_name, email_addr, subject, text_body)
+                        _send_via_brevo(internal, full_name, email_addr, subject, text_body, html_body)
                         delivered_by = "brevo"
                         break
                     if provider == "resend":
-                        _send_via_resend(internal, email_addr, subject, text_body)
+                        _send_via_resend(internal, email_addr, subject, text_body, html_body)
                         delivered_by = "resend"
                         break
                     if provider == "python_smtp":
@@ -319,7 +329,9 @@ def send_emails(payload: dict[str, Any]) -> dict[str, Any]:
                                 smtp_connect_err = _sanitize_error(str(conn_exc))
                         if smtp_conn is None:
                             raise RuntimeError(smtp_connect_err or "SMTP connection failed")
-                        _send_via_python_smtp(smtp_conn, internal, full_name, email_addr, subject, text_body)
+                        _send_via_python_smtp(
+                            smtp_conn, internal, full_name, email_addr, subject, text_body, html_body
+                        )
                         delivered_by = "python_smtp"
                         break
                 except urllib.error.HTTPError as http_exc:

@@ -21,6 +21,15 @@ export interface UserProfile {
   updatedAt: Timestamp;
 }
 
+export type JobStatus =
+  | 'draft'
+  | 'published'
+  | 'screening'
+  | 'mock_interview'
+  | 'final_interview'
+  | 'completed'
+  | 'purged';
+
 export interface JobPost {
   id: string;
   companyId: string;
@@ -38,7 +47,7 @@ export interface JobPost {
   semanticAliases?: string[];
   facebookPost: string;
   language: LanguageCode;
-  status: 'draft' | 'published' | 'completed' | 'purged';
+  status: JobStatus;
   completedAt?: Timestamp | null;
   purgeAfterAt?: Timestamp | null;
   createdAt: Timestamp;

@@ -55,7 +55,7 @@
         "semanticAliases": { "type": "array", "description": "Up to 25 job-level semantic alias mappings for 0-token intent matching" },
         "facebookPost": { "type": "string", "maxLength": 3000 },
         "language": { "type": "string", "enum": ["en", "bn"] },
-        "status": { "type": "string", "enum": ["draft", "published", "completed", "purged"] },
+        "status": { "type": "string", "enum": ["draft", "published", "screening", "mock_interview", "final_interview", "completed", "purged"] },
         "completedAt": { "type": "string", "format": "date-time" },
         "purgeAfterAt": { "type": "string", "format": "date-time" },
         "createdAt": { "type": "string", "format": "date-time" },

@@ -340,6 +340,38 @@ export async function apiSendMockInvites(payload: {
   }>(res);
 }
 
+export type EmailTemplateId =
+  | 'final_interview_invite'
+  | 'mock_interview_invite'
+  | 'mock_not_selected';
+
+export interface EmailTemplatePreview {
+  id: EmailTemplateId;
+  title: string;
+  audience: string;
+  summary: string;
+  subject: string;
+  bodyPreview: string;
+}
+
+export async function apiGetEmailTemplates(params?: {
+  companyName?: string;
+  jobTitle?: string;
+  origin?: string;
+}) {
+  const headers = await getAuthHeaders();
+  const qs = new URLSearchParams();
+  if (params?.companyName) qs.set('companyName', params.companyName);
+  if (params?.jobTitle) qs.set('jobTitle', params.jobTitle);
+  if (params?.origin) qs.set('origin', params.origin);
+  const queryStr = qs.toString() ? `?${qs.toString()}` : '';
+  const res = await fetch(apiUrl(`/api/agents/email-templates${queryStr}`), {
+    method: 'GET',
+    headers,
+  });
+  return parseResponse<{ templates: EmailTemplatePreview[] }>(res);
+}
+
 export async function apiSendCandidateFeedback(payload: {
   companyName: string;
   jobTitle: string;
@@ -348,10 +380,10 @@ export async function apiSendCandidateFeedback(payload: {
     id: string;
     fullName: string;
     email: string;
-    aiScore: number;
-    mockScore: number;
-    missingSkills: string[];
-    aiReasoning: string;
+    aiScore?: number;
+    mockScore?: number;
+    missingSkills?: string[];
+    aiReasoning?: string;
   }>;
 }) {
   const headers = await getAuthHeaders();

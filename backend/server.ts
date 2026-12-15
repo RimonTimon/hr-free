@@ -20,6 +20,12 @@ import {
   requireFirebaseAuth,
   requireSuperAdmin,
 } from './authVerify.ts';
+import {
+  getEmailTemplateCatalog,
+  renderFinalInterviewTemplate,
+  renderMockInterviewInviteTemplate,
+  renderMockNotSelectedTemplate,
+} from './emailTemplates.ts';
 
 const PORT = Number(process.env.PORT) || 3000;
 const MODEL_PRIMARY = (process.env.GEMINI_MODEL || 'gemini-2.5-flash').trim();
@@ -297,7 +303,7 @@ async function verifyPublishedJob(jobId: string): Promise<boolean> {
     const docData = (await resp.json()) as { fields?: Record<string, { stringValue?: string }> };
     const status = docData.fields?.status?.stringValue;
     const valid = status === 'published';
-    publishedJobCache.set(jobId, { valid, expiresAt: now + (valid ? 60_000 : 15_000) });
+    publishedJobCache.set(jobId, { valid, expiresAt: now + (valid ? 3_000 : 10_000) });
     return valid;
   } catch {
     return false;
@@ -666,16 +672,16 @@ async function handleExtractCvRequest(
 ): Promise<void> {
   try {
     const targetJobId = String(enforcedJobId || req.body?.jobId || '').trim();
-    if (enforcedJobId || targetJobId) {
-      if (!/^[a-zA-Z0-9_-]{4,128}$/.test(targetJobId)) {
-        res.status(400).json({ error: 'Invalid job post ID for CV drop.' });
-        return;
-      }
-      const isLiveJob = await verifyPublishedJob(targetJobId);
-      if (!isLiveJob) {
-        res.status(403).json({ error: 'This job post is closed or not accepting CV submissions.' });
-        return;
-      }
+    if (!targetJobId || !/^[a-zA-Z0-9_-]{4,128}$/.test(targetJobId)) {
+      res.status(400).json({ error: 'A valid published job post ID is required for CV submission.' });
+      return;
+    }
+    const isLiveJob = await verifyPublishedJob(targetJobId);
+    if (!isLiveJob) {
+      res.status(403).json({
+        error: 'CV intake is closed for this job post. New applications are no longer accepted.',
+      });
+      return;
     }
 
     const clientIp = getClientIp(req);
@@ -1461,6 +1467,7 @@ type PreparedEmailItem = {
   email: string;
   subject: string;
   textBody: string;
+  htmlBody?: string;
 };
 
 function buildSmtpTransporter() {
@@ -1539,6 +1546,7 @@ async function dispatchEmailBatch(recipients: PreparedEmailItem[]): Promise<{
           to: r.email,
           subject: r.subject,
           text: r.textBody,
+          ...(r.htmlBody ? { html: r.htmlBody } : {}),
         });
         results.push({
           candidateId: r.candidateId,
@@ -1586,7 +1594,19 @@ async function dispatchEmailBatch(recipients: PreparedEmailItem[]): Promise<{
 }
 
 // ---------------------------------------------------------------------------
-// 6. Top-N Main Interview Email Dispatcher (Company Authenticated)
+// 5b. Reusable Email Template Catalog (3 Fixed Templates)
+// ---------------------------------------------------------------------------
+app.get('/api/agents/email-templates', requireActiveCompanyAuth, (req, res) => {
+  const companyName = typeof req.query.companyName === 'string' ? req.query.companyName : undefined;
+  const jobTitle = typeof req.query.jobTitle === 'string' ? req.query.jobTitle : undefined;
+  const origin = typeof req.query.origin === 'string' ? req.query.origin : undefined;
+  res.json({
+    templates: getEmailTemplateCatalog({ companyName, jobTitle, origin }),
+  });
+});
+
+// ---------------------------------------------------------------------------
+// 6. Final Interview Invitation Dispatcher — Reusable Template #1
 // ---------------------------------------------------------------------------
 app.post('/api/agents/send-invites', requireActiveCompanyAuth, async (req, res) => {
   try {
@@ -1599,52 +1619,39 @@ app.post('/api/agents/send-invites', requireActiveCompanyAuth, async (req, res) 
     }
 
     const boundedRecipients = recipients.slice(0, 50);
-    const safeCompany = sanitizeEmailHeaderValue(companyName || 'HireMe', 100) || 'HireMe';
-    const safeRole = sanitizeEmailHeaderValue(jobTitle || 'Open Role', 120) || 'Open Role';
-    const safeDate = sanitizeEmailHeaderValue(interviewDate || 'To be confirmed', 60);
-    const safeTime = sanitizeEmailHeaderValue(interviewTime || 'To be confirmed', 60);
-    const safeLink = sanitizeEmailHeaderValue(meetingLink || '', 300);
 
     const prepared: PreparedEmailItem[] = boundedRecipients.map((r) => {
       const fullName = sanitizeEmailHeaderValue(r.fullName || 'Candidate', 100) || 'Candidate';
       const email = sanitizeEmailHeaderValue(r.email || '', 140);
-      const subject = sanitizeEmailHeaderValue(`Main Interview Invitation — ${safeRole} at ${safeCompany}`, 200);
-      const textBody = [
-        `Dear ${fullName},`,
-        '',
-        `Congratulations! Following our AI-assisted screening and evaluation for the ${safeRole} position at ${safeCompany}, you have been selected among our top candidates for the main interview.`,
-        '',
-        `Date: ${safeDate}`,
-        `Time: ${safeTime}`,
-        safeLink ? `Meeting Link / Location: ${safeLink}` : '',
-        customMessage ? `\nNote from the hiring team:\n${String(customMessage).slice(0, 1500)}` : '',
-        '',
-        'Please reply to confirm your availability.',
-        '',
-        `Best regards,`,
-        `${safeCompany} Hiring Team (via HireMe)`,
-      ]
-        .filter(Boolean)
-        .join('\n');
+      const rendered = renderFinalInterviewTemplate({
+        fullName,
+        companyName: String(companyName || 'Our Company'),
+        jobTitle: String(jobTitle || 'Open Position'),
+        interviewDate: String(interviewDate || 'To be confirmed'),
+        interviewTime: String(interviewTime || 'To be confirmed'),
+        meetingLink: String(meetingLink || ''),
+        customMessage: String(customMessage || ''),
+      });
 
       return {
         candidateId: String(r.id || ''),
         fullName,
         email,
-        subject,
-        textBody,
+        subject: rendered.subject,
+        textBody: rendered.textBody,
+        htmlBody: rendered.htmlBody,
       };
     });
 
     const batchResult = await dispatchEmailBatch(prepared);
-    res.json(batchResult);
+    res.json({ ...batchResult, templateId: 'final_interview_invite' });
   } catch (err) {
-    res.status(500).json({ error: sanitizeServerError(err, 'Failed to dispatch interview invitations') });
+    res.status(500).json({ error: sanitizeServerError(err, 'Failed to dispatch final interview invitations') });
   }
 });
 
 // ---------------------------------------------------------------------------
-// 6b. Bulk AI Mock Exam Invite & Schedule Reminder Dispatcher
+// 6b. Mock Interview Invitation & Rules Dispatcher — Reusable Template #2
 // ---------------------------------------------------------------------------
 app.post('/api/agents/send-mock-invites', requireActiveCompanyAuth, async (req, res) => {
   try {
@@ -1655,57 +1662,39 @@ app.post('/api/agents/send-mock-invites', requireActiveCompanyAuth, async (req, 
     }
 
     const boundedRecipients = recipients.slice(0, 50);
-    const safeCompany = sanitizeEmailHeaderValue(companyName || 'HireMe', 100) || 'HireMe';
-    const safeRole = sanitizeEmailHeaderValue(jobTitle || 'Open Role', 120) || 'Open Role';
-    const safeSchedule = sanitizeEmailHeaderValue(scheduledAtText || '', 120);
 
     const prepared: PreparedEmailItem[] = boundedRecipients.map((r) => {
       const fullName = sanitizeEmailHeaderValue(r.fullName || 'Candidate', 100) || 'Candidate';
       const email = sanitizeEmailHeaderValue(r.email || '', 140);
       const interviewUrl = sanitizeEmailHeaderValue(r.interviewUrl || '', 300);
-      const subject = sanitizeEmailHeaderValue(`AI Mock Interview Link — ${safeRole} at ${safeCompany}`, 200);
-      const scheduleLine = safeSchedule
-        ? `Scheduled Window: Available starting ${safeSchedule}`
-        : 'Availability: Open immediately (complete in a single sitting)';
-
-      const textBody = [
-        `Dear ${fullName},`,
-        '',
-        `You have been shortlisted for the ${safeRole} role at ${safeCompany}!`,
-        `As the next step, please complete your short AI conversational mock interview using the private link below:`,
-        '',
-        `Exam Link: ${interviewUrl}`,
-        scheduleLine,
-        '',
-        'Important Proctoring Notes:',
-        '- Complete the interview in one sitting without reloading or switching browser tabs.',
-        '- Clipboard paste is disabled during the assessment.',
-        customMessage ? `\nNote from ${safeCompany}:\n${String(customMessage).slice(0, 1500)}` : '',
-        '',
-        `Best of luck,`,
-        `${safeCompany} Hiring Team (via HireMe)`,
-      ]
-        .filter(Boolean)
-        .join('\n');
+      const rendered = renderMockInterviewInviteTemplate({
+        fullName,
+        companyName: String(companyName || 'Our Company'),
+        jobTitle: String(jobTitle || 'Open Position'),
+        interviewUrl,
+        scheduledAtText: String(scheduledAtText || ''),
+        customMessage: String(customMessage || ''),
+      });
 
       return {
         candidateId: String(r.id || ''),
         fullName,
         email,
-        subject,
-        textBody,
+        subject: rendered.subject,
+        textBody: rendered.textBody,
+        htmlBody: rendered.htmlBody,
       };
     });
 
     const batchResult = await dispatchEmailBatch(prepared);
-    res.json(batchResult);
+    res.json({ ...batchResult, templateId: 'mock_interview_invite' });
   } catch (err) {
     res.status(500).json({ error: sanitizeServerError(err, 'Failed to dispatch mock exam links') });
   }
 });
 
 // ---------------------------------------------------------------------------
-// 6c. Constructive Rejection / Feedback Email Dispatcher (Non-Selected)
+// 6c. Post-Mock Not-Selected Polite Notice Dispatcher — Reusable Template #3
 // ---------------------------------------------------------------------------
 app.post('/api/agents/send-feedback', requireActiveCompanyAuth, async (req, res) => {
   try {
@@ -1716,65 +1705,31 @@ app.post('/api/agents/send-feedback', requireActiveCompanyAuth, async (req, res)
     }
 
     const boundedRecipients = recipients.slice(0, 50);
-    const safeCompany = sanitizeEmailHeaderValue(companyName || 'HireMe', 100) || 'HireMe';
-    const safeRole = sanitizeEmailHeaderValue(jobTitle || 'Open Role', 120) || 'Open Role';
 
     const prepared: PreparedEmailItem[] = boundedRecipients.map((r) => {
       const fullName = sanitizeEmailHeaderValue(r.fullName || 'Candidate', 100) || 'Candidate';
       const email = sanitizeEmailHeaderValue(r.email || '', 140);
-      const aiScore = Number(r.aiScore || 0);
-      const mockScore = Number(r.mockScore || 0);
-      const missingSkills = Array.isArray(r.missingSkills)
-        ? r.missingSkills.map((s: unknown) => sanitizeEmailHeaderValue(s, 60)).filter(Boolean).slice(0, 5)
-        : [];
-      const reasoning = sanitizeEmailHeaderValue(r.aiReasoning || '', 500);
-
-      const subject = sanitizeEmailHeaderValue(`Application Update & Feedback — ${safeRole} at ${safeCompany}`, 200);
-      const feedbackLines: string[] = [];
-      if (aiScore > 0) feedbackLines.push(`- CV & Skill Match Score: ${aiScore}/100`);
-      if (mockScore > 0) feedbackLines.push(`- Mock Interview Score: ${mockScore}/100`);
-      if (missingSkills.length > 0) {
-        feedbackLines.push(`- Recommended Focus Areas: ${missingSkills.join(', ')}`);
-      }
-      if (reasoning) {
-        feedbackLines.push(`- Screening Summary: ${reasoning}`);
-      }
-      if (feedbackLines.length === 0) {
-        feedbackLines.push(
-          '- Other applicants matched closer to our immediate project requirements for this hiring cycle.'
-        );
-      }
-
-      const textBody = [
-        `Dear ${fullName},`,
-        '',
-        `Thank you for applying for the ${safeRole} position at ${safeCompany} and sharing your profile with us.`,
-        `While we are moving forward with other finalists for this round, we want to share transparent feedback from our evaluation so it helps your next application:`,
-        '',
-        ...feedbackLines,
-        customMessage ? `\nAdditional note from ${safeCompany}:\n${String(customMessage).slice(0, 1500)}` : '',
-        '',
-        'We appreciate your time and encourage you to apply again as new roles open.',
-        '',
-        `Warm regards,`,
-        `${safeCompany} Hiring Team (via HireMe)`,
-      ]
-        .filter(Boolean)
-        .join('\n');
+      const rendered = renderMockNotSelectedTemplate({
+        fullName,
+        companyName: String(companyName || 'Our Company'),
+        jobTitle: String(jobTitle || 'Open Position'),
+        customMessage: String(customMessage || ''),
+      });
 
       return {
         candidateId: String(r.id || ''),
         fullName,
         email,
-        subject,
-        textBody,
+        subject: rendered.subject,
+        textBody: rendered.textBody,
+        htmlBody: rendered.htmlBody,
       };
     });
 
     const batchResult = await dispatchEmailBatch(prepared);
-    res.json(batchResult);
+    res.json({ ...batchResult, templateId: 'mock_not_selected' });
   } catch (err) {
-    res.status(500).json({ error: sanitizeServerError(err, 'Failed to dispatch candidate feedback') });
+    res.status(500).json({ error: sanitizeServerError(err, 'Failed to dispatch candidate updates') });
   }
 });
 

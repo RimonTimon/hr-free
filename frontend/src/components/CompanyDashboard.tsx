@@ -39,20 +39,41 @@ import {
   Download,
   RotateCcw,
   Eye,
+  Lock,
+  ArrowRight,
+  CheckCircle2,
 } from 'lucide-react';
 import { db, generateSafeId } from '../lib/firebase';
 import {
   apiEvaluateInterview,
   apiGenerateInterview,
   apiGenerateJobPost,
+  apiGetEmailTemplates,
   apiPlanRetention,
   apiScreenCandidates,
   apiSendCandidateFeedback,
   apiSendMockInvites,
   apiSendTopInvites,
   type EmailDispatchItemResult,
+  type EmailTemplateId,
+  type EmailTemplatePreview,
 } from '../lib/api';
 import { t } from '../lib/i18n';
+import {
+  HIRING_WORKFLOW_STEPS,
+  canCloseCvIntakeForScreening,
+  canCompleteHiring,
+  canCreateMockInterviews,
+  canDeleteJob,
+  canReopenCvIntake,
+  canRunScreening,
+  canSendFinalInterviewEmails,
+  getJobStageMeta,
+  getJobStageOrder,
+  isJobAcceptingCvs,
+  isJobEditable,
+  isJobPipelineActive,
+} from '../lib/workflow';
 import {
   isBootstrapAdminEmail,
   type CandidateApplication,
@@ -256,13 +277,15 @@ export const CompanyDashboard: React.FC<CompanyDashboardProps> = ({
   const [mockScheduleMode, setMockScheduleMode] = useState<'now' | '2h' | 'custom'>('now');
   const [mockCustomTime, setMockCustomTime] = useState('');
   const [mockInviteResults, setMockInviteResults] = useState<EmailDispatchItemResult[]>([]);
+  const [resendingMockEmailId, setResendingMockEmailId] = useState('');
+  const [bulkResendingMockEmails, setBulkResendingMockEmails] = useState(false);
   const [evaluatingInterviewId, setEvaluatingInterviewId] = useState<string>('');
   const [selectedInterviewReport, setSelectedInterviewReport] = useState<MockInterviewSession | null>(null);
   const [previewInterviewQuestions, setPreviewInterviewQuestions] = useState<MockInterviewSession | null>(null);
   const [confirmResetInterviewId, setConfirmResetInterviewId] = useState('');
   const [busyResetInterviewId, setBusyResetInterviewId] = useState('');
 
-  // Top-N Mailer & Non-Selected Feedback
+  // Final Interview Mailer, Post-Mock Not-Selected Notice & Reusable Templates
   const [topN, setTopN] = useState(5);
   const [excludedMailerIds, setExcludedMailerIds] = useState<string[]>([]);
   const [interviewDate, setInterviewDate] = useState(() =>
@@ -273,10 +296,14 @@ export const CompanyDashboard: React.FC<CompanyDashboardProps> = ({
   const [customMessage, setCustomMessage] = useState('');
   const [dispatchingEmails, setDispatchingEmails] = useState(false);
   const [lastDispatchResults, setLastDispatchResults] = useState<EmailDispatchItemResult[]>([]);
+  const [notSelectedScope, setNotSelectedScope] = useState<'mock_completed' | 'all_non_selected'>('mock_completed');
+  const [excludedNotSelectedIds, setExcludedNotSelectedIds] = useState<string[]>([]);
   const [feedbackCustomMessage, setFeedbackCustomMessage] = useState('');
   const [feedbackDispatching, setFeedbackDispatching] = useState(false);
   const [feedbackResults, setFeedbackResults] = useState<EmailDispatchItemResult[]>([]);
-  const [autoCloseAfterTopN, setAutoCloseAfterTopN] = useState(true);
+  const [autoCloseAfterTopN, setAutoCloseAfterTopN] = useState(false);
+  const [savedTemplates, setSavedTemplates] = useState<EmailTemplatePreview[]>([]);
+  const [activeTemplateTab, setActiveTemplateTab] = useState<EmailTemplateId>('final_interview_invite');
 
   // Retention / configurable auto-purge & platform policy sync
   const [retentionBusyJobId, setRetentionBusyJobId] = useState('');
@@ -297,6 +324,7 @@ export const CompanyDashboard: React.FC<CompanyDashboardProps> = ({
 
   useEffect(() => {
     setExcludedMailerIds([]);
+    setExcludedNotSelectedIds([]);
     setConfirmDeleteAppId('');
     setLastScreeningMeta(null);
   }, [selectedJobId]);
@@ -441,9 +469,10 @@ export const CompanyDashboard: React.FC<CompanyDashboardProps> = ({
     void loadApplicationsForJob(selectedJobId, false);
   }, [selectedJobId, loadApplicationsForJob]);
 
-  // O(1) Lookup Indexes for Jobs, Interviews & Candidate Search
+  // O(1) Lookup Indexes for Jobs, Interviews, Applications & Candidate Search
   const jobById = useMemo(() => new Map(jobs.map((j) => [j.id, j])), [jobs]);
   const interviewById = useMemo(() => new Map(interviews.map((i) => [i.id, i])), [interviews]);
+  const applicationById = useMemo(() => new Map(applications.map((a) => [a.id, a])), [applications]);
   const appSearchIndex = useMemo(() => {
     const idx = new Map<string, string>();
     for (const a of applications) {
@@ -460,9 +489,41 @@ export const CompanyDashboard: React.FC<CompanyDashboardProps> = ({
     [jobById, selectedJobId]
   );
 
+  // Load the 3 fixed reusable email templates for live preview in the Mailer tab
+  useEffect(() => {
+    if (activeTab !== 'mailer') return;
+    let cancelled = false;
+    void apiGetEmailTemplates({
+      companyName: selectedJob?.companyName || profile?.companyName || companyNameInput,
+      jobTitle: selectedJob?.title || 'Open Position',
+      origin: window.location.origin,
+    })
+      .then((res) => {
+        if (!cancelled && Array.isArray(res.templates)) {
+          setSavedTemplates(res.templates);
+        }
+      })
+      .catch(() => {
+        // Keep existing preview state if offline
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [activeTab, selectedJob?.companyName, selectedJob?.title, profile?.companyName, companyNameInput]);
+
   const jobInterviews = useMemo(
     () => interviews.filter((i) => !selectedJobId || i.jobId === selectedJobId),
     [interviews, selectedJobId]
+  );
+
+  const pendingMockInviteSessions = useMemo(
+    () =>
+      jobInterviews.filter(
+        (item) =>
+          (item.status === 'pending' || item.status === 'in_progress') &&
+          Boolean(applicationById.get(item.applicationId)?.email)
+      ),
+    [jobInterviews, applicationById]
   );
 
   const filteredApplications = useMemo(() => {
@@ -490,10 +551,30 @@ export const CompanyDashboard: React.FC<CompanyDashboardProps> = ({
     [rankedForMailer, excludedMailerIds]
   );
 
-  const nonSelectedForFeedback = useMemo(() => {
+  const allNonSelectedCandidates = useMemo(() => {
     const selectedIds = new Set(activeMailerRecipients.map((c) => c.id));
-    return applications.filter((a) => !selectedIds.has(a.id));
+    return applications.filter((a) => !selectedIds.has(a.id) && a.status !== 'invited_main');
   }, [applications, activeMailerRecipients]);
+
+  const mockCompletedNotSelected = useMemo(() => {
+    return allNonSelectedCandidates.filter((a) => {
+      const linked = a.interviewId ? interviewById.get(a.interviewId) : undefined;
+      return (
+        a.mockScore > 0 ||
+        Boolean(linked && (linked.status === 'submitted' || linked.status === 'evaluated'))
+      );
+    });
+  }, [allNonSelectedCandidates, interviewById]);
+
+  const nonSelectedForFeedback = useMemo(
+    () => (notSelectedScope === 'mock_completed' ? mockCompletedNotSelected : allNonSelectedCandidates),
+    [notSelectedScope, mockCompletedNotSelected, allNonSelectedCandidates]
+  );
+
+  const activeNotSelectedRecipients = useMemo(
+    () => nonSelectedForFeedback.filter((c) => !excludedNotSelectedIds.includes(c.id)),
+    [nonSelectedForFeedback, excludedNotSelectedIds]
+  );
 
   const statusCounts = useMemo(() => {
     const counts = {
@@ -837,7 +918,7 @@ export const CompanyDashboard: React.FC<CompanyDashboardProps> = ({
   };
 
   const handleToggleJobPublish = async (job: JobPost) => {
-    if (job.status !== 'published' && job.status !== 'draft') return;
+    if (!isJobEditable(job.status)) return;
     const nextStatus = job.status === 'published' ? 'draft' : 'published';
     setBusyJobId(job.id);
     try {
@@ -848,11 +929,77 @@ export const CompanyDashboard: React.FC<CompanyDashboardProps> = ({
       await loadWorkspaceData();
       showBanner(
         nextStatus === 'published'
-          ? `"${job.title}" is now live and accepting CVs.`
-          : `"${job.title}" moved to draft (public portal paused).`
+          ? `"${job.title}" is now live (Step 2) and accepting CVs.`
+          : `"${job.title}" moved to draft (public CV portal paused).`
       );
     } catch (err) {
       showBanner(err instanceof Error ? err.message : 'Unable to change job visibility.', 'error');
+    } finally {
+      setBusyJobId('');
+    }
+  };
+
+  // Step 2 -> Step 3: Close CV Intake Portal & Begin AI Screening
+  const handleCloseCvIntakeForScreening = async (job: JobPost) => {
+    if (!canCloseCvIntakeForScreening(job.status)) return;
+    setBusyJobId(job.id);
+    setBannerMsg(null);
+    try {
+      await updateDoc(doc(db, 'jobs', job.id), {
+        status: 'screening',
+        updatedAt: serverTimestamp(),
+      });
+      await loadWorkspaceData();
+      showBanner(
+        `CV intake closed for "${job.title}" (Step 3: Screening). New CVs are now blocked — run AI Screening and shortlist candidates.`
+      );
+    } catch (err) {
+      showBanner(err instanceof Error ? err.message : 'Unable to close CV intake.', 'error');
+    } finally {
+      setBusyJobId('');
+    }
+  };
+
+  // Optional Step 3 -> Step 2 Reopen (strictly allowed ONLY before any mock interview is created)
+  const handleReopenCvIntake = async (job: JobPost) => {
+    const existingMocksForJob = interviews.filter((i) => i.jobId === job.id).length;
+    if (!canReopenCvIntake(job.status, existingMocksForJob)) {
+      showBanner('CV intake cannot be reopened once mock interviews have started.', 'error');
+      return;
+    }
+    setBusyJobId(job.id);
+    setBannerMsg(null);
+    try {
+      await updateDoc(doc(db, 'jobs', job.id), {
+        status: 'published',
+        updatedAt: serverTimestamp(),
+      });
+      await loadWorkspaceData();
+      showBanner(`Reopened CV intake portal for "${job.title}" (Step 2: Accepting CVs).`);
+    } catch (err) {
+      showBanner(err instanceof Error ? err.message : 'Unable to reopen CV intake.', 'error');
+    } finally {
+      setBusyJobId('');
+    }
+  };
+
+  // Step 4 -> Step 5: Advance from Mock Interviews to Final Interview Invites & Polite Notices
+  const handleAdvanceToFinalInterview = async (job: JobPost) => {
+    if (job.status !== 'mock_interview') return;
+    setBusyJobId(job.id);
+    setBannerMsg(null);
+    try {
+      await updateDoc(doc(db, 'jobs', job.id), {
+        status: 'final_interview',
+        updatedAt: serverTimestamp(),
+      });
+      await loadWorkspaceData();
+      setActiveTab('mailer');
+      showBanner(
+        `Moved "${job.title}" to Step 5 (Final Interview & Notices). Send Final Interview invitations and polite updates below.`
+      );
+    } catch (err) {
+      showBanner(err instanceof Error ? err.message : 'Unable to advance to Final Interview stage.', 'error');
     } finally {
       setBusyJobId('');
     }
@@ -903,9 +1050,26 @@ export const CompanyDashboard: React.FC<CompanyDashboardProps> = ({
   // Stage 2: Only Top-K finalists (10 / 15 / 20) use LLM semantic evaluation
   const handleRunAiScreening = async () => {
     if (!selectedJob || applications.length === 0) return;
+    if (!canRunScreening(selectedJob.status)) {
+      showBanner(
+        `AI Screening is locked in "${getJobStageMeta(selectedJob.status).shortLabel}" stage.`,
+        'error'
+      );
+      return;
+    }
     setScreeningLoading(true);
     setBannerMsg(null);
     try {
+      // Step-by-step enforcement: Close CV intake automatically before ranking so no new CVs arrive mid-screening
+      let closedIntakeNow = false;
+      if (selectedJob.status === 'published') {
+        await updateDoc(doc(db, 'jobs', selectedJob.id), {
+          status: 'screening',
+          updatedAt: serverTimestamp(),
+        });
+        closedIntakeNow = true;
+      }
+
       const additionalSkills = extraFilterSkills
         .split(',')
         .map((s) => s.trim())
@@ -988,7 +1152,10 @@ export const CompanyDashboard: React.FC<CompanyDashboardProps> = ({
         }
         await batch.commit();
       }
-      await loadApplicationsForJob(selectedJob.id, true);
+      await Promise.all([
+        closedIntakeNow ? loadWorkspaceData() : Promise.resolve(),
+        loadApplicationsForJob(selectedJob.id, true),
+      ]);
 
       const total = result.meta?.totalCandidates ?? result.rankedCandidates.length;
       const stage1PassedCount = result.meta?.stage1PassedCount ?? 0;
@@ -1009,18 +1176,19 @@ export const CompanyDashboard: React.FC<CompanyDashboardProps> = ({
         strictPassGate: usedStrict,
       });
 
+      const intakeNote = closedIntakeNow ? 'CV intake closed · ' : '';
       if (usedStrict && stage1PassedCount === 0 && borderlineRescuedCount === 0) {
         showBanner(
-          `0 of ${total} CVs met 100% of all 5 strict Stage-1 criteria (${indexTimeMs}ms indexed) — 0 AI tokens spent. Switch to Flexible Top-K if needed.`
+          `${intakeNote}0 of ${total} CVs met 100% of all 5 strict Stage-1 criteria (${indexTimeMs}ms indexed) — 0 AI tokens spent. Switch to Flexible Top-K if needed.`
         );
       } else if (aiCount > 0) {
         const rescueNote = borderlineRescuedCount > 0 ? ` (+${borderlineRescuedCount} semantic borderline)` : '';
         showBanner(
-          `Stage-1 PASS: ${stage1PassedCount}/${total} CVs${rescueNote} → AI ranked Top ${aiCount} finalists (${savedPct}% AI tokens saved, ${indexTimeMs}ms indexed).`
+          `${intakeNote}Stage-1 PASS: ${stage1PassedCount}/${total} CVs${rescueNote} → AI ranked Top ${aiCount} finalists (${savedPct}% AI tokens saved, ${indexTimeMs}ms indexed).`
         );
       } else {
         showBanner(
-          `Stage-1 PASS: ${stage1PassedCount} of ${total} CVs ranked deterministically (${result.meta?.rotatedSlot || 'python-fallback'}).`
+          `${intakeNote}Stage-1 PASS: ${stage1PassedCount} of ${total} CVs ranked deterministically (${result.meta?.rotatedSlot || 'python-fallback'}).`
         );
       }
     } catch (err) {
@@ -1120,9 +1288,100 @@ export const CompanyDashboard: React.FC<CompanyDashboardProps> = ({
     setExcludedMailerIds((prev) => (prev.includes(id) ? prev.filter((x) => x !== id) : [...prev, id]));
   };
 
-  // Generate Dedicated AI Mock Interview Link for a single candidate
+  const toggleNotSelectedCandidate = (id: string) => {
+    setExcludedNotSelectedIds((prev) =>
+      prev.includes(id) ? prev.filter((x) => x !== id) : [...prev, id]
+    );
+  };
+
+  // Send / Resend Mock Interview Invitation Email (Template #2: Link + Do-Not Rules)
+  const handleSendExistingMockInvite = async (session: MockInterviewSession) => {
+    const app = applicationById.get(session.applicationId);
+    if (!app || !app.email) {
+      showBanner('Candidate email not available for this mock session. Select the matching job first.', 'error');
+      return;
+    }
+    setResendingMockEmailId(session.id);
+    setBannerMsg(null);
+    try {
+      const scheduledIso = session.securityTelemetry?.scheduledAtIso;
+      const inviteRes = await apiSendMockInvites({
+        companyName: session.companyName,
+        jobTitle: session.jobTitle,
+        scheduledAtText: scheduledIso ? new Date(scheduledIso).toLocaleString() : '',
+        recipients: [
+          {
+            id: app.id,
+            fullName: app.fullName,
+            email: app.email,
+            interviewUrl: getInterviewUrl(session.id),
+          },
+        ],
+      });
+      setMockInviteResults(inviteRes.results);
+      showBanner(
+        inviteRes.smtpConfigured
+          ? `Sent Mock Interview Invitation email (with link & rules) to ${app.fullName} via ${inviteRes.emailProviderLabel || 'Email Agent'}.`
+          : `Prepared Mock Interview Invitation email for ${app.fullName}. Send via Gmail Web, .eml, or Open Mail below.`
+      );
+    } catch (err) {
+      showBanner(err instanceof Error ? err.message : 'Unable to send mock interview invitation email.', 'error');
+    } finally {
+      setResendingMockEmailId('');
+    }
+  };
+
+  const handleSendAllPendingMockInvites = async () => {
+    if (!selectedJob || pendingMockInviteSessions.length === 0) return;
+    setBulkResendingMockEmails(true);
+    setBannerMsg(null);
+    try {
+      const recipients = pendingMockInviteSessions
+        .map((session) => {
+          const app = applicationById.get(session.applicationId);
+          if (!app?.email) return null;
+          return {
+            id: app.id,
+            fullName: app.fullName,
+            email: app.email,
+            interviewUrl: getInterviewUrl(session.id),
+          };
+        })
+        .filter((x): x is { id: string; fullName: string; email: string; interviewUrl: string } => Boolean(x));
+
+      if (recipients.length === 0) return;
+      const firstScheduled = pendingMockInviteSessions[0]?.securityTelemetry?.scheduledAtIso;
+      const inviteRes = await apiSendMockInvites({
+        companyName: selectedJob.companyName,
+        jobTitle: selectedJob.title,
+        scheduledAtText: firstScheduled ? new Date(firstScheduled).toLocaleString() : '',
+        recipients,
+      });
+      setMockInviteResults(inviteRes.results);
+      showBanner(
+        inviteRes.smtpConfigured
+          ? `Sent Mock Interview Invitation emails to ${inviteRes.dispatchedCount} candidate(s) via ${inviteRes.emailProviderLabel || 'Email Agent'}.`
+          : `Prepared ${inviteRes.dispatchedCount} Mock Interview Invitation email(s). Use Gmail Web, .eml, or Open Mail below.`
+      );
+    } catch (err) {
+      showBanner(err instanceof Error ? err.message : 'Unable to send mock interview emails.', 'error');
+    } finally {
+      setBulkResendingMockEmails(false);
+    }
+  };
+
+  // Generate Dedicated AI Mock Interview Link for a single candidate (Atomic CV-Lock Batch)
   const handleCreateMockInterview = async (app: CandidateApplication) => {
     if (!selectedJob) return;
+    if (!canCreateMockInterviews(selectedJob.status)) {
+      showBanner(
+        selectedJob.status === 'published'
+          ? 'Close CV intake and complete Step 3 (Screening) before sending mock interviews.'
+          : `Mock interviews cannot be issued in "${getJobStageMeta(selectedJob.status).shortLabel}" stage.`,
+        'error'
+      );
+      return;
+    }
     setCreatingInterviewFor(app.id);
     setBannerMsg(null);
     try {
@@ -1137,7 +1396,17 @@ export const CompanyDashboard: React.FC<CompanyDashboardProps> = ({
 
       const scheduledAtIso = resolveScheduledIso();
       const interviewId = generateSafeId('int');
-      await setDoc(doc(db, 'interviews', interviewId), {
+      const batch = writeBatch(db);
+
+      // Atomically lock job into Step 4 (mock_interview) so CV portal is permanently closed
+      if (selectedJob.status !== 'mock_interview') {
+        batch.update(doc(db, 'jobs', selectedJob.id), {
+          status: 'mock_interview',
+          updatedAt: serverTimestamp(),
+        });
+      }
+
+      batch.set(doc(db, 'interviews', interviewId), {
         jobId: selectedJob.id,
         companyId: user.uid,
         applicationId: app.id,
@@ -1166,11 +1435,13 @@ export const CompanyDashboard: React.FC<CompanyDashboardProps> = ({
         updatedAt: serverTimestamp(),
       });
 
-      await updateDoc(doc(db, 'jobs', selectedJob.id, 'applications', app.id), {
+      batch.update(doc(db, 'jobs', selectedJob.id, 'applications', app.id), {
         interviewId,
         status: 'interview_sent',
         updatedAt: serverTimestamp(),
       });
+
+      await batch.commit();
 
       const inviteRes = await apiSendMockInvites({
         companyName: selectedJob.companyName,
@@ -1192,7 +1463,11 @@ export const CompanyDashboard: React.FC<CompanyDashboardProps> = ({
       await Promise.all([loadWorkspaceData(), loadApplicationsForJob(selectedJob.id)]);
       setInspectedApp(null);
       setActiveTab('interviews');
-      showBanner(`Dedicated AI Mock Interview room created for ${app.fullName}.`);
+      showBanner(
+        inviteRes?.smtpConfigured
+          ? `CV intake permanently locked · Mock Interview created & invitation email (link + rules) sent to ${app.fullName}.`
+          : `CV intake permanently locked · Mock Interview created & invitation email ready for ${app.fullName} below.`
+      );
     } catch (err) {
       showBanner(err instanceof Error ? err.message : 'Unable to create mock interview.', 'error');
     } finally {
@@ -1200,9 +1475,18 @@ export const CompanyDashboard: React.FC<CompanyDashboardProps> = ({
     }
   };
 
-  // 1-Click Bulk Mock Interview Creator + Email Dispatch for all shortlisted candidates
+  // 1-Click Bulk Mock Interview Creator + Email Dispatch (Atomic CV-Lock Batch)
   const handleBulkCreateMockInterviews = async () => {
     if (!selectedJob || shortlistedPendingMock.length === 0) return;
+    if (!canCreateMockInterviews(selectedJob.status)) {
+      showBanner(
+        selectedJob.status === 'published'
+          ? 'Close CV intake and complete Step 3 (Screening) before sending bulk mock interviews.'
+          : `Mock interviews cannot be issued in "${getJobStageMeta(selectedJob.status).shortLabel}" stage.`,
+        'error'
+      );
+      return;
+    }
     setBulkCreatingMocks(true);
     setBannerMsg(null);
     try {
@@ -1218,6 +1502,14 @@ export const CompanyDashboard: React.FC<CompanyDashboardProps> = ({
       const scheduledAtIso = resolveScheduledIso();
       const batch = writeBatch(db);
       const recipients: Array<{ id: string; fullName: string; email: string; interviewUrl: string }> = [];
+
+      // Atomically lock job into Step 4 (mock_interview) so CV portal is permanently closed
+      if (selectedJob.status !== 'mock_interview') {
+        batch.update(doc(db, 'jobs', selectedJob.id), {
+          status: 'mock_interview',
+          updatedAt: serverTimestamp(),
+        });
+      }
 
       const targetBatch = shortlistedPendingMock.slice(0, mockCap);
       for (const app of targetBatch) {
@@ -1282,8 +1574,8 @@ export const CompanyDashboard: React.FC<CompanyDashboardProps> = ({
       setActiveTab('interviews');
       showBanner(
         inviteRes.smtpConfigured
-          ? `Created & emailed ${recipients.length} mock interview room(s) via ${inviteRes.emailProviderLabel || 'Email Agent'}.`
-          : `Created ${recipients.length} mock interview room(s). Use 1-click Gmail Web, .eml download, or Open Mail in Mock Interviews.`
+          ? `CV intake permanently locked · Created & emailed ${recipients.length} mock interview room(s) via ${inviteRes.emailProviderLabel || 'Email Agent'}.`
+          : `CV intake permanently locked · Created ${recipients.length} mock interview room(s). Send invite emails below via Gmail Web, .eml, or Open Mail.`
       );
     } catch (err) {
       showBanner(err instanceof Error ? err.message : 'Unable to send bulk mock interviews.', 'error');
@@ -1328,9 +1620,16 @@ export const CompanyDashboard: React.FC<CompanyDashboardProps> = ({
     }
   };
 
-  // Send transparent feedback emails to non-selected candidates
+  // Send short, polite post-mock not-selected notice (Template #3)
   const handleDispatchFeedback = async () => {
-    if (!selectedJob || nonSelectedForFeedback.length === 0) return;
+    if (!selectedJob || activeNotSelectedRecipients.length === 0) return;
+    if (!canSendFinalInterviewEmails(selectedJob.status)) {
+      showBanner(
+        'Complete Screening & Mock Interviews first before sending post-mock updates.',
+        'error'
+      );
+      return;
+    }
     setFeedbackDispatching(true);
     setBannerMsg(null);
     try {
@@ -1338,14 +1637,10 @@ export const CompanyDashboard: React.FC<CompanyDashboardProps> = ({
         companyName: selectedJob.companyName,
         jobTitle: selectedJob.title,
         customMessage: feedbackCustomMessage,
-        recipients: nonSelectedForFeedback.slice(0, 50).map((c) => ({
+        recipients: activeNotSelectedRecipients.slice(0, 50).map((c) => ({
           id: c.id,
           fullName: c.fullName,
           email: c.email,
-          aiScore: c.aiScore,
-          mockScore: c.mockScore,
-          missingSkills: c.missingSkills || [],
-          aiReasoning: c.aiReasoning || '',
         })),
       });
       setFeedbackResults(res.results);
@@ -1364,20 +1659,27 @@ export const CompanyDashboard: React.FC<CompanyDashboardProps> = ({
 
       showBanner(
         res.smtpConfigured
-          ? `Sent transparent feedback emails to ${res.dispatchedCount} candidate(s) via ${res.emailProviderLabel || 'Email Agent'}.`
-          : `Prepared ${res.dispatchedCount} feedback email(s). Send for free with Gmail Web, .eml download, or Open Mail below.`
+          ? `Sent polite post-mock update emails to ${res.dispatchedCount} candidate(s) via ${res.emailProviderLabel || 'Email Agent'}.`
+          : `Prepared ${res.dispatchedCount} polite update email(s). Send for free with Gmail Web, .eml download, or Open Mail below.`
       );
     } catch (err) {
-      showBanner(err instanceof Error ? err.message : 'Failed to prepare feedback emails.', 'error');
+      showBanner(err instanceof Error ? err.message : 'Failed to prepare candidate update emails.', 'error');
     } finally {
       setFeedbackDispatching(false);
     }
   };
 
-  // Top-N Main Interview Mailer
+  // Top-N Main Interview Mailer (Step 5: Atomic Stage Transition + Dispatch Audit)
   const handleDispatchTopN = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!selectedJob || activeMailerRecipients.length === 0) return;
+    if (!canSendFinalInterviewEmails(selectedJob.status)) {
+      showBanner(
+        'Complete Screening & Mock Interviews (Step 4) first before sending Final Interview invitations.',
+        'error'
+      );
+      return;
+    }
     setDispatchingEmails(true);
     setBannerMsg(null);
     try {
@@ -1398,6 +1700,12 @@ export const CompanyDashboard: React.FC<CompanyDashboardProps> = ({
       setLastDispatchResults(res.results);
 
       const batch = writeBatch(db);
+      if (selectedJob.status === 'mock_interview') {
+        batch.update(doc(db, 'jobs', selectedJob.id), {
+          status: 'final_interview',
+          updatedAt: serverTimestamp(),
+        });
+      }
       for (const item of res.results) {
         if (item.status !== 'failed' && item.candidateId) {
           batch.update(doc(db, 'jobs', selectedJob.id, 'applications', item.candidateId), {
@@ -1406,10 +1714,8 @@ export const CompanyDashboard: React.FC<CompanyDashboardProps> = ({
           });
         }
       }
-      await batch.commit();
-
       const dispatchId = generateSafeId('mail');
-      await setDoc(doc(db, 'email_dispatches', dispatchId), {
+      batch.set(doc(db, 'email_dispatches', dispatchId), {
         jobId: selectedJob.id,
         companyId: user.uid,
         jobTitle: selectedJob.title,
@@ -1421,21 +1727,22 @@ export const CompanyDashboard: React.FC<CompanyDashboardProps> = ({
         deliveryMode: res.smtpConfigured ? 'smtp' : 'queued_ready',
         createdAt: serverTimestamp(),
       });
+      await batch.commit();
 
       await Promise.all([loadWorkspaceData(), loadApplicationsForJob(selectedJob.id)]);
 
-      if (autoCloseAfterTopN && res.dispatchedCount > 0 && selectedJob.status === 'published') {
+      if (autoCloseAfterTopN && res.dispatchedCount > 0 && canCompleteHiring(selectedJob.status)) {
         await handleCompleteHiringProcess(selectedJob, { silentTabSwitch: true });
         showBanner(
           res.smtpConfigured
-            ? `Sent ${res.dispatchedCount} main interview invite(s) via ${res.emailProviderLabel || 'Email Agent'}, closed "${selectedJob.title}", saved permanent history, and scheduled ${platformRetentionHours}h CV purge.`
-            : `Prepared ${res.dispatchedCount} main interview invite(s) (send free via Gmail Web or .eml below), closed "${selectedJob.title}", saved permanent history, and scheduled ${platformRetentionHours}h CV purge.`
+            ? `Sent ${res.dispatchedCount} final interview invite(s) via ${res.emailProviderLabel || 'Email Agent'}, closed "${selectedJob.title}", saved permanent history, and scheduled ${platformRetentionHours}h CV purge.`
+            : `Prepared ${res.dispatchedCount} final interview invite(s) (send via Gmail Web or .eml below), closed "${selectedJob.title}", saved permanent history, and scheduled ${platformRetentionHours}h CV purge.`
         );
       } else {
         showBanner(
           res.smtpConfigured
-            ? `Sent ${res.dispatchedCount} main interview invitation email(s) via ${res.emailProviderLabel || 'Email Agent'}.`
-            : `Prepared ${res.dispatchedCount} main interview invitation(s). Send for free with Gmail Web, .eml download, or Open Mail below.`
+            ? `Sent ${res.dispatchedCount} final interview invitation email(s) via ${res.emailProviderLabel || 'Email Agent'}. You can now send polite updates to non-selected mock candidates or complete hiring.`
+            : `Prepared ${res.dispatchedCount} final interview invitation(s). Send via Gmail Web, .eml, or Open Mail below, then send polite updates or complete hiring.`
         );
       }
     } catch (err) {
@@ -1560,7 +1867,7 @@ export const CompanyDashboard: React.FC<CompanyDashboardProps> = ({
     { key: 'retention', label: t(lang, 'retention'), icon: Clock },
   ];
 
-  const activeJobsCount = jobs.filter((j) => j.status === 'published').length;
+  const activeJobsCount = jobs.filter((j) => isJobPipelineActive(j.status)).length;
   const scheduledPurgeCount = jobs.filter((j) => j.status === 'completed').length;
   const shortlistedCount = applications.filter((a) =>
     ['shortlisted', 'interview_sent', 'invited_main'].includes(a.status)
@@ -1863,6 +2170,154 @@ export const CompanyDashboard: React.FC<CompanyDashboardProps> = ({
             </div>
           ) : (
             <>
+              {/* STEP-BY-STEP HIRING WORKFLOW STEPPER (Candidates, Mock Interviews, Final Mailer) */}
+              {selectedJob &&
+                (activeTab === 'candidates' || activeTab === 'interviews' || activeTab === 'mailer') && (() => {
+                  const stageMeta = getJobStageMeta(selectedJob.status);
+                  const currentStepNum = getJobStageOrder(selectedJob.status);
+                  const cvOpen = isJobAcceptingCvs(selectedJob.status);
+                  const busy = busyJobId === selectedJob.id || retentionBusyJobId === selectedJob.id;
+                  const visibleSteps = HIRING_WORKFLOW_STEPS.slice(0, 6);
+                  const ungradedSubmittedMocks = jobInterviews.filter((i) => i.status === 'submitted').length;
+                  return (
+                    <div className="saas-surface rounded-xl p-4 sm:p-5 space-y-3.5">
+                      <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-3">
+                        <div className="min-w-0">
+                          <div className="flex flex-wrap items-center gap-2">
+                            <span className="text-[11px] font-mono uppercase tracking-wider text-neutral-400">
+                              Step {Math.min(currentStepNum, 6)} of 6
+                            </span>
+                            <span aria-hidden="true" className="text-neutral-300">·</span>
+                            <span className={`text-xs font-semibold ${stageMeta.toneClass}`}>
+                              {stageMeta.label}
+                            </span>
+                            <span aria-hidden="true" className="text-neutral-300">·</span>
+                            <span
+                              className={`inline-flex items-center gap-1 text-[11px] font-medium ${
+                                cvOpen ? 'text-emerald-700' : 'text-neutral-600'
+                              }`}
+                            >
+                              {!cvOpen && <Lock className="w-3 h-3" />}
+                              <span>{cvOpen ? 'CV Portal OPEN' : 'CV Intake CLOSED'}</span>
+                            </span>
+                          </div>
+                          <p className="text-xs text-neutral-500 mt-1">{stageMeta.description}</p>
+                        </div>
+
+                        <div className="flex flex-wrap items-center gap-2 shrink-0">
+                          {selectedJob.status === 'draft' && (
+                            <button
+                              type="button"
+                              disabled={busy || isPendingReview}
+                              onClick={() => void handleToggleJobPublish(selectedJob)}
+                              className="inline-flex items-center gap-1.5 px-3.5 py-1.5 text-xs font-medium text-white bg-neutral-950 rounded-lg hover:bg-neutral-800 disabled:opacity-40 whitespace-nowrap"
+                            >
+                              <span>Publish &amp; Open CV Portal</span>
+                              <ArrowRight className="w-3.5 h-3.5" />
+                            </button>
+                          )}
+
+                          {canCloseCvIntakeForScreening(selectedJob.status) && (
+                            <button
+                              type="button"
+                              disabled={busy || applications.length === 0}
+                              title={
+                                applications.length === 0
+                                  ? 'Receive at least 1 CV before closing CV intake'
+                                  : 'Close public CV drop portal and move to Step 3: Screening'
+                              }
+                              onClick={() => void handleCloseCvIntakeForScreening(selectedJob)}
+                              className="inline-flex items-center gap-1.5 px-3.5 py-1.5 text-xs font-medium text-white bg-neutral-950 rounded-lg hover:bg-neutral-800 disabled:opacity-40 whitespace-nowrap"
+                            >
+                              <Lock className="w-3.5 h-3.5" />
+                              <span>
+                                {busy
+                                  ? 'Closing Intake...'
+                                  : applications.length === 0
+                                    ? 'Waiting for CVs to Close Intake'
+                                    : 'Close CV Intake & Start Screening'}
+                              </span>
+                            </button>
+                          )}
+
+                          {canReopenCvIntake(selectedJob.status, jobInterviews.length) && (
+                            <button
+                              type="button"
+                              disabled={busy}
+                              onClick={() => void handleReopenCvIntake(selectedJob)}
+                              className="px-3 py-1.5 text-xs font-medium text-neutral-700 bg-white border border-black/[0.1] rounded-lg hover:bg-neutral-50 disabled:opacity-40 whitespace-nowrap"
+                            >
+                              Reopen CV Intake
+                            </button>
+                          )}
+
+                          {selectedJob.status === 'mock_interview' && (
+                            <button
+                              type="button"
+                              disabled={busy}
+                              onClick={() => void handleAdvanceToFinalInterview(selectedJob)}
+                              className="inline-flex items-center gap-1.5 px-3.5 py-1.5 text-xs font-medium text-white bg-neutral-950 rounded-lg hover:bg-neutral-800 disabled:opacity-40 whitespace-nowrap"
+                            >
+                              <span>
+                                {ungradedSubmittedMocks > 0
+                                  ? `Proceed to Final Interview (${ungradedSubmittedMocks} ungraded)`
+                                  : 'Proceed to Final Interview Mailer'}
+                              </span>
+                              <ArrowRight className="w-3.5 h-3.5" />
+                            </button>
+                          )}
+
+                          {selectedJob.status === 'final_interview' && (
+                            <button
+                              type="button"
+                              disabled={busy}
+                              onClick={() => void handleCompleteHiringProcess(selectedJob)}
+                              className="inline-flex items-center gap-1.5 px-3.5 py-1.5 text-xs font-medium text-white bg-neutral-950 rounded-lg hover:bg-neutral-800 disabled:opacity-40 whitespace-nowrap"
+                            >
+                              <CheckCircle2 className="w-3.5 h-3.5" />
+                              <span>{busy ? 'Closing...' : 'Complete Hiring & Start 24h Purge'}</span>
+                            </button>
+                          )}
+
+                          {selectedJob.status === 'completed' && (
+                            <button
+                              type="button"
+                              onClick={() => setActiveTab('retention')}
+                              className="px-3 py-1.5 text-xs font-medium text-amber-800 bg-amber-50 border border-amber-200/80 rounded-lg hover:bg-amber-100 whitespace-nowrap"
+                            >
+                              View 24h Auto-Purge
+                            </button>
+                          )}
+                        </div>
+                      </div>
+
+                      <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-6 gap-1.5 pt-2 border-t border-black/[0.05]">
+                        {visibleSteps.map((st) => {
+                          const isDone = currentStepNum > st.step;
+                          const isCurrent = currentStepNum === st.step;
+                          return (
+                            <div
+                              key={st.status}
+                              className={`px-2.5 py-1.5 rounded-lg border text-[11px] flex items-center gap-1.5 truncate ${
+                                isCurrent
+                                  ? 'bg-neutral-950 text-white border-neutral-950 font-medium'
+                                  : isDone
+                                    ? 'bg-emerald-50/70 text-emerald-800 border-emerald-200/70 font-medium'
+                                    : 'bg-[#FAFAFA] text-neutral-400 border-black/[0.06]'
+                              }`}
+                            >
+                              <span className="font-mono text-[10px] shrink-0">
+                                {isDone ? '✓' : `${st.step}.`}
+                              </span>
+                              <span className="truncate">{st.shortLabel}</span>
+                            </div>
+                          );
+                        })}
+                      </div>
+                    </div>
+                  );
+                })()}
+
               {/* TAB 1: OVERVIEW */}
               {activeTab === 'overview' && (
                 <div className="space-y-6">
@@ -2045,23 +2500,14 @@ export const CompanyDashboard: React.FC<CompanyDashboardProps> = ({
                                   )}
                                 </td>
                                 <td className="py-3 px-4 whitespace-nowrap">
-                                  <span
-                                    className={`text-xs font-medium ${
-                                      job.status === 'published'
-                                        ? 'text-emerald-700'
-                                        : job.status === 'completed'
-                                          ? 'text-amber-700'
-                                          : 'text-neutral-500'
-                                    }`}
-                                  >
-                                    {job.status === 'published'
-                                      ? 'Published'
-                                      : job.status === 'completed'
-                                        ? '24h Purge'
-                                        : job.status === 'purged'
-                                          ? 'Purged'
-                                          : 'Draft'}
-                                  </span>
+                                  {(() => {
+                                    const meta = getJobStageMeta(job.status);
+                                    return (
+                                      <span className={`text-xs font-medium ${meta.toneClass}`}>
+                                        {meta.shortLabel}
+                                      </span>
+                                    );
+                                  })()}
                                 </td>
                                 <td className="py-3 px-4">
                                   {job.status === 'published' ? (
@@ -2135,7 +2581,7 @@ export const CompanyDashboard: React.FC<CompanyDashboardProps> = ({
                                 </td>
                                 <td className="py-3 px-5 text-right whitespace-nowrap">
                                   <div className="inline-flex items-center justify-end gap-2.5 text-xs text-neutral-500">
-                                    {(job.status === 'published' || job.status === 'draft') && (
+                                    {isJobEditable(job.status) && (
                                       <>
                                         <button
                                           type="button"
@@ -2156,7 +2602,7 @@ export const CompanyDashboard: React.FC<CompanyDashboardProps> = ({
                                         </button>
                                       </>
                                     )}
-                                    {(job.status === 'draft' || job.status === 'purged') &&
+                                    {canDeleteJob(job.status) &&
                                       (confirmDeleteJobId === job.id ? (
                                         <span className="inline-flex items-center gap-1.5">
                                           <button
@@ -2512,24 +2958,21 @@ export const CompanyDashboard: React.FC<CompanyDashboardProps> = ({
                                 <span className="font-medium text-neutral-950 text-[13px] truncate">
                                   {job.title}
                                 </span>
-                                <span
-                                  className={`text-xs font-medium capitalize ${
-                                    job.status === 'published'
-                                      ? 'text-emerald-700'
-                                      : job.status === 'completed'
-                                        ? 'text-amber-700'
-                                        : 'text-neutral-500'
-                                  }`}
-                                >
-                                  {job.status}
-                                </span>
+                                {(() => {
+                                  const meta = getJobStageMeta(job.status);
+                                  return (
+                                    <span className={`text-xs font-medium ${meta.toneClass}`}>
+                                      {meta.shortLabel}
+                                    </span>
+                                  );
+                                })()}
                               </div>
                               <p className="text-neutral-500 truncate mt-0.5">
                                 {job.department} · {job.location} · {job.qualifications.length} qualifications
                               </p>
                             </div>
                             <div className="flex flex-wrap items-center gap-3 shrink-0 text-neutral-600">
-                              {(job.status === 'published' || job.status === 'draft') && (
+                              {isJobEditable(job.status) && (
                                 <>
                                   <button
                                     type="button"
@@ -2558,7 +3001,7 @@ export const CompanyDashboard: React.FC<CompanyDashboardProps> = ({
                                   {copiedId === `studio-${job.id}` ? 'Copied Link' : 'Copy Link'}
                                 </button>
                               )}
-                              {(job.status === 'draft' || job.status === 'purged') &&
+                              {canDeleteJob(job.status) &&
                                 (confirmDeleteJobId === job.id ? (
                                   <span className="inline-flex items-center gap-1.5">
                                     <button
@@ -2724,17 +3167,25 @@ export const CompanyDashboard: React.FC<CompanyDashboardProps> = ({
 
                           <button
                             type="button"
-                            disabled={screeningLoading || applications.length === 0}
+                            disabled={
+                              screeningLoading ||
+                              applications.length === 0 ||
+                              !canRunScreening(selectedJob.status)
+                            }
                             onClick={() => void handleRunAiScreening()}
                             className="px-4 py-2 text-xs font-medium text-white bg-neutral-950 rounded-lg hover:bg-neutral-800 disabled:opacity-40 whitespace-nowrap shrink-0"
                           >
                             {screeningLoading
-                              ? 'Checking Stage-1 & AI Ranking...'
-                              : strictPassGate
-                                ? `Stage-1 Pass (${applications.length}) → AI Top ${aiTopLimit}`
-                                : applications.length > aiTopLimit
-                                  ? `Pre-filter ${applications.length} → AI Top ${aiTopLimit}`
-                                  : t(lang, 'rankWithAi')}
+                              ? 'Closing Intake & AI Ranking...'
+                              : !canRunScreening(selectedJob.status)
+                                ? 'Screening Locked'
+                                : selectedJob.status === 'published'
+                                  ? `Close Intake & AI Screen (${applications.length})`
+                                  : strictPassGate
+                                    ? `Stage-1 Pass (${applications.length}) → AI Top ${aiTopLimit}`
+                                    : applications.length > aiTopLimit
+                                      ? `Pre-filter ${applications.length} → AI Top ${aiTopLimit}`
+                                      : t(lang, 'rankWithAi')}
                           </button>
                         </div>
 
@@ -2760,15 +3211,19 @@ export const CompanyDashboard: React.FC<CompanyDashboardProps> = ({
                         )}
                       </div>
 
-                      {/* 1-Click Bulk Mock Interview Scheduler (Capped Top 10-20) */}
+                      {/* 1-Click Bulk Mock Interview Scheduler (Step 4 — Unlocks After CV Intake Closes) */}
                       {applications.length > 0 && (
                         <div className="saas-surface rounded-xl px-5 py-3.5 flex flex-col md:flex-row md:items-center justify-between gap-3">
                           <div className="text-xs">
                             <p className="font-medium text-neutral-900">
-                              Bulk Mock Exam &amp; Invite ({Math.min(shortlistedPendingMock.length, mockCap)} of {shortlistedPendingMock.length} shortlisted)
+                              Step 4 · Bulk Mock Exam &amp; Invite ({Math.min(shortlistedPendingMock.length, mockCap)} of {shortlistedPendingMock.length} shortlisted)
                             </p>
                             <p className="text-neutral-500 mt-0.5">
-                              Cap mock interviews to the top ranked finalists to avoid unnecessary interview token spend.
+                              {!canCreateMockInterviews(selectedJob.status)
+                                ? selectedJob.status === 'published'
+                                  ? 'Close CV intake and run Step 3 (AI Screening) first so new CVs stop before mock interviews begin.'
+                                  : `Mock interview issuance is closed in "${getJobStageMeta(selectedJob.status).shortLabel}" stage.`
+                                : 'Issuing mock interviews permanently locks CV intake and sends Template #2 (link + Do-Not rules).'}
                             </p>
                           </div>
                           <div className="flex flex-wrap items-center gap-2 shrink-0">
@@ -2802,13 +3257,19 @@ export const CompanyDashboard: React.FC<CompanyDashboardProps> = ({
                             )}
                             <button
                               type="button"
-                              disabled={bulkCreatingMocks || shortlistedPendingMock.length === 0}
+                              disabled={
+                                bulkCreatingMocks ||
+                                shortlistedPendingMock.length === 0 ||
+                                !canCreateMockInterviews(selectedJob.status)
+                              }
                               onClick={() => void handleBulkCreateMockInterviews()}
                               className="px-3 py-1.5 text-xs font-medium text-neutral-900 bg-neutral-100 hover:bg-neutral-200 rounded-lg disabled:opacity-40 whitespace-nowrap transition-colors"
                             >
                               {bulkCreatingMocks
                                 ? 'Creating Exams...'
-                                : `Send Mock Exams (${Math.min(shortlistedPendingMock.length, mockCap)})`}
+                                : !canCreateMockInterviews(selectedJob.status)
+                                  ? 'Close Intake First'
+                                  : `Send Mock Exams (${Math.min(shortlistedPendingMock.length, mockCap)})`}
                             </button>
                           </div>
                         </div>
@@ -2970,9 +3431,17 @@ export const CompanyDashboard: React.FC<CompanyDashboardProps> = ({
                                         {!app.interviewId ? (
                                           <button
                                             type="button"
-                                            disabled={creatingInterviewFor === app.id}
+                                            disabled={
+                                              creatingInterviewFor === app.id ||
+                                              !canCreateMockInterviews(selectedJob.status)
+                                            }
+                                            title={
+                                              !canCreateMockInterviews(selectedJob.status)
+                                                ? 'Close CV intake (Step 3: Screening) before issuing mock exams'
+                                                : 'Create mock exam & lock CV intake'
+                                            }
                                             onClick={() => void handleCreateMockInterview(app)}
-                                            className="font-medium text-neutral-800 hover:text-neutral-950 hover:underline disabled:opacity-50"
+                                            className="font-medium text-neutral-800 hover:text-neutral-950 hover:underline disabled:opacity-40"
                                           >
                                             {creatingInterviewFor === app.id ? 'Creating...' : 'Send Mock Exam'}
                                           </button>
@@ -3060,13 +3529,30 @@ export const CompanyDashboard: React.FC<CompanyDashboardProps> = ({
               {activeTab === 'interviews' && (
                 <div className="space-y-6">
                   <div className="saas-surface rounded-xl overflow-hidden">
-                    <div className="px-5 py-4 border-b border-black/[0.06] flex items-center justify-between gap-4">
-                      <h2 className="font-display text-sm font-semibold text-neutral-950">
-                        AI Mock Interviews & Proctoring
-                      </h2>
-                      <span className="font-mono text-xs text-neutral-400 tabular-nums shrink-0">
-                        {jobInterviews.length} sessions
-                      </span>
+                    <div className="px-5 py-4 border-b border-black/[0.06] flex flex-wrap items-center justify-between gap-3">
+                      <div className="flex items-center gap-3">
+                        <h2 className="font-display text-sm font-semibold text-neutral-950">
+                          AI Mock Interviews & Proctoring
+                        </h2>
+                        <span className="font-mono text-xs text-neutral-400 tabular-nums shrink-0">
+                          {jobInterviews.length} sessions
+                        </span>
+                      </div>
+                      {pendingMockInviteSessions.length > 0 && (
+                        <button
+                          type="button"
+                          disabled={bulkResendingMockEmails}
+                          onClick={() => void handleSendAllPendingMockInvites()}
+                          className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium text-white bg-neutral-950 rounded-lg hover:bg-neutral-800 disabled:opacity-50 transition-colors whitespace-nowrap"
+                        >
+                          <Mail className="w-3.5 h-3.5" />
+                          <span>
+                            {bulkResendingMockEmails
+                              ? 'Sending Invite Emails...'
+                              : `Email Invited Candidates (${pendingMockInviteSessions.length})`}
+                          </span>
+                        </button>
+                      )}
                     </div>
 
                     {jobInterviews.length === 0 ? (
@@ -3128,6 +3614,17 @@ export const CompanyDashboard: React.FC<CompanyDashboardProps> = ({
                                 </td>
                                 <td className="py-3 px-5 text-right whitespace-nowrap">
                                   <div className="inline-flex items-center gap-2.5 text-xs text-neutral-500">
+                                    {applicationById.get(item.applicationId)?.email && (
+                                      <button
+                                        type="button"
+                                        disabled={resendingMockEmailId === item.id}
+                                        onClick={() => void handleSendExistingMockInvite(item)}
+                                        className="inline-flex items-center gap-1 font-medium text-neutral-800 hover:text-neutral-950 disabled:opacity-50 transition-colors"
+                                      >
+                                        <Mail className="w-3 h-3" />
+                                        <span>{resendingMockEmailId === item.id ? 'Sending...' : 'Send Email'}</span>
+                                      </button>
+                                    )}
                                     <button
                                       type="button"
                                       onClick={() => setPreviewInterviewQuestions(item)}
@@ -3288,15 +3785,46 @@ export const CompanyDashboard: React.FC<CompanyDashboardProps> = ({
 
               {/* TAB 5: TOP-N MAIN INTERVIEW MAILER */}
               {activeTab === 'mailer' && (
-                <div className="grid grid-cols-1 lg:grid-cols-12 gap-6 items-start">
+                <div className="space-y-5">
+                  {selectedJob && !canSendFinalInterviewEmails(selectedJob.status) && (
+                    <div className="rounded-xl border border-amber-200/80 bg-amber-50/70 px-5 py-4 flex flex-col sm:flex-row sm:items-center justify-between gap-3 text-xs text-amber-950">
+                      <div className="flex items-start gap-2.5">
+                        <Lock className="w-4 h-4 text-amber-700 shrink-0 mt-0.5" />
+                        <div>
+                          <p className="font-semibold">
+                            Step 5 Locked — Current Stage: {getJobStageMeta(selectedJob.status).label}
+                          </p>
+                          <p className="text-amber-800 mt-0.5">
+                            {selectedJob.status === 'completed' || selectedJob.status === 'purged'
+                              ? 'This hiring cycle is already closed. Final interview emails cannot be sent after completion.'
+                              : 'Follow the step-by-step pipeline: close CV intake, complete AI Screening, and run Mock Interviews (Step 4) before sending Final Interview invitations.'}
+                          </p>
+                        </div>
+                      </div>
+                      {selectedJob.status !== 'completed' && selectedJob.status !== 'purged' && (
+                        <button
+                          type="button"
+                          onClick={() => setActiveTab('candidates')}
+                          className="px-3 py-1.5 text-xs font-medium text-white bg-neutral-950 rounded-lg hover:bg-neutral-800 whitespace-nowrap shrink-0"
+                        >
+                          Go to Step 3–4 (Applicants)
+                        </button>
+                      )}
+                    </div>
+                  )}
+
+                  <div className="grid grid-cols-1 lg:grid-cols-12 gap-6 items-start">
                   <form
                     onSubmit={handleDispatchTopN}
                     className="lg:col-span-5 saas-surface rounded-xl p-6 space-y-4"
                   >
                     <div>
                       <h2 className="font-display text-base font-semibold text-neutral-950">
-                        Top-N Main Interview Mailer
+                        Final Interview Invitation Mailer
                       </h2>
+                      <p className="mt-0.5 text-xs text-neutral-500">
+                        Uses saved Template #1 — structured final interview invitation.
+                      </p>
                     </div>
 
                     <div>
@@ -3392,12 +3920,19 @@ export const CompanyDashboard: React.FC<CompanyDashboardProps> = ({
 
                     <button
                       type="submit"
-                      disabled={dispatchingEmails || activeMailerRecipients.length === 0 || !selectedJob}
+                      disabled={
+                        dispatchingEmails ||
+                        activeMailerRecipients.length === 0 ||
+                        !selectedJob ||
+                        !canSendFinalInterviewEmails(selectedJob.status)
+                      }
                       className="w-full py-2.5 px-4 text-xs font-medium text-white bg-neutral-950 rounded-lg hover:bg-neutral-800 disabled:opacity-40 transition-colors"
                     >
                       {dispatchingEmails
                         ? 'Dispatching Invitations...'
-                        : `${t(lang, 'sendTopNBtn')} (${activeMailerRecipients.length})`}
+                        : selectedJob && !canSendFinalInterviewEmails(selectedJob.status)
+                          ? 'Complete Mock Interview Stage First'
+                          : `${t(lang, 'sendTopNBtn')} (${activeMailerRecipients.length})`}
                     </button>
                   </form>
 
@@ -3518,59 +4053,115 @@ export const CompanyDashboard: React.FC<CompanyDashboardProps> = ({
                       </div>
                     )}
 
-                    {/* Non-Selected Candidate Feedback Mailer */}
+                    {/* Post-Mock Not-Selected Polite Notice Mailer (Template #3) */}
                     <div className="saas-surface rounded-xl p-5 space-y-4">
                       <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
                         <div>
                           <h3 className="font-display text-sm font-semibold text-neutral-950">
-                            Non-Selected Candidate Feedback ({nonSelectedForFeedback.length})
+                            Not Selected After Mock Interview ({activeNotSelectedRecipients.length})
                           </h3>
                           <p className="text-xs text-neutral-500 mt-0.5">
-                            Send polite score & missing-skill feedback so rejected candidates know why they were not selected.
+                            Uses saved Template #3 — short, polite, and professional update for candidates not advancing to the final interview.
                           </p>
                         </div>
                         <button
                           type="button"
-                          disabled={feedbackDispatching || nonSelectedForFeedback.length === 0 || !selectedJob}
+                          disabled={
+                            feedbackDispatching ||
+                            activeNotSelectedRecipients.length === 0 ||
+                            !selectedJob ||
+                            !canSendFinalInterviewEmails(selectedJob.status)
+                          }
                           onClick={() => void handleDispatchFeedback()}
                           className="px-3.5 py-2 text-xs font-medium text-neutral-900 bg-neutral-100 hover:bg-neutral-200 rounded-lg disabled:opacity-40 whitespace-nowrap shrink-0 transition-colors"
                         >
                           {feedbackDispatching
-                            ? 'Preparing Feedback...'
-                            : `Send Feedback (${nonSelectedForFeedback.length})`}
+                            ? 'Sending Notice...'
+                            : `Send Polite Notice (${activeNotSelectedRecipients.length})`}
                         </button>
                       </div>
 
-                      {nonSelectedForFeedback.length > 0 && (
+                      <div className="flex flex-wrap items-center gap-2 text-xs">
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setNotSelectedScope('mock_completed');
+                            setExcludedNotSelectedIds([]);
+                          }}
+                          className={`px-2.5 py-1 rounded-md border transition-colors ${
+                            notSelectedScope === 'mock_completed'
+                              ? 'bg-neutral-950 text-white border-neutral-950 font-medium'
+                              : 'bg-white text-neutral-600 border-black/[0.1] hover:bg-neutral-50'
+                          }`}
+                        >
+                          Mock Interviewed ({mockCompletedNotSelected.length})
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setNotSelectedScope('all_non_selected');
+                            setExcludedNotSelectedIds([]);
+                          }}
+                          className={`px-2.5 py-1 rounded-md border transition-colors ${
+                            notSelectedScope === 'all_non_selected'
+                              ? 'bg-neutral-950 text-white border-neutral-950 font-medium'
+                              : 'bg-white text-neutral-600 border-black/[0.1] hover:bg-neutral-50'
+                          }`}
+                        >
+                          All Non-Selected ({allNonSelectedCandidates.length})
+                        </button>
+                      </div>
+
+                      {nonSelectedForFeedback.length === 0 ? (
+                        <p className="text-xs text-neutral-500 py-2">
+                          {notSelectedScope === 'mock_completed'
+                            ? 'No completed mock interview candidates outside the selected Final Interview list yet.'
+                            : 'No non-selected candidates in this job.'}
+                        </p>
+                      ) : (
                         <>
                           <input
                             type="text"
                             value={feedbackCustomMessage}
                             onChange={(e) => setFeedbackCustomMessage(e.target.value)}
-                            placeholder="Optional closing encouragement message for non-selected candidates..."
+                            placeholder="Optional short note to append to the polite template..."
                             className="saas-input text-xs"
                           />
                           <div className="divide-y divide-black/[0.05] border border-black/[0.07] rounded-lg max-h-48 overflow-y-auto">
-                            {nonSelectedForFeedback.map((cand) => (
-                              <div key={cand.id} className="px-4 py-2.5 flex items-center justify-between gap-3 text-xs">
-                                <div className="min-w-0">
-                                  <p className="font-medium text-neutral-900 truncate">{cand.fullName}</p>
-                                  <p className="text-neutral-500 truncate">
-                                    Missing: {cand.missingSkills?.slice(0, 3).join(', ') || 'Role alignment gap'}
-                                  </p>
-                                </div>
-                                <span className="font-mono text-neutral-500 shrink-0 tabular-nums">
-                                  CV {cand.aiScore}%{cand.mockScore > 0 ? ` · Exam ${cand.mockScore}%` : ''}
-                                </span>
-                              </div>
-                            ))}
+                            {nonSelectedForFeedback.map((cand) => {
+                              const included = !excludedNotSelectedIds.includes(cand.id);
+                              return (
+                                <label
+                                  key={cand.id}
+                                  className={`px-4 py-2.5 flex items-center justify-between gap-3 text-xs cursor-pointer hover:bg-neutral-50/70 ${
+                                    included ? '' : 'opacity-50'
+                                  }`}
+                                >
+                                  <div className="flex items-center gap-2.5 min-w-0">
+                                    <input
+                                      type="checkbox"
+                                      checked={included}
+                                      onChange={() => toggleNotSelectedCandidate(cand.id)}
+                                      className="rounded border-neutral-300 text-neutral-950"
+                                    />
+                                    <div className="min-w-0">
+                                      <p className="font-medium text-neutral-900 truncate">{cand.fullName}</p>
+                                      <p className="text-neutral-500 truncate">{cand.email}</p>
+                                    </div>
+                                  </div>
+                                  <span className="font-mono text-neutral-500 shrink-0 tabular-nums">
+                                    CV {cand.aiScore}%{cand.mockScore > 0 ? ` · Mock ${cand.mockScore}%` : ''}
+                                  </span>
+                                </label>
+                              );
+                            })}
                           </div>
                         </>
                       )}
 
                       {feedbackResults.length > 0 && (
                         <div className="pt-3 border-t border-black/[0.06] space-y-2">
-                          <p className="text-xs font-medium text-neutral-600">Feedback Email Batch</p>
+                          <p className="text-xs font-medium text-neutral-600">Polite Notice Batch</p>
                           {feedbackResults.map((res) => {
                             const statusMeta = formatEmailStatusMeta(res);
                             return (
@@ -3631,6 +4222,85 @@ export const CompanyDashboard: React.FC<CompanyDashboardProps> = ({
                       )}
                     </div>
 
+                    {/* Saved Reusable Email Templates (3) */}
+                    {savedTemplates.length > 0 && (
+                      <div className="saas-surface rounded-xl p-5 space-y-4">
+                        <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2">
+                          <div>
+                            <h3 className="font-display text-sm font-semibold text-neutral-950">
+                              Saved Reusable Email Templates (3)
+                            </h3>
+                            <p className="text-xs text-neutral-500 mt-0.5">
+                              Standardized templates reused automatically every time you email candidates.
+                            </p>
+                          </div>
+                        </div>
+
+                        <div className="flex flex-wrap gap-1.5 border-b border-black/[0.06] pb-3">
+                          {savedTemplates.map((tpl) => {
+                            const active = activeTemplateTab === tpl.id;
+                            return (
+                              <button
+                                key={tpl.id}
+                                type="button"
+                                onClick={() => setActiveTemplateTab(tpl.id)}
+                                className={`px-3 py-1.5 text-xs rounded-lg border transition-colors ${
+                                  active
+                                    ? 'bg-neutral-950 text-white border-neutral-950 font-medium'
+                                    : 'bg-white text-neutral-600 border-black/[0.09] hover:bg-neutral-50'
+                                }`}
+                              >
+                                {tpl.title}
+                              </button>
+                            );
+                          })}
+                        </div>
+
+                        {(() => {
+                          const currentTpl =
+                            savedTemplates.find((tpl) => tpl.id === activeTemplateTab) || savedTemplates[0];
+                          if (!currentTpl) return null;
+                          return (
+                            <div className="space-y-3">
+                              <div className="flex flex-wrap items-start justify-between gap-2 text-xs">
+                                <div className="min-w-0">
+                                  <p className="text-neutral-500">{currentTpl.audience}</p>
+                                  <p className="mt-1 font-medium text-neutral-900">
+                                    Subject: <span className="font-normal text-neutral-700">{currentTpl.subject}</span>
+                                  </p>
+                                </div>
+                                <button
+                                  type="button"
+                                  onClick={() =>
+                                    void copyToClipboard(
+                                      `Subject: ${currentTpl.subject}\n\n${currentTpl.bodyPreview}`,
+                                      `tpl-copy-${currentTpl.id}`
+                                    )
+                                  }
+                                  className="inline-flex items-center gap-1 px-2.5 py-1 text-xs font-medium text-neutral-700 bg-neutral-100 hover:bg-neutral-200 rounded-md transition-colors shrink-0"
+                                >
+                                  {copiedId === `tpl-copy-${currentTpl.id}` ? (
+                                    <>
+                                      <Check className="w-3 h-3 text-emerald-700" />
+                                      <span>Copied</span>
+                                    </>
+                                  ) : (
+                                    <>
+                                      <Copy className="w-3 h-3" />
+                                      <span>Copy Template</span>
+                                    </>
+                                  )}
+                                </button>
+                              </div>
+                              <pre className="p-4 rounded-lg bg-[#FAFAFA] border border-black/[0.07] text-xs text-neutral-700 font-sans whitespace-pre-wrap leading-relaxed max-h-72 overflow-y-auto">
+                                {currentTpl.bodyPreview}
+                              </pre>
+                            </div>
+                          );
+                        })()}
+                      </div>
+                    )}
+
                     {/* Audit History */}
                     {dispatches.length > 0 && (
                       <div className="saas-surface rounded-xl p-5">
@@ -3655,6 +4325,7 @@ export const CompanyDashboard: React.FC<CompanyDashboardProps> = ({
                       </div>
                     )}
                   </div>
+                  </div>
                 </div>
               )}
 
@@ -3670,15 +4341,16 @@ export const CompanyDashboard: React.FC<CompanyDashboardProps> = ({
                     </p>
 
                     <div className="mt-6 divide-y divide-black/[0.06] border-t border-black/[0.06]">
-                      {jobs.filter((j) => j.status === 'published' || j.status === 'completed').length === 0 ? (
+                      {jobs.filter((j) => isJobPipelineActive(j.status) || j.status === 'completed').length === 0 ? (
                         <p className="py-6 text-xs text-neutral-500">
                           No active or scheduled-purge jobs right now.
                         </p>
                       ) : (
                         jobs
-                          .filter((j) => j.status === 'published' || j.status === 'completed')
+                          .filter((j) => isJobPipelineActive(j.status) || j.status === 'completed')
                           .map((job) => {
                             const purgeMs = job.purgeAfterAt?.toMillis?.() || 0;
+                            const stageMeta = getJobStageMeta(job.status);
                             return (
                               <div
                                 key={job.id}
@@ -3687,15 +4359,17 @@ export const CompanyDashboard: React.FC<CompanyDashboardProps> = ({
                                 <div>
                                   <p className="font-medium text-neutral-950 text-sm">{job.title}</p>
                                   <p className="text-xs text-neutral-500 mt-0.5">
-                                    {job.status === 'published' ? (
-                                      'Hiring currently active'
+                                    {isJobPipelineActive(job.status) ? (
+                                      <span className={`font-medium ${stageMeta.toneClass}`}>
+                                        Stage: {stageMeta.label}
+                                      </span>
                                     ) : (
                                       <PurgeCountdownBadge targetMs={purgeMs} />
                                     )}
                                   </p>
                                 </div>
                                 <div className="flex items-center gap-2.5 shrink-0">
-                                  {job.status === 'published' ? (
+                                  {isJobPipelineActive(job.status) ? (
                                     <button
                                       type="button"
                                       disabled={retentionBusyJobId === job.id}
@@ -3928,11 +4602,24 @@ export const CompanyDashboard: React.FC<CompanyDashboardProps> = ({
                 {!inspectedApp.interviewId ? (
                   <button
                     type="button"
-                    disabled={creatingInterviewFor === inspectedApp.id}
+                    disabled={
+                      creatingInterviewFor === inspectedApp.id ||
+                      !selectedJob ||
+                      !canCreateMockInterviews(selectedJob.status)
+                    }
+                    title={
+                      selectedJob && !canCreateMockInterviews(selectedJob.status)
+                        ? 'Close CV intake (Step 3: Screening) before generating mock exams'
+                        : 'Generate mock exam & lock CV intake'
+                    }
                     onClick={() => void handleCreateMockInterview(inspectedApp)}
-                    className="px-3.5 py-2 text-xs font-medium text-neutral-800 bg-white border border-black/[0.1] rounded-lg hover:bg-neutral-100"
+                    className="px-3.5 py-2 text-xs font-medium text-neutral-800 bg-white border border-black/[0.1] rounded-lg hover:bg-neutral-100 disabled:opacity-40"
                   >
-                    {creatingInterviewFor === inspectedApp.id ? 'Generating...' : 'Generate Mock Exam'}
+                    {creatingInterviewFor === inspectedApp.id
+                      ? 'Generating...'
+                      : selectedJob && !canCreateMockInterviews(selectedJob.status)
+                        ? 'Close Intake First'
+                        : 'Generate Mock Exam'}
                   </button>
                 ) : (
                   <>

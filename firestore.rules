@@ -123,7 +123,7 @@ service cloud.firestore {
         && (!('semanticAliases' in data) || isBoundedStringList(data.semanticAliases, 25))
         && isValidString(data.facebookPost, 0, 3000)
         && data.language in ['en', 'bn']
-        && data.status in ['draft', 'published', 'completed', 'purged']
+        && data.status in ['draft', 'published', 'screening', 'mock_interview', 'final_interview', 'completed', 'purged']
         && (!('completedAt' in data) || data.completedAt == null || data.completedAt is timestamp)
         && (!('purgeAfterAt' in data) || data.purgeAfterAt == null || data.purgeAfterAt is timestamp)
         && data.createdAt is timestamp
@@ -325,7 +325,7 @@ service cloud.firestore {
       allow delete: if isValidId(userId) && isAdmin();
     }
 
-    // 3. Jobs & Applications Subcollection
+    // 3. Jobs & Applications Subcollection (Strict Sequential State Machine)
     match /jobs/{jobId} {
       allow get: if isValidId(jobId) && (
         existing().status == 'published' ||
@@ -349,18 +349,40 @@ service cloud.firestore {
         && (
           isAdmin() ||
           (existing().companyId == request.auth.uid && existing().status != 'purged' && isActiveCompany() && (
-            (incoming().diff(existing()).affectedKeys().hasOnly([
-              'companyName', 'title', 'department', 'location', 'employmentType',
-              'experienceLevel', 'salaryRange', 'summary', 'responsibilities',
-              'requiredSkills', 'qualifications', 'semanticAliases',
-              'facebookPost', 'language', 'status', 'updatedAt'
-            ]) && incoming().status in ['draft', 'published']) ||
-            (incoming().diff(existing()).affectedKeys().hasOnly(['status', 'completedAt', 'purgeAfterAt', 'updatedAt'])
+            // Action 1: Edit job content or toggle draft <-> published ONLY before intake closes
+            (existing().status in ['draft', 'published']
+              && incoming().status in ['draft', 'published']
+              && incoming().diff(existing()).affectedKeys().hasOnly([
+                'companyName', 'title', 'department', 'location', 'employmentType',
+                'experienceLevel', 'salaryRange', 'summary', 'responsibilities',
+                'requiredSkills', 'qualifications', 'semanticAliases',
+                'facebookPost', 'language', 'status', 'updatedAt'
+              ])) ||
+            // Action 2: Close CV intake to begin AI screening (published -> screening)
+            (existing().status == 'published'
+              && incoming().status == 'screening'
+              && incoming().diff(existing()).affectedKeys().hasOnly(['status', 'updatedAt'])) ||
+            // Action 3: Reopen CV intake from screening BEFORE any mock interviews start
+            (existing().status == 'screening'
+              && incoming().status == 'published'
+              && incoming().diff(existing()).affectedKeys().hasOnly(['status', 'updatedAt'])) ||
+            // Action 4: Permanently lock CV intake & start mock interviews (published|screening -> mock_interview)
+            (existing().status in ['published', 'screening']
+              && incoming().status == 'mock_interview'
+              && incoming().diff(existing()).affectedKeys().hasOnly(['status', 'updatedAt'])) ||
+            // Action 5: Advance from mock interviews to final interview invites & polite notices
+            (existing().status == 'mock_interview'
+              && incoming().status == 'final_interview'
+              && incoming().diff(existing()).affectedKeys().hasOnly(['status', 'updatedAt'])) ||
+            // Action 6: Complete hiring process & schedule 24-hour CV auto-purge
+            (existing().status in ['published', 'screening', 'mock_interview', 'final_interview']
               && incoming().status == 'completed'
-              && incoming().completedAt == request.time) ||
-            (incoming().diff(existing()).affectedKeys().hasOnly(['status', 'updatedAt'])
-              && existing().status == 'completed'
-              && incoming().status == 'purged')
+              && incoming().completedAt == request.time
+              && incoming().diff(existing()).affectedKeys().hasOnly(['status', 'completedAt', 'purgeAfterAt', 'updatedAt'])) ||
+            // Action 7: Terminal lock once 24h retention purge completes
+            (existing().status == 'completed'
+              && incoming().status == 'purged'
+              && incoming().diff(existing()).affectedKeys().hasOnly(['status', 'updatedAt']))
           ))
         );
       allow delete: if isValidId(jobId) && isVerifiedUser() && (existing().companyId == request.auth.uid || isAdmin());
@@ -377,6 +399,7 @@ service cloud.firestore {
             && exists(/databases/$(database)/documents/jobs/$(jobId))
             && get(/databases/$(database)/documents/jobs/$(jobId)).data.companyId == request.auth.uid)
         );
+        // Public CV submissions ONLY permitted while parent job is strictly 'published'
         allow create: if isValidId(jobId)
           && isValidId(appId)
           && isValidApplication(incoming(), jobId)
@@ -405,6 +428,7 @@ service cloud.firestore {
             isAdmin() ||
             (exists(/databases/$(database)/documents/jobs/$(jobId))
               && get(/databases/$(database)/documents/jobs/$(jobId)).data.companyId == request.auth.uid
+              && get(/databases/$(database)/documents/jobs/$(jobId)).data.status != 'purged'
               && (
                 incoming().diff(existing()).affectedKeys().hasOnly([
                   'aiScore', 'skillMatchScore', 'responsibilityMatchScore', 'aiRank',
@@ -426,7 +450,7 @@ service cloud.firestore {
       }
     }
 
-    // 4. Token-Gated AI Mock Interview Sessions (No Candidate PII)
+    // 4. Token-Gated AI Mock Interview Sessions (No Candidate PII, Atomic Job Stage Gate)
     match /interviews/{interviewId} {
       allow get: if isValidId(interviewId) && (
         existing().accessMode == 'token_link' ||
@@ -441,7 +465,10 @@ service cloud.firestore {
         && incoming().createdAt == request.time
         && incoming().updatedAt == request.time
         && exists(/databases/$(database)/documents/jobs/$(incoming().jobId))
-        && (get(/databases/$(database)/documents/jobs/$(incoming().jobId)).data.companyId == request.auth.uid || isAdmin());
+        && (get(/databases/$(database)/documents/jobs/$(incoming().jobId)).data.companyId == request.auth.uid || isAdmin())
+        // Pillar 7 Atomicity: Mock interview creation requires parent job to be locked in mock_interview (CV intake closed)
+        && getAfter(/databases/$(database)/documents/jobs/$(incoming().jobId)).data.status == 'mock_interview'
+        && exists(/databases/$(database)/documents/jobs/$(incoming().jobId)/applications/$(incoming().applicationId));
       allow update: if isValidId(interviewId)
         && isValidInterview(incoming())
         && incoming().jobId == existing().jobId
@@ -453,6 +480,8 @@ service cloud.firestore {
         && (
           (existing().status in ['pending', 'in_progress']
             && incoming().status in ['in_progress', 'submitted']
+            && exists(/databases/$(database)/documents/jobs/$(existing().jobId))
+            && get(/databases/$(database)/documents/jobs/$(existing().jobId)).data.status in ['published', 'mock_interview', 'final_interview']
             && incoming().diff(existing()).affectedKeys().hasOnly([
               'answers', 'securityTelemetry', 'status', 'startedAt', 'submittedAt', 'updatedAt'
             ])) ||
@@ -489,7 +518,7 @@ service cloud.firestore {
       allow delete: if isValidId(historyId) && isAdmin();
     }
 
-    // 6. Top-N Main Interview Email Dispatch Audit Log (Immutable)
+    // 6. Top-N Main Interview Email Dispatch Audit Log (Immutable, Stage-Gated)
     match /email_dispatches/{dispatchId} {
       allow get: if isValidId(dispatchId) && isSignedIn() && (existing().companyId == request.auth.uid || isAdmin());
       allow list: if isSignedIn() && (existing().companyId == request.auth.uid || isAdmin());
@@ -497,7 +526,10 @@ service cloud.firestore {
         && isVerifiedUser()
         && isValidDispatch(incoming())
         && (incoming().companyId == request.auth.uid || isAdmin())
-        && incoming().createdAt == request.time;
+        && incoming().createdAt == request.time
+        && exists(/databases/$(database)/documents/jobs/$(incoming().jobId))
+        && (get(/databases/$(database)/documents/jobs/$(incoming().jobId)).data.companyId == request.auth.uid || isAdmin())
+        && getAfter(/databases/$(database)/documents/jobs/$(incoming().jobId)).data.status in ['mock_interview', 'final_interview', 'completed'];
       allow update: if false;
       allow delete: if isValidId(dispatchId) && isVerifiedUser() && (existing().companyId == request.auth.uid || isAdmin());
     }

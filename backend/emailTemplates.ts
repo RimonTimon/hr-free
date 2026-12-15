@@ -1,0 +1,410 @@
+/**
+ * Standardized Reusable Email Templates for HireMe Recruitment Workflows.
+ *
+ * All candidate communication across the platform consistently reuses these
+ * three fixed, professional templates:
+ *   1. final_interview_invite  — Final Interview Invitation
+ *   2. mock_interview_invite   — Mock Interview Invitation (Link + Do-Not Rules)
+ *   3. mock_not_selected       — Short, Polite Not-Selected Notice (Post-Mock)
+ */
+
+export type EmailTemplateId =
+  | 'final_interview_invite'
+  | 'mock_interview_invite'
+  | 'mock_not_selected';
+
+export interface RenderedEmailTemplate {
+  templateId: EmailTemplateId;
+  subject: string;
+  textBody: string;
+  htmlBody: string;
+}
+
+export interface EmailTemplateMeta {
+  id: EmailTemplateId;
+  title: string;
+  audience: string;
+  summary: string;
+  subject: string;
+  bodyPreview: string;
+}
+
+function cleanSingleLine(value: unknown, maxLen = 180): string {
+  return String(value ?? '')
+    .replace(/[\r\n\0]+/g, ' ')
+    .replace(/\s+/g, ' ')
+    .trim()
+    .slice(0, maxLen);
+}
+
+function cleanMultiline(value: unknown, maxLen = 1500): string {
+  return String(value ?? '')
+    .replace(/\r\n/g, '\n')
+    .replace(/\0/g, '')
+    .trim()
+    .slice(0, maxLen);
+}
+
+function escapeHtml(value: string): string {
+  return value
+    .replace(/&/g, '&amp;')
+    .replace(/</g, '&lt;')
+    .replace(/>/g, '&gt;')
+    .replace(/"/g, '&quot;')
+    .replace(/'/g, '&#39;');
+}
+
+function isSafeHttpUrl(url: string): boolean {
+  try {
+    const parsed = new URL(url);
+    return parsed.protocol === 'https:' || parsed.protocol === 'http:';
+  } catch {
+    return false;
+  }
+}
+
+function wrapHtmlEmail(companyName: string, headerTitle: string, innerHtml: string): string {
+  const safeCompany = escapeHtml(companyName);
+  const safeHeader = escapeHtml(headerTitle);
+  return [
+    '<!doctype html>',
+    '<html lang="en">',
+    '<body style="margin:0;padding:24px 12px;background-color:#f5f5f5;font-family:-apple-system,BlinkMacSystemFont,\'Segoe UI\',Roboto,Helvetica,Arial,sans-serif;color:#171717;line-height:1.6;">',
+    '<table role="presentation" width="100%" cellspacing="0" cellpadding="0" style="max-width:600px;margin:0 auto;background-color:#ffffff;border:1px solid #e5e5e5;border-radius:10px;overflow:hidden;">',
+    `<tr><td style="padding:20px 28px;background-color:#111827;color:#ffffff;"><div style="font-size:12px;letter-spacing:0.06em;text-transform:uppercase;color:#d1d5db;">${safeCompany}</div><div style="font-size:18px;font-weight:700;margin-top:4px;">${safeHeader}</div></td></tr>`,
+    `<tr><td style="padding:28px;font-size:14px;color:#262626;">${innerHtml}</td></tr>`,
+    `<tr><td style="padding:16px 28px;background-color:#fafafa;border-top:1px solid #ececec;font-size:12px;color:#737373;">Sent by the Hiring Team at ${safeCompany}</td></tr>`,
+    '</table>',
+    '</body>',
+    '</html>',
+  ].join('');
+}
+
+// ---------------------------------------------------------------------------
+// Template 1: Final Interview Invitation (Professional & Well-Structured)
+// ---------------------------------------------------------------------------
+export interface FinalInterviewTemplateParams {
+  fullName: string;
+  companyName: string;
+  jobTitle: string;
+  interviewDate: string;
+  interviewTime: string;
+  meetingLink?: string;
+  customMessage?: string;
+}
+
+export function renderFinalInterviewTemplate(
+  params: FinalInterviewTemplateParams
+): RenderedEmailTemplate {
+  const fullName = cleanSingleLine(params.fullName || 'Candidate', 100) || 'Candidate';
+  const company = cleanSingleLine(params.companyName || 'Our Company', 100) || 'Our Company';
+  const role = cleanSingleLine(params.jobTitle || 'Open Position', 120) || 'Open Position';
+  const date = cleanSingleLine(params.interviewDate || 'To be confirmed', 60) || 'To be confirmed';
+  const time = cleanSingleLine(params.interviewTime || 'To be confirmed', 60) || 'To be confirmed';
+  const linkOrVenue = cleanSingleLine(params.meetingLink || '', 300);
+  const note = cleanMultiline(params.customMessage || '', 1200);
+
+  const subject = cleanSingleLine(`Final Interview Invitation — ${role} | ${company}`, 200);
+
+  const textLines: string[] = [
+    `Dear ${fullName},`,
+    '',
+    `Thank you for your time and strong performance during the mock interview stage for the ${role} position at ${company}.`,
+    '',
+    'We are pleased to inform you that you have been selected for the Final Interview.',
+    '',
+    'FINAL INTERVIEW DETAILS',
+    '--------------------------------------------------',
+    `• Position: ${role}`,
+    `• Company: ${company}`,
+    `• Date: ${date}`,
+    `• Time: ${time}`,
+    `• Location / Meeting Link: ${linkOrVenue || 'Will be shared shortly'}`,
+    '--------------------------------------------------',
+    '',
+    'BEFORE YOUR INTERVIEW',
+    '• Please reply to this email to confirm your attendance.',
+    '• Join or arrive at least 10 minutes before the scheduled time.',
+    '• For online interviews, please ensure a stable internet connection and a quiet setting.',
+    '• Kindly let us know in advance if you need to request a reschedule.',
+  ];
+
+  if (note) {
+    textLines.push('', 'ADDITIONAL NOTE FROM THE HIRING TEAM', note);
+  }
+
+  textLines.push('', 'We look forward to speaking with you soon.', '', 'Best regards,', 'Hiring Team', company);
+
+  const linkHtml = linkOrVenue
+    ? isSafeHttpUrl(linkOrVenue)
+      ? `<a href="${escapeHtml(linkOrVenue)}" style="color:#111827;font-weight:600;text-decoration:underline;">${escapeHtml(linkOrVenue)}</a>`
+      : escapeHtml(linkOrVenue)
+    : 'Will be shared shortly';
+
+  const noteHtml = note
+    ? `<div style="margin:18px 0;padding:12px 14px;background-color:#f9fafb;border-left:3px solid #111827;border-radius:4px;"><div style="font-size:12px;font-weight:700;text-transform:uppercase;color:#404040;margin-bottom:4px;">Additional Note</div><div style="white-space:pre-wrap;">${escapeHtml(note)}</div></div>`
+    : '';
+
+  const htmlInner = `
+    <p style="margin:0 0 14px;">Dear <strong>${escapeHtml(fullName)}</strong>,</p>
+    <p style="margin:0 0 14px;">Thank you for your time and strong performance during the mock interview stage for the <strong>${escapeHtml(role)}</strong> position at <strong>${escapeHtml(company)}</strong>.</p>
+    <p style="margin:0 0 18px;">We are pleased to inform you that you have been selected for the <strong>Final Interview</strong>.</p>
+    <div style="margin:18px 0;padding:16px 18px;background-color:#fafafa;border:1px solid #e5e5e5;border-radius:8px;">
+      <div style="font-size:12px;font-weight:700;letter-spacing:0.05em;text-transform:uppercase;color:#525252;margin-bottom:10px;">Final Interview Details</div>
+      <table role="presentation" width="100%" cellspacing="0" cellpadding="4" style="font-size:14px;">
+        <tr><td style="color:#525252;width:155px;"><strong>Position</strong></td><td>${escapeHtml(role)}</td></tr>
+        <tr><td style="color:#525252;"><strong>Company</strong></td><td>${escapeHtml(company)}</td></tr>
+        <tr><td style="color:#525252;"><strong>Date</strong></td><td>${escapeHtml(date)}</td></tr>
+        <tr><td style="color:#525252;"><strong>Time</strong></td><td>${escapeHtml(time)}</td></tr>
+        <tr><td style="color:#525252;"><strong>Location / Link</strong></td><td>${linkHtml}</td></tr>
+      </table>
+    </div>
+    <div style="margin:18px 0;">
+      <div style="font-size:12px;font-weight:700;letter-spacing:0.05em;text-transform:uppercase;color:#525252;margin-bottom:8px;">Before Your Interview</div>
+      <ul style="margin:0;padding-left:18px;color:#374151;">
+        <li style="margin-bottom:6px;">Please reply to this email to confirm your attendance.</li>
+        <li style="margin-bottom:6px;">Join or arrive at least 10 minutes before the scheduled time.</li>
+        <li style="margin-bottom:6px;">For online interviews, please ensure a stable internet connection and a quiet setting.</li>
+        <li>Kindly let us know in advance if you need to request a reschedule.</li>
+      </ul>
+    </div>
+    ${noteHtml}
+    <p style="margin:18px 0 6px;">We look forward to speaking with you soon.</p>
+    <p style="margin:14px 0 0;">Best regards,<br/><strong>Hiring Team</strong><br/>${escapeHtml(company)}</p>
+  `;
+
+  return {
+    templateId: 'final_interview_invite',
+    subject,
+    textBody: textLines.join('\n'),
+    htmlBody: wrapHtmlEmail(company, 'Final Interview Invitation', htmlInner),
+  };
+}
+
+// ---------------------------------------------------------------------------
+// Template 2: Mock Interview Invitation (Link + Strict Proctoring Do-Not Rules)
+// ---------------------------------------------------------------------------
+export interface MockInterviewInviteTemplateParams {
+  fullName: string;
+  companyName: string;
+  jobTitle: string;
+  interviewUrl: string;
+  scheduledAtText?: string;
+  customMessage?: string;
+}
+
+export function renderMockInterviewInviteTemplate(
+  params: MockInterviewInviteTemplateParams
+): RenderedEmailTemplate {
+  const fullName = cleanSingleLine(params.fullName || 'Candidate', 100) || 'Candidate';
+  const company = cleanSingleLine(params.companyName || 'Our Company', 100) || 'Our Company';
+  const role = cleanSingleLine(params.jobTitle || 'Open Position', 120) || 'Open Position';
+  const interviewUrl = cleanSingleLine(params.interviewUrl || '', 300);
+  const schedule = cleanSingleLine(params.scheduledAtText || '', 120);
+  const note = cleanMultiline(params.customMessage || '', 1200);
+
+  const subject = cleanSingleLine(`Mock Interview Invitation — ${role} | ${company}`, 200);
+  const scheduleDisplay = schedule
+    ? `Opens at ${schedule}`
+    : 'Available now (please complete in one sitting)';
+
+  const textLines: string[] = [
+    `Dear ${fullName},`,
+    '',
+    `Congratulations! After reviewing your application for the ${role} position at ${company}, we are pleased to invite you to the Online Mock Interview round.`,
+    '',
+    'MOCK INTERVIEW ACCESS',
+    '--------------------------------------------------',
+    `• Position: ${role}`,
+    `• Interview Link: ${interviewUrl}`,
+    `• Schedule: ${scheduleDisplay}`,
+    '--------------------------------------------------',
+    '',
+    'IMPORTANT RULES — WHAT YOU MUST NOT DO',
+    'This session is automatically proctored for fairness. Strictly avoid the following:',
+    '1. Do NOT switch browser tabs or open other windows/apps during the exam.',
+    '2. Do NOT copy or paste text (clipboard paste is blocked and recorded).',
+    '3. Do NOT exit fullscreen mode once the interview starts.',
+    '4. Do NOT refresh, reload, or close the browser page mid-interview.',
+    '5. Do NOT use AI tools, search engines, or external assistance.',
+    '6. Do NOT share this private interview link with anyone else.',
+    '',
+    'PREPARATION TIP',
+    '• Use a desktop/laptop with a stable internet connection and complete the session in one sitting.',
+  ];
+
+  if (note) {
+    textLines.push('', 'ADDITIONAL NOTE FROM THE HIRING TEAM', note);
+  }
+
+  textLines.push('', 'We wish you the very best of luck!', '', 'Best regards,', 'Hiring Team', company);
+
+  const safeButtonHtml = isSafeHttpUrl(interviewUrl)
+    ? `<div style="margin:14px 0 8px;"><a href="${escapeHtml(interviewUrl)}" style="display:inline-block;padding:10px 18px;background-color:#111827;color:#ffffff;text-decoration:none;font-weight:600;border-radius:6px;font-size:13px;">Start Mock Interview</a></div><div style="font-size:12px;color:#525252;word-break:break-all;">Direct link: <a href="${escapeHtml(interviewUrl)}" style="color:#111827;">${escapeHtml(interviewUrl)}</a></div>`
+    : `<div style="font-size:13px;word-break:break-all;">${escapeHtml(interviewUrl)}</div>`;
+
+  const noteHtml = note
+    ? `<div style="margin:18px 0;padding:12px 14px;background-color:#f9fafb;border-left:3px solid #111827;border-radius:4px;"><div style="font-size:12px;font-weight:700;text-transform:uppercase;color:#404040;margin-bottom:4px;">Additional Note</div><div style="white-space:pre-wrap;">${escapeHtml(note)}</div></div>`
+    : '';
+
+  const htmlInner = `
+    <p style="margin:0 0 14px;">Dear <strong>${escapeHtml(fullName)}</strong>,</p>
+    <p style="margin:0 0 16px;">Congratulations! After reviewing your application for the <strong>${escapeHtml(role)}</strong> position at <strong>${escapeHtml(company)}</strong>, we are pleased to invite you to the <strong>Online Mock Interview</strong> round.</p>
+    <div style="margin:18px 0;padding:16px 18px;background-color:#fafafa;border:1px solid #e5e5e5;border-radius:8px;">
+      <div style="font-size:12px;font-weight:700;letter-spacing:0.05em;text-transform:uppercase;color:#525252;margin-bottom:8px;">Mock Interview Access</div>
+      <div style="font-size:13px;color:#404040;margin-bottom:4px;"><strong>Position:</strong> ${escapeHtml(role)}</div>
+      <div style="font-size:13px;color:#404040;margin-bottom:8px;"><strong>Schedule:</strong> ${escapeHtml(scheduleDisplay)}</div>
+      ${safeButtonHtml}
+    </div>
+    <div style="margin:18px 0;padding:16px 18px;background-color:#fffbeb;border:1px solid #fde68a;border-radius:8px;">
+      <div style="font-size:12px;font-weight:700;letter-spacing:0.05em;text-transform:uppercase;color:#92400e;margin-bottom:8px;">Important Rules — What You Must NOT Do</div>
+      <p style="margin:0 0 10px;font-size:13px;color:#78350f;">This session is automatically proctored to ensure a fair assessment. Please strictly avoid the following:</p>
+      <ol style="margin:0;padding-left:18px;font-size:13px;color:#78350f;">
+        <li style="margin-bottom:5px;"><strong>Do NOT</strong> switch browser tabs or open other windows/applications during the interview.</li>
+        <li style="margin-bottom:5px;"><strong>Do NOT</strong> copy or paste text (clipboard paste is blocked and recorded).</li>
+        <li style="margin-bottom:5px;"><strong>Do NOT</strong> exit fullscreen mode once the interview starts.</li>
+        <li style="margin-bottom:5px;"><strong>Do NOT</strong> refresh, reload, or close the browser page mid-interview.</li>
+        <li style="margin-bottom:5px;"><strong>Do NOT</strong> use AI tools, search engines, or external assistance.</li>
+        <li><strong>Do NOT</strong> share this private interview link with anyone else.</li>
+      </ol>
+    </div>
+    <p style="margin:14px 0;font-size:13px;color:#404040;"><strong>Preparation Tip:</strong> Use a desktop or laptop with a stable internet connection and complete the interview in one uninterrupted sitting.</p>
+    ${noteHtml}
+    <p style="margin:16px 0 6px;">We wish you the very best of luck!</p>
+    <p style="margin:14px 0 0;">Best regards,<br/><strong>Hiring Team</strong><br/>${escapeHtml(company)}</p>
+  `;
+
+  return {
+    templateId: 'mock_interview_invite',
+    subject,
+    textBody: textLines.join('\n'),
+    htmlBody: wrapHtmlEmail(company, 'Mock Interview Invitation', htmlInner),
+  };
+}
+
+// ---------------------------------------------------------------------------
+// Template 3: Mock Interview Completed — Not Selected (Short, Polite, Professional)
+// ---------------------------------------------------------------------------
+export interface MockNotSelectedTemplateParams {
+  fullName: string;
+  companyName: string;
+  jobTitle: string;
+  customMessage?: string;
+}
+
+export function renderMockNotSelectedTemplate(
+  params: MockNotSelectedTemplateParams
+): RenderedEmailTemplate {
+  const fullName = cleanSingleLine(params.fullName || 'Candidate', 100) || 'Candidate';
+  const company = cleanSingleLine(params.companyName || 'Our Company', 100) || 'Our Company';
+  const role = cleanSingleLine(params.jobTitle || 'Open Position', 120) || 'Open Position';
+  const note = cleanMultiline(params.customMessage || '', 1200);
+
+  const subject = cleanSingleLine(`Update on Your Application — ${role} | ${company}`, 200);
+
+  const textLines: string[] = [
+    `Dear ${fullName},`,
+    '',
+    `Thank you for taking the time to complete the mock interview for the ${role} position at ${company}. We truly appreciate your effort and interest in joining our team.`,
+    '',
+    'After careful review, we regret to inform you that we will not be moving forward with your application to the final interview stage for this role. This was a difficult decision given the strong group of candidates we evaluated.',
+    '',
+    'We would be happy to keep your profile in mind for future opportunities that match your background.',
+  ];
+
+  if (note) {
+    textLines.push('', note);
+  }
+
+  textLines.push(
+    '',
+    'Thank you once again for your time, and we wish you every success in your career ahead.',
+    '',
+    'Warm regards,',
+    'Hiring Team',
+    company
+  );
+
+  const noteHtml = note
+    ? `<p style="margin:0 0 14px;white-space:pre-wrap;color:#374151;">${escapeHtml(note)}</p>`
+    : '';
+
+  const htmlInner = `
+    <p style="margin:0 0 14px;">Dear <strong>${escapeHtml(fullName)}</strong>,</p>
+    <p style="margin:0 0 14px;">Thank you for taking the time to complete the mock interview for the <strong>${escapeHtml(role)}</strong> position at <strong>${escapeHtml(company)}</strong>. We truly appreciate your effort and interest in joining our team.</p>
+    <p style="margin:0 0 14px;">After careful review, we regret to inform you that we will not be moving forward with your application to the final interview stage for this role. This was a difficult decision given the strong group of candidates we evaluated.</p>
+    <p style="margin:0 0 14px;">We would be happy to keep your profile in mind for future opportunities that match your background.</p>
+    ${noteHtml}
+    <p style="margin:0 0 14px;">Thank you once again for your time, and we wish you every success in your career ahead.</p>
+    <p style="margin:14px 0 0;">Warm regards,<br/><strong>Hiring Team</strong><br/>${escapeHtml(company)}</p>
+  `;
+
+  return {
+    templateId: 'mock_not_selected',
+    subject,
+    textBody: textLines.join('\n'),
+    htmlBody: wrapHtmlEmail(company, 'Application Update', htmlInner),
+  };
+}
+
+// ---------------------------------------------------------------------------
+// Catalog Preview Helper (for Dashboard "Reusable Templates" Inspector)
+// ---------------------------------------------------------------------------
+export function getEmailTemplateCatalog(sample?: {
+  companyName?: string;
+  jobTitle?: string;
+  origin?: string;
+}): EmailTemplateMeta[] {
+  const companyName = cleanSingleLine(sample?.companyName || 'Your Company', 100) || 'Your Company';
+  const jobTitle = cleanSingleLine(sample?.jobTitle || 'Software Engineer', 120) || 'Software Engineer';
+  const origin = cleanSingleLine(sample?.origin || 'https://your-hireme-domain.com', 160).replace(/\/+$/, '');
+
+  const finalSample = renderFinalInterviewTemplate({
+    fullName: '{{Candidate Name}}',
+    companyName,
+    jobTitle,
+    interviewDate: '{{Interview Date}}',
+    interviewTime: '{{Interview Time}}',
+    meetingLink: '{{Meeting Link / Office Address}}',
+  });
+
+  const mockSample = renderMockInterviewInviteTemplate({
+    fullName: '{{Candidate Name}}',
+    companyName,
+    jobTitle,
+    interviewUrl: `${origin}/interview/{{unique-session-id}}`,
+  });
+
+  const notSelectedSample = renderMockNotSelectedTemplate({
+    fullName: '{{Candidate Name}}',
+    companyName,
+    jobTitle,
+  });
+
+  return [
+    {
+      id: 'final_interview_invite',
+      title: '1. Final Interview Invitation',
+      audience: 'Top candidates selected for the Final Interview',
+      summary: 'Professional, structured invitation with interview schedule, meeting link/venue, and preparation checklist.',
+      subject: finalSample.subject,
+      bodyPreview: finalSample.textBody,
+    },
+    {
+      id: 'mock_interview_invite',
+      title: '2. Mock Interview Invitation & Rules',
+      audience: 'Shortlisted candidates invited to the Mock Interview',
+      summary: 'Structured invite containing the candidate’s unique Mock Interview link and clear Do-Not proctoring rules.',
+      subject: mockSample.subject,
+      bodyPreview: mockSample.textBody,
+    },
+    {
+      id: 'mock_not_selected',
+      title: '3. Not Selected After Mock Interview',
+      audience: 'Candidates who took the mock interview but were not selected for the final round',
+      summary: 'Short, warm, professional, and polite update thanking the candidate for their mock interview time.',
+      subject: notSelectedSample.subject,
+      bodyPreview: notSelectedSample.textBody,
+    },
+  ];
+}

@@ -203,7 +203,11 @@ export const PublicJobApplyPage: React.FC<PublicJobApplyPageProps> = ({ jobId, o
         } else {
           const data = { id: snap.id, ...(snap.data() as Omit<JobPost, 'id'>) };
           if (data.status !== 'published') {
-            setLoadError('This position is no longer accepting new applications.');
+            setLoadError(
+              data.status === 'screening' || data.status === 'mock_interview' || data.status === 'final_interview'
+                ? 'Applications are now closed — the hiring team has moved to screening and interviews.'
+                : 'This position is no longer accepting new applications.'
+            );
           } else {
             setJob(data);
             if (data.language === 'bn' || data.language === 'en') {
@@ -215,7 +219,7 @@ export const PublicJobApplyPage: React.FC<PublicJobApplyPageProps> = ({ jobId, o
         if (!active) return;
         setLoadError(
           err instanceof Error && err.message.includes('permission')
-            ? 'This job posting is currently closed.'
+            ? 'Applications are now closed — the hiring team has moved to screening or interviews.'
             : 'Unable to load job details right now.'
         );
       } finally {
@@ -395,7 +399,7 @@ export const PublicJobApplyPage: React.FC<PublicJobApplyPageProps> = ({ jobId, o
       const rawMsg = err instanceof Error ? err.message : '';
       if (code === 'permission-denied' || rawMsg.toLowerCase().includes('permission')) {
         setSubmitError(
-          'Submissions are currently closed for this role or an application field exceeded the allowed limit.'
+          'CV intake has closed for this position (moved to screening/interviews), so new applications cannot be submitted.'
         );
       } else {
         try {

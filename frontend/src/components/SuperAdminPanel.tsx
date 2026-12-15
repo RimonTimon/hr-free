@@ -47,9 +47,11 @@ import {
   isBootstrapAdminEmail,
   type HiringHistoryRecord,
   type JobPost,
+  type JobStatus,
   type SystemSettings,
   type UserProfile,
 } from '../types';
+import { getJobStageMeta, isJobEditable, isJobPipelineActive } from '../lib/workflow';
 
 interface SuperAdminPanelProps {
   user: User;
@@ -111,9 +113,7 @@ export const SuperAdminPanel: React.FC<SuperAdminPanelProps> = ({ user, onSignOu
   const [editCompanyName, setEditCompanyName] = useState('');
 
   const [jobSearch, setJobSearch] = useState('');
-  const [jobStatusFilter, setJobStatusFilter] = useState<
-    'all' | 'published' | 'completed' | 'purged' | 'draft'
-  >('all');
+  const [jobStatusFilter, setJobStatusFilter] = useState<'all' | JobStatus>('all');
   const [busyJobId, setBusyJobId] = useState<string | null>(null);
   const autoPurgedJobIdsRef = useRef<Set<string>>(new Set());
 
@@ -782,8 +782,8 @@ export const SuperAdminPanel: React.FC<SuperAdminPanelProps> = ({ user, onSignOu
   };
 
   const handleToggleJobPublish = async (job: JobPost) => {
-    if (job.status === 'purged') return;
-    const nextStatus = job.status === 'published' ? 'draft' : 'published';
+    if (!isJobEditable(job.status)) return;
+    const nextStatus: JobStatus = job.status === 'published' ? 'draft' : 'published';
     setBusyJobId(job.id);
     try {
       await updateDoc(doc(db, 'jobs', job.id), {
@@ -1044,7 +1044,7 @@ export const SuperAdminPanel: React.FC<SuperAdminPanelProps> = ({ user, onSignOu
                   {allJobs.length} / {allHistories.length}
                 </p>
                 <p className="mt-1 text-[11px] font-mono text-neutral-400 tabular-nums">
-                  {allJobs.filter((j) => j.status === 'published').length} live ·{' '}
+                  {allJobs.filter((j) => isJobPipelineActive(j.status)).length} active ·{' '}
                   {agentStatus?.smtpConfigured
                     ? `Mail ${agentStatus.emailProvider || 'SMTP'}`
                     : 'Mail Free/Web'}
@@ -1882,24 +1882,24 @@ export const SuperAdminPanel: React.FC<SuperAdminPanelProps> = ({ user, onSignOu
                         />
                         <select
                           value={jobStatusFilter}
-                          onChange={(e) =>
-                            setJobStatusFilter(
-                              e.target.value as 'all' | 'published' | 'completed' | 'purged' | 'draft'
-                            )
-                          }
-                          className="saas-input py-1 px-2 text-xs w-28"
+                          onChange={(e) => setJobStatusFilter(e.target.value as 'all' | JobStatus)}
+                          className="saas-input py-1 px-2 text-xs w-32"
                         >
                           <option value="all">All Status</option>
-                          <option value="published">Published</option>
+                          <option value="draft">Draft</option>
+                          <option value="published">Accepting CVs</option>
+                          <option value="screening">Screening</option>
+                          <option value="mock_interview">Mock Interviews</option>
+                          <option value="final_interview">Final Interview</option>
                           <option value="completed">24h Purge</option>
                           <option value="purged">Purged</option>
-                          <option value="draft">Draft</option>
                         </select>
                       </div>
                     </div>
                     <div className="divide-y divide-black/[0.05] text-xs">
                       {filteredJobs.slice(0, 40).map((job) => {
                         const busy = busyJobId === job.id;
+                        const stageMeta = getJobStageMeta(job.status);
                         return (
                           <div
                             key={job.id}
@@ -1909,16 +1909,8 @@ export const SuperAdminPanel: React.FC<SuperAdminPanelProps> = ({ user, onSignOu
                               <p className="font-medium text-neutral-950 text-[13px] truncate">{job.title}</p>
                               <p className="text-neutral-500 truncate mt-0.5">
                                 {job.companyName} ·{' '}
-                                <span
-                                  className={
-                                    job.status === 'published'
-                                      ? 'text-emerald-700 font-medium'
-                                      : job.status === 'completed'
-                                        ? 'text-amber-700 font-medium'
-                                        : 'text-neutral-500'
-                                  }
-                                >
-                                  {job.status}
+                                <span className={`font-medium ${stageMeta.toneClass}`}>
+                                  {stageMeta.shortLabel}
                                 </span>
                               </p>
                             </div>
@@ -1933,7 +1925,7 @@ export const SuperAdminPanel: React.FC<SuperAdminPanelProps> = ({ user, onSignOu
                                   <span>View</span>
                                 </button>
                               )}
-                              {job.status !== 'purged' && (
+                              {isJobEditable(job.status) && (
                                 <button
                                   type="button"
                                   disabled={busy}
