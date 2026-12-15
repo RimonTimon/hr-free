@@ -30,7 +30,7 @@ import {
   Trash2,
   X,
 } from 'lucide-react';
-import { db } from '../lib/firebase';
+import { db, generateSafeId } from '../lib/firebase';
 import {
   apiAddRuntimeApiKey,
   apiClearAdminEmailConfig,
@@ -940,6 +940,57 @@ export const SuperAdminPanel: React.FC<SuperAdminPanelProps> = ({ user, onSignOu
     try {
       let deletedApps = 0;
       let deletedInterviews = 0;
+      let deletedDispatches = 0;
+
+      const histSnap = await getDocs(
+        query(collection(db, 'hiring_histories'), where('jobId', '==', job.id), limit(25))
+      );
+      if (histSnap.empty) {
+        const [appSnapForHist, intSnapForHist] = await Promise.all([
+          getDocs(query(collection(db, 'jobs', job.id, 'applications'), limit(500))),
+          getDocs(query(collection(db, 'interviews'), where('jobId', '==', job.id), limit(500))),
+        ]);
+        const appDocs = appSnapForHist.docs.map((d) => d.data() as Record<string, unknown>);
+        const shortlisted = appDocs.filter((a) =>
+          ['shortlisted', 'interview_sent', 'invited_main'].includes(String(a.status || ''))
+        );
+        const invited = appDocs.filter((a) => String(a.status || '') === 'invited_main');
+        const interviewedCount = intSnapForHist.docs.filter((d) =>
+          ['submitted', 'evaluated'].includes(String(d.data()?.status || ''))
+        ).length;
+
+        const historyId = generateSafeId('hist');
+        await setDoc(doc(db, 'hiring_histories', historyId), {
+          jobId: job.id,
+          companyId: job.companyId,
+          jobTitle: (job.title || 'Untitled Role').slice(0, 120),
+          companyName: (job.companyName || 'HireMe Partner').slice(0, 100),
+          department: (job.department || 'General').slice(0, 60),
+          totalApplicants: appDocs.length,
+          shortlistedCount: shortlisted.length,
+          interviewedCount,
+          invitedTopCount: invited.length,
+          invitedCandidateNames: invited
+            .map((a) => String(a.fullName || '').trim().slice(0, 60))
+            .filter(Boolean)
+            .slice(0, 15),
+          retentionHours: settings.retentionHours || 24,
+          retentionStatus: 'purged',
+          completedAt: job.completedAt || serverTimestamp(),
+          purgeAfterAt: job.purgeAfterAt || serverTimestamp(),
+          purgedAt: serverTimestamp(),
+          createdAt: serverTimestamp(),
+        });
+      } else {
+        for (const hDoc of histSnap.docs) {
+          if (hDoc.data()?.retentionStatus !== 'purged') {
+            await updateDoc(hDoc.ref, {
+              retentionStatus: 'purged',
+              purgedAt: serverTimestamp(),
+            });
+          }
+        }
+      }
 
       while (true) {
         const appSnap = await getDocs(query(collection(db, 'jobs', job.id, 'applications'), limit(100)));
@@ -961,26 +1012,22 @@ export const SuperAdminPanel: React.FC<SuperAdminPanelProps> = ({ user, onSignOu
         deletedInterviews += intSnap.size;
       }
 
-      await updateDoc(doc(db, 'jobs', job.id), {
-        status: 'purged',
-        updatedAt: serverTimestamp(),
-      });
-
-      const histSnap = await getDocs(
-        query(collection(db, 'hiring_histories'), where('jobId', '==', job.id), limit(25))
-      );
-      for (const hDoc of histSnap.docs) {
-        if (hDoc.data()?.retentionStatus !== 'purged') {
-          await updateDoc(hDoc.ref, {
-            retentionStatus: 'purged',
-            purgedAt: serverTimestamp(),
-          });
-        }
+      while (true) {
+        const dispSnap = await getDocs(
+          query(collection(db, 'email_dispatches'), where('jobId', '==', job.id), limit(100))
+        );
+        if (dispSnap.empty) break;
+        const batch = writeBatch(db);
+        dispSnap.docs.forEach((d) => batch.delete(d.ref));
+        await batch.commit();
+        deletedDispatches += dispSnap.size;
       }
+
+      await deleteDoc(doc(db, 'jobs', job.id));
 
       setNotice({
         type: 'info',
-        text: `Purged ${deletedApps} CV(s) and ${deletedInterviews} interview(s) for "${job.title}".`,
+        text: `Cleaned up "${job.title}": removed job post, ${deletedApps} CV(s), ${deletedInterviews} interview(s), and ${deletedDispatches} dispatch log(s). Compact history kept.`,
       });
       await loadAllAdminData();
     } catch (err) {
@@ -988,7 +1035,7 @@ export const SuperAdminPanel: React.FC<SuperAdminPanelProps> = ({ user, onSignOu
     } finally {
       setBusyJobId(null);
     }
-  }, [loadAllAdminData]);
+  }, [loadAllAdminData, settings.retentionHours]);
 
   // Platform-wide automatic purge sweeper for expired completed hiring cycles
   useEffect(() => {

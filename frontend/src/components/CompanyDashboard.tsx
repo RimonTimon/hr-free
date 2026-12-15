@@ -301,7 +301,6 @@ export const CompanyDashboard: React.FC<CompanyDashboardProps> = ({
   const [feedbackCustomMessage, setFeedbackCustomMessage] = useState('');
   const [feedbackDispatching, setFeedbackDispatching] = useState(false);
   const [feedbackResults, setFeedbackResults] = useState<EmailDispatchItemResult[]>([]);
-  const [autoCloseAfterTopN, setAutoCloseAfterTopN] = useState(false);
   const [savedTemplates, setSavedTemplates] = useState<EmailTemplatePreview[]>([]);
   const [activeTemplateTab, setActiveTemplateTab] = useState<EmailTemplateId>('final_interview_invite');
 
@@ -674,14 +673,79 @@ export const CompanyDashboard: React.FC<CompanyDashboardProps> = ({
     return null;
   };
 
-  // Auto-purge any completed jobs past their 24h retention timestamp
+  // Auto-purge completed jobs past their 24h window: remove job, CVs, interviews & dispatches, keeping only compact history
   const executePurgeForJob = useCallback(
     async (job: JobPost) => {
       setRetentionBusyJobId(job.id);
       try {
         let deletedApps = 0;
         let deletedInterviews = 0;
+        let deletedDispatches = 0;
 
+        // Ensure compact history exists and is marked purged before removing raw job/CV records
+        const histSnap = await getDocs(
+          query(
+            collection(db, 'hiring_histories'),
+            where('companyId', '==', user.uid),
+            where('jobId', '==', job.id),
+            limit(25)
+          )
+        );
+        if (histSnap.empty) {
+          const [appSnapForHist, intSnapForHist] = await Promise.all([
+            getDocs(query(collection(db, 'jobs', job.id, 'applications'), where('companyId', '==', user.uid), limit(500))),
+            getDocs(
+              query(
+                collection(db, 'interviews'),
+                where('companyId', '==', user.uid),
+                where('jobId', '==', job.id),
+                limit(500)
+              )
+            ),
+          ]);
+          const appDocs = appSnapForHist.docs.map((d) => d.data() as Record<string, unknown>);
+          const shortlisted = appDocs.filter((a) =>
+            ['shortlisted', 'interview_sent', 'invited_main'].includes(String(a.status || ''))
+          );
+          const invited = appDocs.filter((a) => String(a.status || '') === 'invited_main');
+          const interviewedCount = intSnapForHist.docs.filter((d) =>
+            ['submitted', 'evaluated'].includes(String(d.data()?.status || ''))
+          ).length;
+
+          const historyId = generateSafeId('hist');
+          await setDoc(doc(db, 'hiring_histories', historyId), {
+            jobId: job.id,
+            companyId: user.uid,
+            jobTitle: (job.title || 'Untitled Role').slice(0, 120),
+            companyName: (job.companyName || 'HireMe Partner').slice(0, 100),
+            department: (job.department || 'General').slice(0, 60),
+            totalApplicants: appDocs.length,
+            shortlistedCount: shortlisted.length,
+            interviewedCount,
+            invitedTopCount: invited.length,
+            invitedCandidateNames: invited
+              .map((a) => String(a.fullName || '').trim().slice(0, 60))
+              .filter(Boolean)
+              .slice(0, 15),
+            retentionHours: platformRetentionHours,
+            retentionStatus: 'purged',
+            completedAt: job.completedAt || serverTimestamp(),
+            purgeAfterAt: job.purgeAfterAt || serverTimestamp(),
+            purgedAt: serverTimestamp(),
+            createdAt: serverTimestamp(),
+          });
+        } else {
+          for (const hDoc of histSnap.docs) {
+            if (hDoc.data()?.retentionStatus !== 'purged') {
+              await updateDoc(hDoc.ref, {
+                retentionStatus: 'purged',
+                purgedAt: serverTimestamp(),
+              });
+            }
+          }
+        }
+
+        // Delete applications BEFORE deleting parent job (required by security rules)
         while (true) {
           const appSnap = await getDocs(
             query(collection(db, 'jobs', job.id, 'applications'), where('companyId', '==', user.uid), limit(100))
@@ -709,52 +773,61 @@ export const CompanyDashboard: React.FC<CompanyDashboardProps> = ({
           deletedInterviews += intSnap.size;
         }
 
-        await updateDoc(doc(db, 'jobs', job.id), {
-          status: 'purged',
-          updatedAt: serverTimestamp(),
-        });
-
-        const histSnap = await getDocs(
-          query(
-            collection(db, 'hiring_histories'),
-            where('companyId', '==', user.uid),
-            where('jobId', '==', job.id),
-            limit(25)
-          )
+        // Delete email dispatch logs for this job (filter by jobId in memory to avoid composite index requirements)
+        const dispSnap = await getDocs(
+          query(collection(db, 'email_dispatches'), where('companyId', '==', user.uid), limit(200))
         );
-        for (const hDoc of histSnap.docs) {
-          if (hDoc.data()?.retentionStatus !== 'purged') {
-            await updateDoc(hDoc.ref, {
-              retentionStatus: 'purged',
-              purgedAt: serverTimestamp(),
-            });
-          }
+        const jobDispatches = dispSnap.docs.filter((d) => d.data()?.jobId === job.id);
+        for (let i = 0; i < jobDispatches.length; i += 100) {
+          const chunk = jobDispatches.slice(i, i + 100);
+          const batch = writeBatch(db);
+          chunk.forEach((d) => batch.delete(d.ref));
+          await batch.commit();
+          deletedDispatches += chunk.length;
         }
 
-        await loadWorkspaceData();
+        // Remove the job post itself from the dashboard so only the compact history remains
+        await deleteDoc(doc(db, 'jobs', job.id));
+
+        appsCacheRef.current.delete(job.id);
         if (selectedJobId === job.id) {
           setApplications([]);
+          setSelectedJobId('');
         }
+        await loadWorkspaceData();
         showBanner(
-          `Purged ${deletedApps} CV(s) and ${deletedInterviews} mock interview record(s) for "${job.title}". Compact history preserved.`
+          `24h cleanup complete for "${job.title}": removed job post, ${deletedApps} CV(s), ${deletedInterviews} interview(s), and ${deletedDispatches} dispatch log(s) from dashboard. Compact history kept.`
         );
       } catch (err) {
-        showBanner(err instanceof Error ? err.message : 'Unable to purge job data.', 'error');
+        showBanner(err instanceof Error ? err.message : 'Unable to clean up completed job data.', 'error');
       } finally {
         setRetentionBusyJobId('');
       }
     },
-    [loadWorkspaceData, selectedJobId, user.uid]
+    [loadWorkspaceData, platformRetentionHours, selectedJobId, user.uid]
   );
 
-  // Trigger automatic cleanup for any completed job whose 24h window has elapsed
+  // Trigger automatic cleanup immediately once any completed job reaches its 24h timestamp
   useEffect(() => {
-    const expiredJob = jobs.find(
-      (j) => j.status === 'completed' && j.purgeAfterAt && j.purgeAfterAt.toMillis() <= Date.now()
-    );
-    if (expiredJob && !retentionBusyJobId) {
+    const completedJobs = jobs.filter((j) => j.status === 'completed' && j.purgeAfterAt);
+    if (completedJobs.length === 0 || retentionBusyJobId) return;
+
+    const now = Date.now();
+    const expiredJob = completedJobs.find((j) => j.purgeAfterAt!.toMillis() <= now);
+    if (expiredJob) {
       void executePurgeForJob(expiredJob);
+      return;
     }
+
+    const earliestMs = Math.min(...completedJobs.map((j) => j.purgeAfterAt!.toMillis()));
+    const delayMs = Math.min(2_147_483_647, Math.max(1000, earliestMs - now + 500));
+    const timer = window.setTimeout(() => {
+      const target = completedJobs.find((j) => j.purgeAfterAt!.toMillis() <= Date.now());
+      if (target) {
+        void executePurgeForJob(target);
+      }
+    }, delayMs);
+    return () => window.clearTimeout(timer);
   }, [jobs, retentionBusyJobId, executePurgeForJob]);
 
   const handleSaveCompanyName = async () => {
@@ -1818,21 +1891,22 @@ export const CompanyDashboard: React.FC<CompanyDashboardProps> = ({
 
       await Promise.all([loadWorkspaceData(), loadApplicationsForJob(selectedJob.id)]);
 
-      if (autoCloseAfterTopN && res.dispatchedCount > 0 && canCompleteHiring(nextJobStatus)) {
+      // Sending Final Interview invites automatically completes the hiring cycle & starts 24h cleanup
+      if (res.dispatchedCount > 0 && canCompleteHiring(nextJobStatus)) {
         await handleCompleteHiringProcess(
           { ...selectedJob, status: nextJobStatus },
           { silentTabSwitch: true }
         );
         showBanner(
           res.smtpConfigured
-            ? `Sent ${res.dispatchedCount} final interview invite(s) via ${res.emailProviderLabel || 'Email Agent'}, closed "${selectedJob.title}", saved permanent history, and scheduled ${platformRetentionHours}h CV purge.`
-            : `Prepared ${res.dispatchedCount} final interview invite(s) (send via Gmail Web or .eml below), closed "${selectedJob.title}", saved permanent history, and scheduled ${platformRetentionHours}h CV purge.`
+            ? `Sent ${res.dispatchedCount} final interview invite(s) via ${res.emailProviderLabel || 'Email Agent'}. Hiring cycle completed for "${selectedJob.title}" — compact history saved, and dashboard data will clear after ${platformRetentionHours}h.`
+            : `Prepared ${res.dispatchedCount} final interview invite(s) (send via Gmail Web or .eml below). Hiring cycle completed for "${selectedJob.title}" — compact history saved, and dashboard data will clear after ${platformRetentionHours}h.`
         );
       } else {
         showBanner(
           res.smtpConfigured
-            ? `Sent ${res.dispatchedCount} final interview invitation email(s) via ${res.emailProviderLabel || 'Email Agent'}. You can now send polite updates to non-selected candidates or complete hiring.`
-            : `Prepared ${res.dispatchedCount} final interview invitation(s). Send via Gmail Web, .eml, or Open Mail below, then send polite updates or complete hiring.`
+            ? `Sent ${res.dispatchedCount} final interview invitation email(s) via ${res.emailProviderLabel || 'Email Agent'}.`
+            : `Prepared ${res.dispatchedCount} final interview invitation(s). Send via Gmail Web, .eml, or Open Mail below.`
         );
       }
     } catch (err) {
@@ -1842,7 +1916,7 @@ export const CompanyDashboard: React.FC<CompanyDashboardProps> = ({
     }
   };
 
-  // Complete Hiring Process -> Compact Permanent History + Immediate Rejected-CV Cleanup + Auto-Purge Schedule
+  // Complete Hiring Process -> Save Compact Permanent History + Start 24h Full Dashboard Cleanup Countdown
   const handleCompleteHiringProcess = useCallback(async (
     job: JobPost,
     options?: { silentTabSwitch?: boolean }
@@ -1852,7 +1926,7 @@ export const CompanyDashboard: React.FC<CompanyDashboardProps> = ({
       setBannerMsg(null);
     }
     try {
-      const [appSnap, intSnap] = await Promise.all([
+      const [appSnap, intSnap, existingHistSnap] = await Promise.all([
         getDocs(query(collection(db, 'jobs', job.id, 'applications'), where('companyId', '==', user.uid), limit(500))),
         getDocs(
           query(
@@ -1860,6 +1934,14 @@ export const CompanyDashboard: React.FC<CompanyDashboardProps> = ({
             where('companyId', '==', user.uid),
             where('jobId', '==', job.id),
             limit(500)
+          )
+        ),
+        getDocs(
+          query(
+            collection(db, 'hiring_histories'),
+            where('companyId', '==', user.uid),
+            where('jobId', '==', job.id),
+            limit(1)
           )
         ),
       ]);
@@ -1889,40 +1971,33 @@ export const CompanyDashboard: React.FC<CompanyDashboardProps> = ({
         updatedAt: serverTimestamp(),
       });
 
-      const historyId = generateSafeId('hist');
-      await setDoc(doc(db, 'hiring_histories', historyId), {
-        jobId: job.id,
-        companyId: user.uid,
-        jobTitle: plan.compactHistory.jobTitle,
-        companyName: plan.compactHistory.companyName,
-        department: plan.compactHistory.department,
-        totalApplicants: plan.compactHistory.totalApplicants,
-        shortlistedCount: plan.compactHistory.shortlistedCount,
-        interviewedCount: plan.compactHistory.interviewedCount,
-        invitedTopCount: plan.compactHistory.invitedTopCount,
-        invitedCandidateNames: plan.compactHistory.invitedCandidateNames,
-        retentionHours: plan.compactHistory.retentionHours,
-        retentionStatus: 'scheduled_24h',
-        completedAt: serverTimestamp(),
-        purgeAfterAt: purgeTimestamp,
-        purgedAt: null,
-        createdAt: serverTimestamp(),
-      });
-
-      // Immediately purge rejected CVs so unselected PII/CV text never lingers in Firestore
-      const rejectedDocs = appSnap.docs.filter((d) => d.data()?.status === 'rejected');
-      for (let i = 0; i < rejectedDocs.length; i += 100) {
-        const chunk = rejectedDocs.slice(i, i + 100);
-        const batch = writeBatch(db);
-        chunk.forEach((d) => batch.delete(d.ref));
-        await batch.commit();
+      if (existingHistSnap.empty) {
+        const historyId = generateSafeId('hist');
+        await setDoc(doc(db, 'hiring_histories', historyId), {
+          jobId: job.id,
+          companyId: user.uid,
+          jobTitle: plan.compactHistory.jobTitle,
+          companyName: plan.compactHistory.companyName,
+          department: plan.compactHistory.department,
+          totalApplicants: plan.compactHistory.totalApplicants,
+          shortlistedCount: plan.compactHistory.shortlistedCount,
+          interviewedCount: plan.compactHistory.interviewedCount,
+          invitedTopCount: plan.compactHistory.invitedTopCount,
+          invitedCandidateNames: plan.compactHistory.invitedCandidateNames,
+          retentionHours: plan.compactHistory.retentionHours,
+          retentionStatus: 'scheduled_24h',
+          completedAt: serverTimestamp(),
+          purgeAfterAt: purgeTimestamp,
+          purgedAt: null,
+          createdAt: serverTimestamp(),
+        });
       }
 
       await loadWorkspaceData();
       if (!options?.silentTabSwitch) {
         setActiveTab('retention');
         showBanner(
-          `Hiring closed for "${job.title}". Compact summary saved${rejectedDocs.length > 0 ? `, ${rejectedDocs.length} rejected CV(s) purged immediately` : ''}; remaining CVs auto-purge in ${plan.compactHistory.retentionHours}h.`
+          `Hiring cycle completed for "${job.title}". Compact summary saved; all dashboard data for this job will clear automatically in ${plan.compactHistory.retentionHours}h.`
         );
       }
     } catch (err) {
@@ -2365,7 +2440,7 @@ export const CompanyDashboard: React.FC<CompanyDashboardProps> = ({
                               className="inline-flex items-center gap-1.5 px-3.5 py-1.5 text-xs font-medium text-white bg-neutral-950 rounded-lg hover:bg-neutral-800 disabled:opacity-40 whitespace-nowrap"
                             >
                               <CheckCircle2 className="w-3.5 h-3.5" />
-                              <span>{busy ? 'Closing...' : 'Complete Hiring & Start 24h Purge'}</span>
+                              <span>{busy ? 'Closing...' : 'Close Hiring Cycle'}</span>
                             </button>
                           )}
 
@@ -2375,7 +2450,7 @@ export const CompanyDashboard: React.FC<CompanyDashboardProps> = ({
                               onClick={() => setActiveTab('retention')}
                               className="px-3 py-1.5 text-xs font-medium text-amber-800 bg-amber-50 border border-amber-200/80 rounded-lg hover:bg-amber-100 whitespace-nowrap"
                             >
-                              View 24h Auto-Purge
+                              View History &amp; 24h Timer
                             </button>
                           )}
                         </div>
@@ -3896,13 +3971,13 @@ export const CompanyDashboard: React.FC<CompanyDashboardProps> = ({
                             Step 5 Locked — Current Stage: {getJobStageMeta(selectedJob.status).label}
                           </p>
                           <p className="text-amber-800 mt-0.5">
-                            {selectedJob.status === 'completed' || selectedJob.status === 'purged'
-                              ? 'This hiring cycle is already closed. Final interview emails cannot be sent after completion.'
+                            {selectedJob.status === 'purged'
+                              ? 'This hiring cycle has been archived and purged from the dashboard.'
                               : 'Follow the step-by-step pipeline: close CV intake, complete AI Screening, and run Mock Interviews (Step 4) before sending Final Interview invitations.'}
                           </p>
                         </div>
                       </div>
-                      {selectedJob.status !== 'completed' && selectedJob.status !== 'purged' && (
+                      {selectedJob.status !== 'purged' && (
                         <button
                           type="button"
                           onClick={() => setActiveTab('candidates')}
@@ -3911,6 +3986,29 @@ export const CompanyDashboard: React.FC<CompanyDashboardProps> = ({
                           Go to Step 3–4 (Applicants)
                         </button>
                       )}
+                    </div>
+                  )}
+
+                  {selectedJob && selectedJob.status === 'completed' && (
+                    <div className="rounded-xl border border-emerald-200/80 bg-emerald-50/70 px-5 py-3.5 flex flex-col sm:flex-row sm:items-center justify-between gap-3 text-xs text-emerald-950">
+                      <div className="flex items-start gap-2.5">
+                        <CheckCircle2 className="w-4 h-4 text-emerald-700 shrink-0 mt-0.5" />
+                        <div>
+                          <p className="font-semibold">
+                            Hiring Cycle Completed — {platformRetentionHours}h Cleanup Running
+                          </p>
+                          <p className="text-emerald-800 mt-0.5">
+                            Compact history is saved. You can still send polite updates below during the {platformRetentionHours}-hour window before the job, CVs, and interviews clear from your dashboard.
+                          </p>
+                        </div>
+                      </div>
+                      <button
+                        type="button"
+                        onClick={() => setActiveTab('retention')}
+                        className="px-3 py-1.5 text-xs font-medium text-emerald-900 bg-white border border-emerald-200 rounded-lg hover:bg-emerald-100/70 whitespace-nowrap shrink-0"
+                      >
+                        View History
+                      </button>
                     </div>
                   )}
 
@@ -4007,17 +4105,9 @@ export const CompanyDashboard: React.FC<CompanyDashboardProps> = ({
                       />
                     </div>
 
-                    <label className="flex items-center gap-2 text-xs text-neutral-600 cursor-pointer select-none">
-                      <input
-                        type="checkbox"
-                        checked={autoCloseAfterTopN}
-                        onChange={(e) => setAutoCloseAfterTopN(e.target.checked)}
-                        className="rounded border-neutral-300 text-neutral-950"
-                      />
-                      <span>
-                        Close job &amp; start {platformRetentionHours}h CV auto-purge after sending Top-N invites
-                      </span>
-                    </label>
+                    <p className="text-[11px] text-neutral-500 bg-neutral-50 border border-black/[0.06] rounded-lg px-3 py-2 leading-relaxed">
+                      Sending Final Interview invitations automatically completes this hiring cycle. After {platformRetentionHours}h, all job, CV, and interview records clear from the dashboard, keeping only a compact summary in Hiring History.
+                    </p>
 
                     <button
                       type="submit"
@@ -4549,8 +4639,8 @@ export const CompanyDashboard: React.FC<CompanyDashboardProps> = ({
                                     }`}
                                   >
                                     {h.retentionStatus === 'purged'
-                                      ? 'CVs Purged (Summary Kept)'
-                                      : '24h Timer Running'}
+                                      ? 'Dashboard Cleared (Summary Kept)'
+                                      : `${h.retentionHours || platformRetentionHours}h Timer Running`}
                                   </span>
                                 </td>
                               </tr>

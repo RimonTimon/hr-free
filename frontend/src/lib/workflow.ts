@@ -52,16 +52,16 @@ export const HIRING_WORKFLOW_STEPS: readonly WorkflowStepDef[] = [
     status: 'final_interview',
     label: 'Final Interview & Notices',
     shortLabel: 'Final Interview',
-    description: 'CV Portal is CLOSED. Send Final Interview Invitations (Template #1) & Polite Updates (Template #3).',
+    description: 'Sending Final Interview Invitations (Template #1) automatically completes the hiring cycle and starts the 24h dashboard cleanup.',
     cvPortalOpen: false,
     toneClass: 'text-violet-700',
   },
   {
     step: 6,
     status: 'completed',
-    label: 'Hiring Closed · 24h Purge',
-    shortLabel: '24h Purge',
-    description: 'Hiring complete. Compact summary saved, rejected CVs deleted, 24-hour auto-purge active.',
+    label: 'Cycle Complete · 24h Cleanup',
+    shortLabel: '24h Cleanup',
+    description: 'Hiring cycle complete. Compact summary saved; job, CVs, and interviews wipe from dashboard after 24 hours.',
     cvPortalOpen: false,
     toneClass: 'text-amber-700',
   },
@@ -70,7 +70,7 @@ export const HIRING_WORKFLOW_STEPS: readonly WorkflowStepDef[] = [
     status: 'purged',
     label: 'Archived & Purged',
     shortLabel: 'Purged',
-    description: 'Terminal locked state. Raw CVs and interviews permanently erased.',
+    description: 'Terminal locked state. Dashboard items removed and compact hiring summary retained.',
     cvPortalOpen: false,
     toneClass: 'text-neutral-400',
   },
@@ -128,9 +128,9 @@ export function canCreateMockInterviews(status: JobStatus): boolean {
   return status === 'screening' || status === 'mock_interview';
 }
 
-/** Final interview invites & post-mock polite notices unlock in mock_interview or final_interview. */
+/** Final interview invites & post-mock polite notices unlock in mock_interview, final_interview, or 24h post-completion window. */
 export function canSendFinalInterviewEmails(status: JobStatus): boolean {
-  return status === 'mock_interview' || status === 'final_interview';
+  return status === 'mock_interview' || status === 'final_interview' || status === 'completed';
 }
 
 /** Hiring can be completed & scheduled for 24h auto-purge from any active pipeline stage. */
