@@ -26,6 +26,7 @@ import {
   renderMockInterviewInviteTemplate,
   renderMockNotSelectedTemplate,
 } from './emailTemplates.ts';
+import { emailConfigManager, type EmailProviderChoice } from './emailConfig.ts';
 
 const PORT = Number(process.env.PORT) || 3000;
 const MODEL_PRIMARY = (process.env.GEMINI_MODEL || 'gemini-2.5-flash').trim();
@@ -231,6 +232,69 @@ function getFirebaseConfigMeta(): { projectId: string; databaseId: string } | nu
     return null;
   } catch {
     return null;
+  }
+}
+
+async function verifyCompanyOwnsJob(
+  jobId: string,
+  req: express.Request,
+  allowedStatuses?: string[]
+): Promise<{ ok: true; status: string } | { ok: false; httpStatus: number; error: string }> {
+  const cleanId = String(jobId || '').trim();
+  if (!/^[a-zA-Z0-9_-]{4,128}$/.test(cleanId)) {
+    return { ok: false, httpStatus: 400, error: 'A valid jobId is required.' };
+  }
+  const user = req.firebaseUser;
+  const authHeader = req.headers.authorization;
+  const token = typeof authHeader === 'string' && authHeader.startsWith('Bearer ') ? authHeader.slice(7).trim() : '';
+  if (!user || !token) {
+    return { ok: false, httpStatus: 401, error: 'Authentication required.' };
+  }
+  const fb = getFirebaseConfigMeta();
+  if (!fb) {
+    return { ok: false, httpStatus: 503, error: 'Firebase configuration unavailable.' };
+  }
+
+  try {
+    const controller = new AbortController();
+    const timer = setTimeout(() => controller.abort(), 2500);
+    const url = `https://firestore.googleapis.com/v1/projects/${fb.projectId}/databases/${fb.databaseId}/documents/jobs/${encodeURIComponent(cleanId)}`;
+    const resp = await fetch(url, {
+      headers: { Authorization: `Bearer ${token}` },
+      signal: controller.signal,
+    }).finally(() => clearTimeout(timer));
+
+    if (resp.status === 404) {
+      return { ok: false, httpStatus: 404, error: 'Job post not found.' };
+    }
+    if (resp.status === 403) {
+      return { ok: false, httpStatus: 403, error: 'You do not have permission to act on this job post.' };
+    }
+    if (!resp.ok) {
+      return { ok: false, httpStatus: 503, error: 'Unable to verify job ownership right now. Please retry.' };
+    }
+
+    const docData = (await resp.json()) as { fields?: Record<string, { stringValue?: string }> };
+    const fields = docData.fields || {};
+    const companyId = fields.companyId?.stringValue || '';
+    const jobStatus = fields.status?.stringValue || '';
+
+    if (!user.isSuperAdmin && companyId !== user.uid) {
+      return { ok: false, httpStatus: 403, error: 'You do not own this job post.' };
+    }
+    if (jobStatus === 'purged') {
+      return { ok: false, httpStatus: 409, error: 'This job post has already been purged.' };
+    }
+    if (allowedStatuses && !allowedStatuses.includes(jobStatus)) {
+      return {
+        ok: false,
+        httpStatus: 409,
+        error: `This action is not available while the job is in "${jobStatus || 'unknown'}" stage.`,
+      };
+    }
+    return { ok: true, status: jobStatus };
+  } catch {
+    return { ok: false, httpStatus: 503, error: 'Unable to verify job ownership right now. Please retry.' };
   }
 }
 
@@ -540,9 +604,8 @@ app.post('/api/onboarding/verify-company', requireFirebaseAuth, async (req, res)
     const emailRoot = getRootDomain(emailDomain);
     const domainMatch = !isFreeEmail && (emailDomain === host || emailRoot === websiteRoot);
 
-    const verificationStatus: 'domain_verified' | 'website_verified' = domainMatch
-      ? 'domain_verified'
-      : 'website_verified';
+    const verificationStatus: 'domain_verified' | 'website_verified' | 'pending_review' =
+      domainMatch || user.isSuperAdmin ? 'domain_verified' : 'pending_review';
 
     clearAccountStateCache(user.uid);
 
@@ -1136,6 +1199,7 @@ Mix practical technical/role-specific questions, real-world scenario problem-sol
         responsibilities,
         requiredSkills,
         questionCount: count,
+        language,
       });
       questions = pyFallback.questions || [];
     }
@@ -1269,6 +1333,7 @@ Decide the next interviewer message:
         candidateAnswer,
         nextPlannedQuestion,
         turnIndex,
+        language,
       });
     }
 
@@ -1303,7 +1368,13 @@ app.post('/api/agents/followup-question', (req, res) =>
 // ---------------------------------------------------------------------------
 app.post('/api/agents/evaluate-interview', requireActiveCompanyAuth, async (req, res) => {
   try {
+    const uid = req.firebaseUser!.uid;
+    if (!checkPublicRateLimit(`eval:${uid}`, 60, 60 * 60_000)) {
+      res.status(429).json({ error: 'Hourly interview evaluation limit reached. Please try again later.' });
+      return;
+    }
     const {
+      jobId = '',
       jobTitle,
       questions = [],
       answers = [],
@@ -1311,6 +1382,14 @@ app.post('/api/agents/evaluate-interview', requireActiveCompanyAuth, async (req,
       requiredSkills = [],
       responsibilities = [],
     } = req.body || {};
+
+    if (String(jobId || '').trim()) {
+      const owned = await verifyCompanyOwnsJob(String(jobId), req);
+      if (owned.ok === false) {
+        res.status(owned.httpStatus).json({ error: owned.error });
+        return;
+      }
+    }
 
     const hasQuestions = Array.isArray(questions) && questions.length > 0;
     const hasAnswers = Array.isArray(answers) && answers.length > 0;
@@ -1471,19 +1550,29 @@ type PreparedEmailItem = {
 };
 
 function buildSmtpTransporter() {
-  const smtpConfigured = Boolean(process.env.SMTP_HOST && process.env.SMTP_USER && process.env.SMTP_PASS);
+  const emailEnv = emailConfigManager.getEffectiveEmailEnv();
+  const smtpHost = emailEnv.SMTP_HOST || '';
+  const smtpUser = emailEnv.SMTP_USER || '';
+  const smtpPass = emailEnv.SMTP_PASS || '';
+  const smtpPort = Number(emailEnv.SMTP_PORT || 587);
+  const smtpConfigured = Boolean(smtpHost && smtpUser && smtpPass);
   const transporter = smtpConfigured
     ? nodemailer.createTransport({
-        host: process.env.SMTP_HOST,
-        port: Number(process.env.SMTP_PORT || 587),
-        secure: Number(process.env.SMTP_PORT || 587) === 465,
+        host: smtpHost,
+        port: smtpPort,
+        secure: smtpPort === 465,
         auth: {
-          user: process.env.SMTP_USER,
-          pass: process.env.SMTP_PASS,
+          user: smtpUser,
+          pass: smtpPass,
         },
       })
     : null;
-  return { smtpConfigured, transporter };
+  return {
+    smtpConfigured,
+    transporter,
+    smtpHost,
+    smtpFrom: emailEnv.SMTP_FROM || smtpUser,
+  };
 }
 
 async function dispatchEmailBatch(recipients: PreparedEmailItem[]): Promise<{
@@ -1522,7 +1611,7 @@ async function dispatchEmailBatch(recipients: PreparedEmailItem[]): Promise<{
   }
 
   // Fallback to Node SMTP transporter if Python runner failed while SMTP env vars are set
-  const { smtpConfigured, transporter } = buildSmtpTransporter();
+  const { smtpConfigured, transporter, smtpHost, smtpFrom } = buildSmtpTransporter();
   const results: EmailDispatchResultItem[] = [];
   for (const r of recipients) {
     if (!isStrictSingleEmail(r.email)) {
@@ -1542,7 +1631,7 @@ async function dispatchEmailBatch(recipients: PreparedEmailItem[]): Promise<{
     if (transporter) {
       try {
         await transporter.sendMail({
-          from: process.env.SMTP_FROM || process.env.SMTP_USER,
+          from: smtpFrom,
           to: r.email,
           subject: r.subject,
           text: r.textBody,
@@ -1586,7 +1675,7 @@ async function dispatchEmailBatch(recipients: PreparedEmailItem[]): Promise<{
     smtpConfigured,
     emailProvider: smtpConfigured ? 'python_smtp' : 'manual',
     emailProviderLabel: smtpConfigured
-      ? `SMTP (${(process.env.SMTP_HOST || '').trim()})`
+      ? `SMTP (${smtpHost})`
       : 'Free Browser Dispatch (Gmail Web / .eml)',
     dispatchedCount: results.filter((r) => r.status !== 'failed').length,
     results,
@@ -1610,8 +1699,33 @@ app.get('/api/agents/email-templates', requireActiveCompanyAuth, (req, res) => {
 // ---------------------------------------------------------------------------
 app.post('/api/agents/send-invites', requireActiveCompanyAuth, async (req, res) => {
   try {
-    const { companyName, jobTitle, interviewDate, interviewTime, meetingLink, customMessage, recipients } =
-      req.body || {};
+    const uid = req.firebaseUser!.uid;
+    if (!checkPublicRateLimit(`email:${uid}`, 30, 15 * 60_000)) {
+      res.status(429).json({ error: 'Email dispatch rate limit reached. Please wait a few minutes.' });
+      return;
+    }
+
+    const {
+      jobId,
+      companyName,
+      jobTitle,
+      interviewDate,
+      interviewTime,
+      meetingLink,
+      customMessage,
+      hadMockInterview = true,
+      recipients,
+    } = req.body || {};
+
+    const owned = await verifyCompanyOwnsJob(String(jobId || ''), req, [
+      'mock_interview',
+      'final_interview',
+      'completed',
+    ]);
+    if (owned.ok === false) {
+      res.status(owned.httpStatus).json({ error: owned.error });
+      return;
+    }
 
     if (!Array.isArray(recipients) || recipients.length === 0) {
       res.status(400).json({ error: 'At least one candidate recipient is required.' });
@@ -1631,6 +1745,8 @@ app.post('/api/agents/send-invites', requireActiveCompanyAuth, async (req, res) 
         interviewTime: String(interviewTime || 'To be confirmed'),
         meetingLink: String(meetingLink || ''),
         customMessage: String(customMessage || ''),
+        hadMockInterview:
+          typeof r.hadMockInterview === 'boolean' ? r.hadMockInterview : Boolean(hadMockInterview),
       });
 
       return {
@@ -1655,7 +1771,25 @@ app.post('/api/agents/send-invites', requireActiveCompanyAuth, async (req, res) 
 // ---------------------------------------------------------------------------
 app.post('/api/agents/send-mock-invites', requireActiveCompanyAuth, async (req, res) => {
   try {
-    const { companyName, jobTitle, scheduledAtText = '', customMessage = '', recipients } = req.body || {};
+    const uid = req.firebaseUser!.uid;
+    if (!checkPublicRateLimit(`email:${uid}`, 30, 15 * 60_000)) {
+      res.status(429).json({ error: 'Email dispatch rate limit reached. Please wait a few minutes.' });
+      return;
+    }
+
+    const { jobId, companyName, jobTitle, scheduledAtText = '', customMessage = '', recipients } = req.body || {};
+
+    const owned = await verifyCompanyOwnsJob(String(jobId || ''), req, [
+      'published',
+      'screening',
+      'mock_interview',
+      'final_interview',
+    ]);
+    if (owned.ok === false) {
+      res.status(owned.httpStatus).json({ error: owned.error });
+      return;
+    }
+
     if (!Array.isArray(recipients) || recipients.length === 0) {
       res.status(400).json({ error: 'At least one shortlisted candidate is required.' });
       return;
@@ -1698,7 +1832,24 @@ app.post('/api/agents/send-mock-invites', requireActiveCompanyAuth, async (req, 
 // ---------------------------------------------------------------------------
 app.post('/api/agents/send-feedback', requireActiveCompanyAuth, async (req, res) => {
   try {
-    const { companyName, jobTitle, customMessage = '', recipients } = req.body || {};
+    const uid = req.firebaseUser!.uid;
+    if (!checkPublicRateLimit(`email:${uid}`, 30, 15 * 60_000)) {
+      res.status(429).json({ error: 'Email dispatch rate limit reached. Please wait a few minutes.' });
+      return;
+    }
+
+    const { jobId, companyName, jobTitle, customMessage = '', hadMockInterview = true, recipients } = req.body || {};
+
+    const owned = await verifyCompanyOwnsJob(String(jobId || ''), req, [
+      'mock_interview',
+      'final_interview',
+      'completed',
+    ]);
+    if (owned.ok === false) {
+      res.status(owned.httpStatus).json({ error: owned.error });
+      return;
+    }
+
     if (!Array.isArray(recipients) || recipients.length === 0) {
       res.status(400).json({ error: 'At least one candidate recipient is required.' });
       return;
@@ -1714,6 +1865,8 @@ app.post('/api/agents/send-feedback', requireActiveCompanyAuth, async (req, res)
         companyName: String(companyName || 'Our Company'),
         jobTitle: String(jobTitle || 'Open Position'),
         customMessage: String(customMessage || ''),
+        hadMockInterview:
+          typeof r.hadMockInterview === 'boolean' ? r.hadMockInterview : Boolean(hadMockInterview),
       });
 
       return {
@@ -1750,6 +1903,7 @@ app.post('/api/agents/plan-retention', requireActiveCompanyAuth, async (req, res
 // ---------------------------------------------------------------------------
 app.get('/api/admin/agent-status', requireSuperAdmin, async (_req, res) => {
   try {
+    const emailPublic = emailConfigManager.getPublicStatus();
     const [pythonHealth, emailHealth] = await Promise.all([
       runPythonAgent<{ ok: boolean; runtime: string; agents: string[] }>('health'),
       runPythonAgent<{
@@ -1758,12 +1912,10 @@ app.get('/api/admin/agent-status', requireSuperAdmin, async (_req, res) => {
         emailProviderLabel: string;
         smtpHost: string;
       }>('email_health').catch(() => ({
-        smtpConfigured: Boolean(process.env.SMTP_HOST && process.env.SMTP_USER && process.env.SMTP_PASS),
-        emailProvider: (process.env.SMTP_HOST ? 'python_smtp' : 'manual') as 'python_smtp' | 'manual',
-        emailProviderLabel: process.env.SMTP_HOST
-          ? `SMTP (${(process.env.SMTP_HOST || '').trim()})`
-          : 'Free Browser Dispatch (Gmail Web / .eml)',
-        smtpHost: (process.env.SMTP_HOST || '').trim(),
+        smtpConfigured: emailPublic.configured,
+        emailProvider: emailPublic.primaryProvider,
+        emailProviderLabel: emailPublic.providerLabel,
+        smtpHost: emailPublic.smtpHost,
       })),
     ]);
     res.json({
@@ -1777,6 +1929,7 @@ app.get('/api/admin/agent-status', requireSuperAdmin, async (_req, res) => {
       emailProvider: emailHealth.emailProvider,
       emailProviderLabel: emailHealth.emailProviderLabel,
       smtpHost: emailHealth.smtpHost,
+      emailConfig: emailPublic,
     });
   } catch (err) {
     res.status(500).json({ error: sanitizeServerError(err, 'Failed to read agent status') });
@@ -1922,6 +2075,127 @@ app.post('/api/admin/test-rotation', requireSuperAdmin, async (_req, res) => {
   }
 });
 
+app.post('/api/admin/email-config', requireSuperAdmin, async (req, res) => {
+  try {
+    const body = req.body || {};
+    const emailConfig = emailConfigManager.setRuntimeConfig({
+      provider: body.provider as EmailProviderChoice,
+      apiKey: typeof body.apiKey === 'string' ? body.apiKey : undefined,
+      senderEmail: typeof body.senderEmail === 'string' ? body.senderEmail : undefined,
+      senderName: typeof body.senderName === 'string' ? body.senderName : undefined,
+      smtpHost: typeof body.smtpHost === 'string' ? body.smtpHost : undefined,
+      smtpPort: typeof body.smtpPort === 'number' ? body.smtpPort : Number(body.smtpPort) || undefined,
+      smtpUser: typeof body.smtpUser === 'string' ? body.smtpUser : undefined,
+      smtpPass: typeof body.smtpPass === 'string' ? body.smtpPass : undefined,
+      smtpFrom: typeof body.smtpFrom === 'string' ? body.smtpFrom : undefined,
+    });
+    const emailHealth = await runPythonAgent<{
+      smtpConfigured: boolean;
+      emailProvider: 'brevo' | 'resend' | 'python_smtp' | 'manual';
+      emailProviderLabel: string;
+      smtpHost: string;
+    }>('email_health').catch(() => ({
+      smtpConfigured: emailConfig.configured,
+      emailProvider: emailConfig.primaryProvider,
+      emailProviderLabel: emailConfig.providerLabel,
+      smtpHost: emailConfig.smtpHost,
+    }));
+    res.json({
+      emailConfig,
+      smtpConfigured: emailHealth.smtpConfigured,
+      emailProvider: emailHealth.emailProvider,
+      emailProviderLabel: emailHealth.emailProviderLabel,
+      smtpHost: emailHealth.smtpHost,
+    });
+  } catch (err) {
+    res.status(400).json({ error: sanitizeServerError(err, 'Failed to save email configuration') });
+  }
+});
+
+app.delete('/api/admin/email-config', requireSuperAdmin, async (_req, res) => {
+  const emailConfig = emailConfigManager.clearRuntimeConfig();
+  const emailHealth = await runPythonAgent<{
+    smtpConfigured: boolean;
+    emailProvider: 'brevo' | 'resend' | 'python_smtp' | 'manual';
+    emailProviderLabel: string;
+    smtpHost: string;
+  }>('email_health').catch(() => ({
+    smtpConfigured: emailConfig.configured,
+    emailProvider: emailConfig.primaryProvider,
+    emailProviderLabel: emailConfig.providerLabel,
+    smtpHost: emailConfig.smtpHost,
+  }));
+  res.json({
+    emailConfig,
+    smtpConfigured: emailHealth.smtpConfigured,
+    emailProvider: emailHealth.emailProvider,
+    emailProviderLabel: emailHealth.emailProviderLabel,
+    smtpHost: emailHealth.smtpHost,
+  });
+});
+
+app.post('/api/admin/email-test', requireSuperAdmin, async (req, res) => {
+  try {
+    const adminEmail = req.firebaseUser?.email || '';
+    const requestedTo = sanitizeEmailHeaderValue(req.body?.toEmail || adminEmail, 140);
+    if (!isStrictSingleEmail(requestedTo)) {
+      res.status(400).json({ error: 'Please provide a valid recipient email address for the test.' });
+      return;
+    }
+
+    const emailConfig = emailConfigManager.getPublicStatus();
+    if (!emailConfig.configured) {
+      res.status(400).json({
+        error: 'Configure Brevo, Resend, or SMTP above before running a live email delivery test.',
+      });
+      return;
+    }
+
+    const rendered = renderFinalInterviewTemplate({
+      fullName: req.firebaseUser?.name || 'Admin',
+      companyName: 'HireMe System Test',
+      jobTitle: 'Email Delivery Verification',
+      interviewDate: new Date().toLocaleDateString(),
+      interviewTime: new Date().toLocaleTimeString(),
+      meetingLink: 'https://hireme.local/test-ok',
+      customMessage: `This is an automated email configuration verification from HireMe Super Admin using ${emailConfig.providerLabel}.`,
+      hadMockInterview: false,
+    });
+
+    const batch = await dispatchEmailBatch([
+      {
+        candidateId: 'admin-test',
+        fullName: req.firebaseUser?.name || 'Admin',
+        email: requestedTo,
+        subject: `[Test] ${rendered.subject}`,
+        textBody: rendered.textBody,
+        htmlBody: rendered.htmlBody,
+      },
+    ]);
+
+    const item = batch.results[0];
+    if (!item || item.status === 'failed') {
+      res.status(502).json({
+        error: item?.error || 'Test email failed to deliver.',
+        emailConfig,
+        result: item || null,
+      });
+      return;
+    }
+
+    res.json({
+      ok: item.status === 'sent_smtp',
+      status: item.status,
+      provider: batch.emailProvider,
+      providerLabel: batch.emailProviderLabel,
+      toEmail: requestedTo,
+      emailConfig,
+    });
+  } catch (err) {
+    res.status(500).json({ error: sanitizeServerError(err, 'Failed to send test email') });
+  }
+});
+
 // Global error handler for Multer / JSON errors
 app.use((err: unknown, _req: express.Request, res: express.Response, next: express.NextFunction) => {
   if (err instanceof Error) {
@@ -2009,7 +2283,7 @@ async function startServer() {
   if (process.env.NODE_ENV !== 'production') {
     const { createServer: createViteServer } = await import('vite');
     const vite = await createViteServer({
-      server: { middlewareMode: true },
+      server: { middlewareMode: true, allowedHosts: true as const },
       appType: 'spa',
     });
 

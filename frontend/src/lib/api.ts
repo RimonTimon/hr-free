@@ -45,7 +45,7 @@ export async function apiVerifyCompanyOnboarding(payload: {
   });
   return parseResponse<{
     verified: boolean;
-    verificationStatus: 'domain_verified' | 'website_verified';
+    verificationStatus: 'domain_verified' | 'website_verified' | 'pending_review';
     domainMatch: boolean;
     normalized: {
       companyName: string;
@@ -250,6 +250,7 @@ export async function apiFollowupQuestion(payload: {
 }
 
 export async function apiEvaluateInterview(payload: {
+  jobId?: string;
   jobTitle: string;
   questions: Array<Record<string, unknown>>;
   answers: Array<Record<string, unknown>>;
@@ -295,13 +296,15 @@ export interface EmailDispatchItemResult {
 }
 
 export async function apiSendTopInvites(payload: {
+  jobId: string;
   companyName: string;
   jobTitle: string;
   interviewDate: string;
   interviewTime: string;
   meetingLink: string;
   customMessage: string;
-  recipients: Array<{ id: string; fullName: string; email: string }>;
+  hadMockInterview?: boolean;
+  recipients: Array<{ id: string; fullName: string; email: string; hadMockInterview?: boolean }>;
 }) {
   const headers = await getAuthHeaders();
   const res = await fetch(apiUrl('/api/agents/send-invites'), {
@@ -319,6 +322,7 @@ export async function apiSendTopInvites(payload: {
 }
 
 export async function apiSendMockInvites(payload: {
+  jobId: string;
   companyName: string;
   jobTitle: string;
   scheduledAtText?: string;
@@ -373,13 +377,16 @@ export async function apiGetEmailTemplates(params?: {
 }
 
 export async function apiSendCandidateFeedback(payload: {
+  jobId: string;
   companyName: string;
   jobTitle: string;
   customMessage?: string;
+  hadMockInterview?: boolean;
   recipients: Array<{
     id: string;
     fullName: string;
     email: string;
+    hadMockInterview?: boolean;
     aiScore?: number;
     mockScore?: number;
     missingSkills?: string[];
@@ -472,6 +479,23 @@ export interface AdminAgentConfig {
   lastError: string | null;
 }
 
+export type EmailProviderChoice = 'brevo' | 'resend' | 'smtp';
+
+export interface EmailConfigPublicStatus {
+  source: 'admin' | 'env' | 'none';
+  configured: boolean;
+  primaryProvider: EmailDeliveryProvider;
+  providerLabel: string;
+  senderEmail: string;
+  senderName: string;
+  smtpHost: string;
+  smtpPort: number;
+  smtpUser: string;
+  keyHint: string;
+  hasEnvFallback: boolean;
+  updatedAt: string | null;
+}
+
 export interface AdminAgentStatusResponse {
   pythonRuntime: string;
   pythonOk: boolean;
@@ -504,6 +528,7 @@ export interface AdminAgentStatusResponse {
   emailProvider?: EmailDeliveryProvider;
   emailProviderLabel?: string;
   smtpHost?: string;
+  emailConfig?: EmailConfigPublicStatus;
 }
 
 export async function apiGetAdminAgentStatus() {
@@ -621,5 +646,63 @@ export async function apiTestRotationPing() {
     usedModel: string;
     latencyMs: number;
     keyRotation: AdminAgentStatusResponse['keyRotation'];
+  }>(res);
+}
+
+export async function apiSaveAdminEmailConfig(payload: {
+  provider: EmailProviderChoice;
+  apiKey?: string;
+  senderEmail?: string;
+  senderName?: string;
+  smtpHost?: string;
+  smtpPort?: number;
+  smtpUser?: string;
+  smtpPass?: string;
+  smtpFrom?: string;
+}) {
+  const headers = await getAuthHeaders();
+  const res = await fetch(apiUrl('/api/admin/email-config'), {
+    method: 'POST',
+    headers,
+    body: JSON.stringify(payload),
+  });
+  return parseResponse<{
+    emailConfig: EmailConfigPublicStatus;
+    smtpConfigured: boolean;
+    emailProvider: EmailDeliveryProvider;
+    emailProviderLabel: string;
+    smtpHost: string;
+  }>(res);
+}
+
+export async function apiClearAdminEmailConfig() {
+  const headers = await getAuthHeaders();
+  const res = await fetch(apiUrl('/api/admin/email-config'), {
+    method: 'DELETE',
+    headers,
+  });
+  return parseResponse<{
+    emailConfig: EmailConfigPublicStatus;
+    smtpConfigured: boolean;
+    emailProvider: EmailDeliveryProvider;
+    emailProviderLabel: string;
+    smtpHost: string;
+  }>(res);
+}
+
+export async function apiTestAdminEmail(toEmail?: string) {
+  const headers = await getAuthHeaders();
+  const res = await fetch(apiUrl('/api/admin/email-test'), {
+    method: 'POST',
+    headers,
+    body: JSON.stringify(toEmail ? { toEmail } : {}),
+  });
+  return parseResponse<{
+    ok: boolean;
+    status: string;
+    provider: EmailDeliveryProvider;
+    providerLabel: string;
+    toEmail: string;
+    emailConfig: EmailConfigPublicStatus;
   }>(res);
 }

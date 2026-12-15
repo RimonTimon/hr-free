@@ -32,10 +32,13 @@ service cloud.firestore {
 
     function isAdmin() {
       return isVerifiedUser() && (
-        request.auth.token.email == 'humaira.n@uttarauniversity.edu.bd' ||
         request.auth.token.email == 'mdrimon01889@gmail.com' ||
         exists(/databases/$(database)/documents/admins/$(request.auth.uid))
       );
+    }
+
+    function isFreeEmail(email) {
+      return email is string && email.lower().matches('^[^@]+@(gmail|googlemail|yahoo|outlook|hotmail|live|icloud|me|aol|proton|protonmail|zoho|gmx)\\.[a-z.]+$');
     }
 
     function isActiveCompany() {
@@ -173,6 +176,24 @@ service cloud.firestore {
         && data.updatedAt is timestamp;
     }
 
+    function isValidTelemetryMap(t) {
+      return t is map
+        && (!('tabSwitches' in t) || (t.tabSwitches is number && t.tabSwitches >= 0 && t.tabSwitches <= 500))
+        && (!('focusLosses' in t) || (t.focusLosses is number && t.focusLosses >= 0 && t.focusLosses <= 500))
+        && (!('pasteAttempts' in t) || (t.pasteAttempts is number && t.pasteAttempts >= 0 && t.pasteAttempts <= 500))
+        && (!('fullscreenExits' in t) || (t.fullscreenExits is number && t.fullscreenExits >= 0 && t.fullscreenExits <= 500))
+        && (!('pageReloads' in t) || (t.pageReloads is number && t.pageReloads >= 0 && t.pageReloads <= 200))
+        && (!('totalDurationSec' in t) || (t.totalDurationSec is number && t.totalDurationSec >= 0 && t.totalDurationSec <= 43200));
+    }
+
+    function isTelemetryMonotonic(prev, next) {
+      return (!('tabSwitches' in prev) || !('tabSwitches' in next) || next.tabSwitches >= prev.tabSwitches)
+        && (!('focusLosses' in prev) || !('focusLosses' in next) || next.focusLosses >= prev.focusLosses)
+        && (!('pasteAttempts' in prev) || !('pasteAttempts' in next) || next.pasteAttempts >= prev.pasteAttempts)
+        && (!('fullscreenExits' in prev) || !('fullscreenExits' in next) || next.fullscreenExits >= prev.fullscreenExits)
+        && (!('pageReloads' in prev) || !('pageReloads' in next) || next.pageReloads >= prev.pageReloads);
+    }
+
     function isValidInterview(data) {
       return data.keys().hasAll([
           'jobId', 'companyId', 'applicationId', 'candidateFirstName',
@@ -183,7 +204,7 @@ service cloud.firestore {
           'jobId', 'companyId', 'applicationId', 'candidateFirstName',
           'jobTitle', 'companyName', 'accessMode', 'status',
           'questions', 'answers', 'securityTelemetry', 'aiReport',
-          'startedAt', 'submittedAt', 'createdAt', 'updatedAt'
+          'scheduledAtTs', 'startedAt', 'submittedAt', 'createdAt', 'updatedAt'
         ])
         && isValidId(data.jobId)
         && isValidId(data.companyId)
@@ -195,8 +216,9 @@ service cloud.firestore {
         && data.status in ['pending', 'in_progress', 'submitted', 'evaluated']
         && data.questions is list && data.questions.size() >= 1 && data.questions.size() <= 10
         && data.answers is list && data.answers.size() <= 10
-        && data.securityTelemetry is map
+        && isValidTelemetryMap(data.securityTelemetry)
         && (!('aiReport' in data) || data.aiReport == null || data.aiReport is map)
+        && (!('scheduledAtTs' in data) || data.scheduledAtTs == null || data.scheduledAtTs is timestamp)
         && (!('startedAt' in data) || data.startedAt == null || data.startedAt is timestamp)
         && (!('submittedAt' in data) || data.submittedAt == null || data.submittedAt is timestamp)
         && data.createdAt is timestamp
@@ -288,6 +310,8 @@ service cloud.firestore {
         && incoming().status == 'active'
         && incoming().onboardingCompleted == true
         && incoming().verificationStatus in ['domain_verified', 'website_verified', 'pending_review']
+        && (request.auth.token.email is string && incoming().email == request.auth.token.email)
+        && (isAdmin() || !isFreeEmail(request.auth.token.email) || incoming().verificationStatus == 'pending_review')
         && isValidString(incoming().companyWebsite, 4, 200)
         && isValidString(incoming().country, 2, 80)
         && isValidString(incoming().industry, 2, 80)
@@ -480,6 +504,15 @@ service cloud.firestore {
         && (
           (existing().status in ['pending', 'in_progress']
             && incoming().status in ['in_progress', 'submitted']
+            && (!('scheduledAtTs' in existing()) || existing().scheduledAtTs == null || request.time >= existing().scheduledAtTs)
+            && (!('startedAt' in incoming()) || incoming().startedAt == null || (
+              ('startedAt' in existing()) && existing().startedAt != null
+                ? incoming().startedAt == existing().startedAt
+                : incoming().startedAt == request.time
+            ))
+            && (incoming().status != 'submitted' || incoming().submittedAt == request.time)
+            && isTelemetryMonotonic(existing().securityTelemetry, incoming().securityTelemetry)
+            && (!('scheduledAtIso' in existing().securityTelemetry) || incoming().securityTelemetry.scheduledAtIso == existing().securityTelemetry.scheduledAtIso)
             && exists(/databases/$(database)/documents/jobs/$(existing().jobId))
             && get(/databases/$(database)/documents/jobs/$(existing().jobId)).data.status in ['published', 'mock_interview', 'final_interview']
             && incoming().diff(existing()).affectedKeys().hasOnly([

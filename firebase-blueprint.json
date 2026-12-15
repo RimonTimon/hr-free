@@ -124,6 +124,9 @@
         "answers": { "type": "array" },
         "securityTelemetry": { "type": "object" },
         "aiReport": { "type": "object" },
+        "scheduledAtTs": { "type": "string", "format": "date-time" },
+        "startedAt": { "type": "string", "format": "date-time" },
+        "submittedAt": { "type": "string", "format": "date-time" },
         "createdAt": { "type": "string", "format": "date-time" },
         "updatedAt": { "type": "string", "format": "date-time" }
       },

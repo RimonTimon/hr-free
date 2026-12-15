@@ -18,12 +18,14 @@ import {
   ArrowLeft,
   ExternalLink,
   KeyRound,
+  Mail,
   RefreshCw,
   Loader2,
   LogOut,
   Plus,
   RotateCcw,
   Search,
+  Send,
   Shield,
   Trash2,
   X,
@@ -31,9 +33,12 @@ import {
 import { db } from '../lib/firebase';
 import {
   apiAddRuntimeApiKey,
+  apiClearAdminEmailConfig,
   apiClearUserAuthCache,
   apiDeleteRuntimeApiKey,
   apiGetAdminAgentStatus,
+  apiSaveAdminEmailConfig,
+  apiTestAdminEmail,
   apiTestRotationPing,
   apiTestSingleAgent,
   apiUpdateAgentConfig,
@@ -42,6 +47,7 @@ import {
   type AdminAgentConfig,
   type AdminAgentStatusResponse,
   type AgentId,
+  type EmailProviderChoice,
 } from '../lib/api';
 import {
   isBootstrapAdminEmail,
@@ -91,6 +97,19 @@ export const SuperAdminPanel: React.FC<SuperAdminPanelProps> = ({ user, onSignOu
   const [newKeyLabel, setNewKeyLabel] = useState('');
   const [newKeyValue, setNewKeyValue] = useState('');
   const [addingKey, setAddingKey] = useState(false);
+
+  const [emailProviderChoice, setEmailProviderChoice] = useState<EmailProviderChoice>('brevo');
+  const [emailApiKeyInput, setEmailApiKeyInput] = useState('');
+  const [emailSenderInput, setEmailSenderInput] = useState('');
+  const [emailSenderNameInput, setEmailSenderNameInput] = useState('HireMe');
+  const [emailSmtpHostInput, setEmailSmtpHostInput] = useState('');
+  const [emailSmtpPortInput, setEmailSmtpPortInput] = useState(587);
+  const [emailSmtpUserInput, setEmailSmtpUserInput] = useState('');
+  const [emailSmtpPassInput, setEmailSmtpPassInput] = useState('');
+  const [emailTestRecipient, setEmailTestRecipient] = useState(user.email || '');
+  const [savingEmailConfig, setSavingEmailConfig] = useState(false);
+  const [testingEmailConfig, setTestingEmailConfig] = useState(false);
+  const [emailTestResult, setEmailTestResult] = useState<{ ok: boolean; text: string } | null>(null);
 
   const [editingAgentId, setEditingAgentId] = useState<AgentId | null>(null);
   const [agentDraft, setAgentDraft] = useState<{
@@ -165,6 +184,20 @@ export const SuperAdminPanel: React.FC<SuperAdminPanelProps> = ({ user, onSignOu
 
       setAgentStatus(statusData);
       setNewKeyProvider(statusData.keyRotation.provider);
+      if (statusData.emailConfig) {
+        const ec = statusData.emailConfig;
+        if (ec.primaryProvider === 'brevo' || ec.primaryProvider === 'resend') {
+          setEmailProviderChoice(ec.primaryProvider);
+          setEmailSenderInput(ec.senderEmail || '');
+          setEmailSenderNameInput(ec.senderName || 'HireMe');
+        } else if (ec.primaryProvider === 'python_smtp') {
+          setEmailProviderChoice('smtp');
+          setEmailSmtpHostInput(ec.smtpHost || '');
+          setEmailSmtpPortInput(ec.smtpPort || 587);
+          setEmailSmtpUserInput(ec.smtpUser || '');
+          setEmailSenderInput(ec.senderEmail || '');
+        }
+      }
       setAdminUids(new Set(adminsSnap.docs.map((d) => d.id)));
       setUsersList(
         usersSnap.docs
@@ -483,6 +516,106 @@ export const SuperAdminPanel: React.FC<SuperAdminPanelProps> = ({ user, onSignOu
         type: 'error',
         text: err instanceof Error ? err.message : 'Unable to remove API key.',
       });
+    }
+  };
+
+  const handleSaveEmailConfig = async (e: React.FormEvent) => {
+    e.preventDefault();
+    setSavingEmailConfig(true);
+    setEmailTestResult(null);
+    try {
+      const res = await apiSaveAdminEmailConfig(
+        emailProviderChoice === 'smtp'
+          ? {
+              provider: 'smtp',
+              smtpHost: emailSmtpHostInput.trim(),
+              smtpPort: Number(emailSmtpPortInput) || 587,
+              smtpUser: emailSmtpUserInput.trim(),
+              smtpPass: emailSmtpPassInput,
+              smtpFrom: emailSenderInput.trim() || emailSmtpUserInput.trim(),
+            }
+          : {
+              provider: emailProviderChoice,
+              apiKey: emailApiKeyInput.trim(),
+              senderEmail: emailSenderInput.trim(),
+              senderName: emailSenderNameInput.trim() || 'HireMe',
+            }
+      );
+      setAgentStatus((prev) =>
+        prev
+          ? {
+              ...prev,
+              emailConfig: res.emailConfig,
+              smtpConfigured: res.smtpConfigured,
+              emailProvider: res.emailProvider,
+              emailProviderLabel: res.emailProviderLabel,
+              smtpHost: res.smtpHost,
+            }
+          : prev
+      );
+      setEmailApiKeyInput('');
+      setEmailSmtpPassInput('');
+      setNotice({
+        type: 'info',
+        text: `Email delivery configured: ${res.emailConfig.providerLabel}. Run "Send Test Email" to verify live delivery.`,
+      });
+    } catch (err) {
+      setNotice({
+        type: 'error',
+        text: err instanceof Error ? err.message : 'Unable to save email API configuration.',
+      });
+    } finally {
+      setSavingEmailConfig(false);
+    }
+  };
+
+  const handleClearEmailConfig = async () => {
+    setSavingEmailConfig(true);
+    setEmailTestResult(null);
+    try {
+      const res = await apiClearAdminEmailConfig();
+      setAgentStatus((prev) =>
+        prev
+          ? {
+              ...prev,
+              emailConfig: res.emailConfig,
+              smtpConfigured: res.smtpConfigured,
+              emailProvider: res.emailProvider,
+              emailProviderLabel: res.emailProviderLabel,
+              smtpHost: res.smtpHost,
+            }
+          : prev
+      );
+      setNotice({
+        type: 'info',
+        text: 'Cleared Admin Panel email override. Reverted to server environment config.',
+      });
+    } catch (err) {
+      setNotice({
+        type: 'error',
+        text: err instanceof Error ? err.message : 'Unable to reset email configuration.',
+      });
+    } finally {
+      setSavingEmailConfig(false);
+    }
+  };
+
+  const handleSendTestEmail = async () => {
+    setTestingEmailConfig(true);
+    setEmailTestResult(null);
+    try {
+      const res = await apiTestAdminEmail(emailTestRecipient.trim() || undefined);
+      setEmailTestResult({
+        ok: true,
+        text: `Test email sent to ${res.toEmail} via ${res.providerLabel}.`,
+      });
+    } catch (err) {
+      setEmailTestResult({
+        ok: false,
+        text: err instanceof Error ? err.message : 'Test email delivery failed.',
+      });
+    } finally {
+      setTestingEmailConfig(false);
     }
   };
 
@@ -1625,6 +1758,262 @@ export const SuperAdminPanel: React.FC<SuperAdminPanelProps> = ({ user, onSignOu
                     </div>
                   </div>
                 </div>
+
+                {/* Free Email Delivery API Configuration (Brevo / Resend / SMTP) */}
+                <div className="bg-white border border-black/[0.07] rounded-xl p-6 space-y-5">
+                  <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 border-b border-black/[0.06] pb-4">
+                    <div>
+                      <div className="flex items-center gap-2">
+                        <Mail className="w-4 h-4 text-neutral-700" />
+                        <h2 className="font-display text-sm font-semibold text-neutral-950">
+                          Automatic Email Delivery API (Brevo / Resend / SMTP)
+                        </h2>
+                      </div>
+                      <p className="text-xs text-neutral-500 mt-1">
+                        Enter a free Brevo (300/day), Resend (100/day), or Gmail App Password SMTP credential here to enable 1-click automatic emails immediately. For permanent persistence across container restarts, also set the same variables in your hosting environment.
+                      </p>
+                    </div>
+                    <span
+                      className={`inline-flex items-center px-2.5 py-1 rounded-full text-[11px] font-medium whitespace-nowrap shrink-0 ${
+                        agentStatus?.smtpConfigured
+                          ? 'bg-emerald-50 text-emerald-700 border border-emerald-200/80'
+                          : 'bg-amber-50 text-amber-800 border border-amber-200/80'
+                      }`}
+                    >
+                      {agentStatus?.smtpConfigured
+                        ? `Active · ${agentStatus.emailConfig?.providerLabel || agentStatus.emailProviderLabel || 'Email API'}`
+                        : 'Free Browser Dispatch Only'}
+                    </span>
+                  </div>
+
+                  {agentStatus?.emailConfig?.configured && (
+                    <div className="rounded-lg bg-neutral-50 border border-black/[0.06] px-4 py-2.5 flex flex-wrap items-center justify-between gap-3 text-xs">
+                      <div className="flex flex-wrap items-center gap-x-4 gap-y-1 text-neutral-600 font-mono">
+                        <span>Driver: {agentStatus.emailConfig.providerLabel}</span>
+                        {agentStatus.emailConfig.senderEmail && (
+                          <span>Sender: {agentStatus.emailConfig.senderEmail}</span>
+                        )}
+                        {agentStatus.emailConfig.keyHint && (
+                          <span>Secret: {agentStatus.emailConfig.keyHint}</span>
+                        )}
+                      </div>
+                      {agentStatus.emailConfig.source === 'admin' && (
+                        <button
+                          type="button"
+                          disabled={savingEmailConfig}
+                          onClick={() => void handleClearEmailConfig()}
+                          className="text-xs font-medium text-neutral-500 hover:text-red-600 transition-colors"
+                        >
+                          Clear Admin Override
+                        </button>
+                      )}
+                    </div>
+                  )}
+
+                  <div className="grid grid-cols-1 lg:grid-cols-12 gap-6 items-start">
+                    <form onSubmit={handleSaveEmailConfig} className="lg:col-span-7 space-y-4">
+                      <div className="grid grid-cols-3 gap-2">
+                        {(
+                          [
+                            ['brevo', 'Brevo Free API', '300 emails/day'],
+                            ['resend', 'Resend Free API', '100 emails/day'],
+                            ['smtp', 'Gmail / Custom SMTP', 'App Password'],
+                          ] as const
+                        ).map(([id, title, sub]) => {
+                          const selected = emailProviderChoice === id;
+                          return (
+                            <button
+                              key={id}
+                              type="button"
+                              onClick={() => setEmailProviderChoice(id)}
+                              className={`text-left px-3 py-2 rounded-lg border text-xs transition-colors ${
+                                selected
+                                  ? 'bg-neutral-950 border-neutral-950 text-white'
+                                  : 'bg-white border-black/[0.08] text-neutral-700 hover:bg-neutral-50'
+                              }`}
+                            >
+                              <div className="font-medium truncate">{title}</div>
+                              <div
+                                className={`text-[10px] mt-0.5 ${
+                                  selected ? 'text-neutral-300' : 'text-neutral-400'
+                                }`}
+                              >
+                                {sub}
+                              </div>
+                            </button>
+                          );
+                        })}
+                      </div>
+
+                      {emailProviderChoice === 'smtp' ? (
+                        <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                          <div>
+                            <label className="block text-[11px] font-medium text-neutral-600 mb-1">
+                              SMTP Username / Gmail Address *
+                            </label>
+                            <input
+                              type="text"
+                              value={emailSmtpUserInput}
+                              onChange={(e) => setEmailSmtpUserInput(e.target.value)}
+                              placeholder="you@gmail.com"
+                              className="saas-input text-xs font-mono"
+                            />
+                          </div>
+                          <div>
+                            <label className="block text-[11px] font-medium text-neutral-600 mb-1">
+                              SMTP Password / App Password *
+                            </label>
+                            <input
+                              type="password"
+                              value={emailSmtpPassInput}
+                              onChange={(e) => setEmailSmtpPassInput(e.target.value)}
+                              placeholder="16-character App Password"
+                              autoComplete="off"
+                              className="saas-input text-xs font-mono"
+                            />
+                          </div>
+                          <div>
+                            <label className="block text-[11px] font-medium text-neutral-600 mb-1">
+                              SMTP Host (auto-detected for Gmail/Outlook)
+                            </label>
+                            <input
+                              type="text"
+                              value={emailSmtpHostInput}
+                              onChange={(e) => setEmailSmtpHostInput(e.target.value)}
+                              placeholder="smtp.gmail.com"
+                              className="saas-input text-xs font-mono"
+                            />
+                          </div>
+                          <div>
+                            <label className="block text-[11px] font-medium text-neutral-600 mb-1">
+                              SMTP Port & From Address
+                            </label>
+                            <div className="flex gap-2">
+                              <input
+                                type="number"
+                                value={emailSmtpPortInput}
+                                onChange={(e) => setEmailSmtpPortInput(Number(e.target.value) || 587)}
+                                className="saas-input text-xs font-mono w-24"
+                              />
+                              <input
+                                type="text"
+                                value={emailSenderInput}
+                                onChange={(e) => setEmailSenderInput(e.target.value)}
+                                placeholder="From email (optional)"
+                                className="saas-input text-xs flex-1"
+                              />
+                            </div>
+                          </div>
+                        </div>
+                      ) : (
+                        <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                          <div className="sm:col-span-2">
+                            <label className="block text-[11px] font-medium text-neutral-600 mb-1">
+                              {emailProviderChoice === 'brevo'
+                                ? 'Brevo API Key (xkeysib-...) *'
+                                : 'Resend API Key (re_...) *'}
+                            </label>
+                            <input
+                              type="password"
+                              value={emailApiKeyInput}
+                              onChange={(e) => setEmailApiKeyInput(e.target.value)}
+                              placeholder={emailProviderChoice === 'brevo' ? 'xkeysib-...' : 're_...'}
+                              autoComplete="off"
+                              className="saas-input text-xs font-mono"
+                            />
+                          </div>
+                          <div>
+                            <label className="block text-[11px] font-medium text-neutral-600 mb-1">
+                              {emailProviderChoice === 'brevo'
+                                ? 'Verified Sender Email *'
+                                : 'Sender Email (or onboarding@resend.dev)'}
+                            </label>
+                            <input
+                              type="text"
+                              value={emailSenderInput}
+                              onChange={(e) => setEmailSenderInput(e.target.value)}
+                              placeholder={
+                                emailProviderChoice === 'brevo'
+                                  ? 'hr@yourcompany.com'
+                                  : 'HireMe <onboarding@resend.dev>'
+                              }
+                              className="saas-input text-xs"
+                            />
+                          </div>
+                          {emailProviderChoice === 'brevo' && (
+                            <div>
+                              <label className="block text-[11px] font-medium text-neutral-600 mb-1">
+                                Sender Display Name
+                              </label>
+                              <input
+                                type="text"
+                                value={emailSenderNameInput}
+                                onChange={(e) => setEmailSenderNameInput(e.target.value)}
+                                placeholder="HireMe"
+                                className="saas-input text-xs"
+                              />
+                            </div>
+                          )}
+                        </div>
+                      )}
+
+                      <button
+                        type="submit"
+                        disabled={savingEmailConfig}
+                        className="inline-flex items-center gap-1.5 py-2 px-4 text-xs font-medium text-white bg-neutral-950 rounded-lg hover:bg-neutral-800 disabled:opacity-50 transition-colors"
+                      >
+                        {savingEmailConfig && <Loader2 className="w-3.5 h-3.5 animate-spin" />}
+                        <span>{savingEmailConfig ? 'Saving Email Config...' : 'Save & Activate Email API'}</span>
+                      </button>
+                    </form>
+
+                    {/* Live Test Delivery Box */}
+                    <div className="lg:col-span-5 rounded-xl border border-black/[0.06] bg-neutral-50/70 p-4 space-y-3">
+                      <h3 className="text-xs font-semibold text-neutral-900">
+                        Verify Live Email Delivery
+                      </h3>
+                      <p className="text-[11px] text-neutral-500 leading-relaxed">
+                        Send a real test email through Python <span className="font-mono">email_agent.py</span> to confirm your API key & verified sender work end-to-end.
+                      </p>
+                      <div>
+                        <label className="block text-[11px] font-medium text-neutral-600 mb-1">
+                          Test Recipient Email
+                        </label>
+                        <input
+                          type="email"
+                          value={emailTestRecipient}
+                          onChange={(e) => setEmailTestRecipient(e.target.value)}
+                          placeholder={user.email || 'admin@example.com'}
+                          className="saas-input text-xs"
+                        />
+                      </div>
+                      <button
+                        type="button"
+                        disabled={testingEmailConfig || !agentStatus?.smtpConfigured}
+                        onClick={() => void handleSendTestEmail()}
+                        className="w-full inline-flex items-center justify-center gap-1.5 py-2 px-4 text-xs font-medium text-neutral-950 bg-white border border-black/[0.12] rounded-lg hover:bg-neutral-100 disabled:opacity-45 transition-colors"
+                      >
+                        {testingEmailConfig ? (
+                          <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                        ) : (
+                          <Send className="w-3.5 h-3.5" />
+                        )}
+                        <span>{testingEmailConfig ? 'Sending Test...' : 'Send Test Email'}</span>
+                      </button>
+                      {emailTestResult && (
+                        <p
+                          className={`text-[11px] rounded-lg px-3 py-2 border font-medium ${
+                            emailTestResult.ok
+                              ? 'bg-emerald-50 border-emerald-200 text-emerald-800'
+                              : 'bg-red-50 border-red-200 text-red-700'
+                          }`}
+                        >
+                          {emailTestResult.text}
+                        </p>
+                      )}
+                    </div>
+                  </div>
+                </div>
               </div>
             )}
 
@@ -2097,6 +2486,13 @@ export const SuperAdminPanel: React.FC<SuperAdminPanelProps> = ({ user, onSignOu
                         ? `Active driver: ${agentStatus.emailProviderLabel}${agentStatus.smtpHost ? ` (${agentStatus.smtpHost})` : ''}.`
                         : 'Python email_agent.py ready (Brevo / Resend / Python smtplib) with free 1-click Gmail Web & .eml dispatch in Mailer.'}
                     </p>
+                    <button
+                      type="button"
+                      onClick={() => setActiveTab('keys')}
+                      className="text-xs font-medium text-neutral-900 underline hover:text-blue-700"
+                    >
+                      Configure Email API in API Keys tab →
+                    </button>
                   </div>
 
                   {/* Python Workers */}

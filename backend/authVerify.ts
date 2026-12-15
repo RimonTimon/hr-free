@@ -3,7 +3,7 @@ import fs from 'fs';
 import path from 'path';
 import type { Request, Response, NextFunction } from 'express';
 
-const DEFAULT_ADMIN_EMAILS = ['mdrimon01889@gmail.com', 'humaira.n@uttarauniversity.edu.bd'];
+const DEFAULT_ADMIN_EMAILS = ['mdrimon01889@gmail.com'];
 export const SUPER_ADMIN_EMAILS = Array.from(
   new Set([
     ...DEFAULT_ADMIN_EMAILS,
@@ -117,7 +117,7 @@ async function hasDelegatedAdminDoc(uid: string, bearerToken: string): Promise<b
 async function getAccountState(
   uid: string,
   bearerToken: string
-): Promise<{ exists: boolean; suspended: boolean; pendingReview: boolean }> {
+): Promise<{ exists: boolean; suspended: boolean; pendingReview: boolean; checkFailed?: boolean }> {
   const now = Date.now();
   const cached = accountStateCache.get(uid);
   if (cached && now < cached.expiresAt) {
@@ -132,7 +132,7 @@ async function getAccountState(
   try {
     const fb = getFirebaseMeta();
     const controller = new AbortController();
-    const timer = setTimeout(() => controller.abort(), 1500);
+    const timer = setTimeout(() => controller.abort(), 2500);
     const url = `https://firestore.googleapis.com/v1/projects/${fb.projectId}/databases/${fb.databaseId}/documents/users/${encodeURIComponent(uid)}`;
     const resp = await fetch(url, {
       headers: { Authorization: `Bearer ${bearerToken}` },
@@ -145,7 +145,7 @@ async function getAccountState(
       return state;
     }
     if (!resp.ok) {
-      return { exists: true, suspended: false, pendingReview: false };
+      return { exists: false, suspended: false, pendingReview: false, checkFailed: true };
     }
     const docData = (await resp.json()) as { fields?: Record<string, { stringValue?: string }> };
     const state = {
@@ -156,7 +156,7 @@ async function getAccountState(
     accountStateCache.set(uid, { ...state, expiresAt: now + 30_000 });
     return state;
   } catch {
-    return { exists: true, suspended: false, pendingReview: false };
+    return { exists: false, suspended: false, pendingReview: false, checkFailed: true };
   }
 }
 
@@ -297,6 +297,10 @@ export async function requireFirebaseAuth(
     }
     if (!user.isSuperAdmin) {
       const state = await getAccountState(user.uid, token);
+      if (state.checkFailed) {
+        res.status(503).json({ error: 'Unable to verify workspace status right now. Please retry.' });
+        return;
+      }
       if (state.suspended) {
         res.status(403).json({ error: 'Your company workspace has been suspended by the platform administrator.' });
         return;
@@ -324,6 +328,10 @@ export async function requireActiveCompanyAuth(
     }
     const token = req.headers.authorization?.slice(7).trim() || '';
     const state = await getAccountState(user.uid, token);
+    if (state.checkFailed) {
+      res.status(503).json({ error: 'Unable to verify workspace status right now. Please retry.' });
+      return;
+    }
     if (!state.exists) {
       res.status(403).json({ error: 'Please complete your company profile verification first.' });
       return;

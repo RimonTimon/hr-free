@@ -80,48 +80,89 @@ def fallback_generate_questions(payload: dict[str, Any]) -> dict[str, Any]:
     responsibilities = [str(r).strip() for r in (payload.get("responsibilities", []) or []) if str(r).strip()]
     required_skills = [str(s).strip() for s in (payload.get("requiredSkills", []) or []) if str(s).strip()]
     count = max(3, min(8, int(payload.get("questionCount", 4) or 4)))
+    language = str(payload.get("language", "en")).strip().lower()
 
     skills_top = required_skills[:3] or [job_title]
     resp_top = responsibilities[:2]
 
-    bank = [
-        {
-            "id": "q-1",
-            "category": "Technical Core",
-            "question": f"For the {job_title} role, walk through a real project where you used {', '.join(skills_top[:2])}. What architecture choices and trade-offs did you make?",
-            "rubric": f"Look for hands-on depth in {', '.join(skills_top[:2])}, concrete design decisions, and measurable outcomes.",
-            "timeLimitSec": 180,
-        },
-        {
-            "id": "q-2",
-            "category": "Role Scenario",
-            "question": (
-                f"One key responsibility here is: \"{resp_top[0]}\". How would you approach this in your first 30 days, and what failure modes would you guard against?"
-                if resp_top
-                else f"Imagine a production issue affects reliability in a {job_title} system you own. How do you diagnose, mitigate, and prevent recurrence?"
-            ),
-            "rubric": "Assesses structured problem solving, debugging discipline, and alignment with role responsibilities.",
-            "timeLimitSec": 180,
-        },
-        {
-            "id": "q-3",
-            "category": "Skill Deep-Dive",
-            "question": f"How do you ensure code quality, security, and performance when working with {skills_top[-1]} in a team environment?",
-            "rubric": f"Checks practical mastery of {skills_top[-1]}, testing/validation habits, and security awareness.",
-            "timeLimitSec": 180,
-        },
-        {
-            "id": "q-4",
-            "category": "Collaboration",
-            "question": (
-                f"Considering \"{resp_top[1]}\", tell me about a time you balanced tight deadlines with quality or disagreed on a technical decision."
-                if len(resp_top) > 1
-                else "Tell me about a time you had to learn an unfamiliar tool quickly or resolve conflicting stakeholder requirements under deadline."
-            ),
-            "rubric": "Evaluates communication clarity, ownership, and pragmatic collaboration.",
-            "timeLimitSec": 150,
-        },
-    ]
+    if language == "bn":
+        bank = [
+            {
+                "id": "q-1",
+                "category": "Technical Core",
+                "question": f"{job_title} পদের জন্য আপনার বাস্তব কোনো প্রজেক্টের অভিজ্ঞতা বলুন যেখানে আপনি {', '.join(skills_top[:2])} ব্যবহার করেছেন। কী ধরনের ডিজাইন বা ট্রেড-অফ সিদ্ধান্ত নিয়েছিলেন?",
+                "rubric": f"{', '.join(skills_top[:2])}-এ বাস্তব কাজের অভিজ্ঞতা ও সিদ্ধান্ত নেওয়ার দক্ষতা যাচাই করুন।",
+                "timeLimitSec": 180,
+            },
+            {
+                "id": "q-2",
+                "category": "Role Scenario",
+                "question": (
+                    f"এই পদের একটি প্রধান দায়িত্ব হলো: \"{resp_top[0]}\"। প্রথম ৩০ দিনে আপনি কীভাবে কাজটি শুরু করবেন এবং কী কী ঝুঁকি এড়িয়ে চলবেন?"
+                    if resp_top
+                    else f"ধরুন আপনার পরিচালিত {job_title} সিস্টেমে হঠাৎ প্রোডাকশন সমস্যা দেখা দিয়েছে। আপনি কীভাবে সমস্যাটি শনাক্ত, সমাধান এবং ভবিষ্যতে প্রতিরোধ করবেন?"
+                ),
+                "rubric": "সমস্যা সমাধানের ধাপ, ডিবাগিং এবং দায়িত্বের সাথে সামঞ্জস্য যাচাই করুন।",
+                "timeLimitSec": 180,
+            },
+            {
+                "id": "q-3",
+                "category": "Skill Deep-Dive",
+                "question": f"টিমের সাথে কাজ করার সময় {skills_top[-1]} ব্যবহার করে আপনি কীভাবে কাজের মান, সিকিউরিটি ও পারফরম্যান্স নিশ্চিত করেন?",
+                "rubric": f"{skills_top[-1]} বিষয়ে গভীর জ্ঞান, টেস্টিং ও সিকিউরিটি সচেতনতা যাচাই করুন।",
+                "timeLimitSec": 180,
+            },
+            {
+                "id": "q-4",
+                "category": "Collaboration",
+                "question": (
+                    f"\"{resp_top[1]}\" দায়িত্বের প্রেক্ষিতে, কম সময়ের ডেডলাইনের মধ্যে মান বজায় রাখা বা টিমে মতপার্থক্য সমাধান করার একটি অভিজ্ঞতা শেয়ার করুন।"
+                    if len(resp_top) > 1
+                    else "এমন একটি পরিস্থিতির কথা বলুন যখন আপনাকে দ্রুত নতুন কোনো টুল শিখতে হয়েছিল বা সময়ের চাপে কাজ শেষ করতে হয়েছিল।"
+                ),
+                "rubric": "যোগাযোগ দক্ষতা, দায়িত্ববোধ এবং টিমওয়ার্ক মূল্যায়ন করুন।",
+                "timeLimitSec": 150,
+            },
+        ]
+    else:
+        bank = [
+            {
+                "id": "q-1",
+                "category": "Technical Core",
+                "question": f"For the {job_title} role, walk through a real project where you used {', '.join(skills_top[:2])}. What architecture choices and trade-offs did you make?",
+                "rubric": f"Look for hands-on depth in {', '.join(skills_top[:2])}, concrete design decisions, and measurable outcomes.",
+                "timeLimitSec": 180,
+            },
+            {
+                "id": "q-2",
+                "category": "Role Scenario",
+                "question": (
+                    f"One key responsibility here is: \"{resp_top[0]}\". How would you approach this in your first 30 days, and what failure modes would you guard against?"
+                    if resp_top
+                    else f"Imagine a production issue affects reliability in a {job_title} system you own. How do you diagnose, mitigate, and prevent recurrence?"
+                ),
+                "rubric": "Assesses structured problem solving, debugging discipline, and alignment with role responsibilities.",
+                "timeLimitSec": 180,
+            },
+            {
+                "id": "q-3",
+                "category": "Skill Deep-Dive",
+                "question": f"How do you ensure code quality, security, and performance when working with {skills_top[-1]} in a team environment?",
+                "rubric": f"Checks practical mastery of {skills_top[-1]}, testing/validation habits, and security awareness.",
+                "timeLimitSec": 180,
+            },
+            {
+                "id": "q-4",
+                "category": "Collaboration",
+                "question": (
+                    f"Considering \"{resp_top[1]}\", tell me about a time you balanced tight deadlines with quality or disagreed on a technical decision."
+                    if len(resp_top) > 1
+                    else "Tell me about a time you had to learn an unfamiliar tool quickly or resolve conflicting stakeholder requirements under deadline."
+                ),
+                "rubric": "Evaluates communication clarity, ownership, and pragmatic collaboration.",
+                "timeLimitSec": 150,
+            },
+        ]
     return {
         "agent": "mock_interview_agent",
         "questions": bank[:count],
@@ -135,6 +176,7 @@ def generate_followup_question(payload: dict[str, Any]) -> dict[str, Any]:
     candidate_answer = str(payload.get("candidateAnswer", "")).strip()
     next_planned = payload.get("nextPlannedQuestion") or {}
     turn_index = int(payload.get("turnIndex", 1) or 1)
+    language = str(payload.get("language", "en")).strip().lower()
 
     ans_lower = candidate_answer.lower()
     mentioned_skills = [s for s in required_skills if s.lower() in ans_lower]
@@ -144,22 +186,32 @@ def generate_followup_question(payload: dict[str, Any]) -> dict[str, Any]:
     if turn_index in (1, 3) and candidate_answer:
         if len(candidate_answer) < 120:
             target = unmentioned_skills[0] if unmentioned_skills else (required_skills[0] if required_skills else job_title)
+            q_text = (
+                f"আপনার বাস্তব কাজের অভিজ্ঞতা থেকে একটি সুনির্দিষ্ট উদাহরণ দেবেন—বিশেষ করে আপনি কীভাবে {target} ব্যবহার করেছেন বা জটিল কোনো এজ-কেস সমাধান করেছেন?"
+                if language == "bn"
+                else f"Could you share a concrete example from your own work—specifically how you applied {target} or handled an edge case in practice?"
+            )
             return {
                 "agent": "mock_interview_agent",
                 "isFollowUp": True,
                 "category": "Follow-up",
-                "question": f"Could you share a concrete example from your own work—specifically how you applied {target} or handled an edge case in practice?",
+                "question": q_text,
                 "rubric": f"Verify authentic hands-on depth in {target} beyond surface-level definitions.",
                 "timeLimitSec": 150,
             }
         if mentioned_skills:
             focus_skill = mentioned_skills[0]
             resp_hint = responsibilities[0] if responsibilities else f"delivering reliable {job_title} work"
+            q_text = (
+                f"আপনি উত্তরে {focus_skill} উল্লেখ করেছেন। {focus_skill} নিয়ে কাজ করার সময় সবচেয়ে কঠিন সমস্যা বা বাগ কী ছিল এবং তা কীভাবে {resp_hint} কাজে সাহায্য করবে?"
+                if language == "bn"
+                else f"You mentioned {focus_skill} in your answer. What was the trickiest bottleneck or bug you faced with {focus_skill}, and how does that prepare you for {resp_hint}?"
+            )
             return {
                 "agent": "mock_interview_agent",
                 "isFollowUp": True,
                 "category": "Follow-up",
-                "question": f"You mentioned {focus_skill} in your answer. What was the trickiest bottleneck or bug you faced with {focus_skill}, and how does that prepare you for {resp_hint}?",
+                "question": q_text,
                 "rubric": f"Probe real debugging/architecture experience with {focus_skill} tied to role responsibilities.",
                 "timeLimitSec": 150,
             }
@@ -176,11 +228,16 @@ def generate_followup_question(payload: dict[str, Any]) -> dict[str, Any]:
         }
 
     target_skill = unmentioned_skills[0] if unmentioned_skills else (required_skills[0] if required_skills else job_title)
+    wrap_text = (
+        f"শেষ করার আগে জানতে চাই—{job_title} হিসেবে প্রথম ৬০ দিনে {target_skill} ব্যবহার করে আপনি নিজের সাফল্য কীভাবে পরিমাপ করবেন?"
+        if language == "bn"
+        else f"Before we wrap up, how would you measure success in your first 60 days as {job_title} using {target_skill}?"
+    )
     return {
         "agent": "mock_interview_agent",
         "isFollowUp": True,
         "category": "Follow-up",
-        "question": f"Before we wrap up, how would you measure success in your first 60 days as {job_title} using {target_skill}?",
+        "question": wrap_text,
         "rubric": "Assesses role ownership, metrics mindset, and practical readiness.",
         "timeLimitSec": 150,
     }

@@ -427,7 +427,7 @@ def _parse_required_experience(experience_level: str) -> tuple[float, float]:
 
     if any(k in text for k in ("principal", "staff", "lead", "architect", "director")):
         return 6.0, 15.0
-    if "senior" in text or "sr" in text:
+    if "senior" in text or re.search(r"\bsr\.?\b", text):
         return 4.0, 10.0
     if "mid" in text or "intermediate" in text:
         return 2.0, 5.0

@@ -91,6 +91,7 @@ export interface FinalInterviewTemplateParams {
   interviewTime: string;
   meetingLink?: string;
   customMessage?: string;
+  hadMockInterview?: boolean;
 }
 
 export function renderFinalInterviewTemplate(
@@ -103,13 +104,17 @@ export function renderFinalInterviewTemplate(
   const time = cleanSingleLine(params.interviewTime || 'To be confirmed', 60) || 'To be confirmed';
   const linkOrVenue = cleanSingleLine(params.meetingLink || '', 300);
   const note = cleanMultiline(params.customMessage || '', 1200);
+  const hadMockInterview = params.hadMockInterview !== false;
 
   const subject = cleanSingleLine(`Final Interview Invitation — ${role} | ${company}`, 200);
+  const introText = hadMockInterview
+    ? `Thank you for your time and strong performance during the mock interview stage for the ${role} position at ${company}.`
+    : `Thank you for your application and strong qualifications for the ${role} position at ${company}.`;
 
   const textLines: string[] = [
     `Dear ${fullName},`,
     '',
-    `Thank you for your time and strong performance during the mock interview stage for the ${role} position at ${company}.`,
+    introText,
     '',
     'We are pleased to inform you that you have been selected for the Final Interview.',
     '',
@@ -145,9 +150,13 @@ export function renderFinalInterviewTemplate(
     ? `<div style="margin:18px 0;padding:12px 14px;background-color:#f9fafb;border-left:3px solid #111827;border-radius:4px;"><div style="font-size:12px;font-weight:700;text-transform:uppercase;color:#404040;margin-bottom:4px;">Additional Note</div><div style="white-space:pre-wrap;">${escapeHtml(note)}</div></div>`
     : '';
 
+  const introHtml = hadMockInterview
+    ? `Thank you for your time and strong performance during the mock interview stage for the <strong>${escapeHtml(role)}</strong> position at <strong>${escapeHtml(company)}</strong>.`
+    : `Thank you for your application and strong qualifications for the <strong>${escapeHtml(role)}</strong> position at <strong>${escapeHtml(company)}</strong>.`;
+
   const htmlInner = `
     <p style="margin:0 0 14px;">Dear <strong>${escapeHtml(fullName)}</strong>,</p>
-    <p style="margin:0 0 14px;">Thank you for your time and strong performance during the mock interview stage for the <strong>${escapeHtml(role)}</strong> position at <strong>${escapeHtml(company)}</strong>.</p>
+    <p style="margin:0 0 14px;">${introHtml}</p>
     <p style="margin:0 0 18px;">We are pleased to inform you that you have been selected for the <strong>Final Interview</strong>.</p>
     <div style="margin:18px 0;padding:16px 18px;background-color:#fafafa;border:1px solid #e5e5e5;border-radius:8px;">
       <div style="font-size:12px;font-weight:700;letter-spacing:0.05em;text-transform:uppercase;color:#525252;margin-bottom:10px;">Final Interview Details</div>
@@ -290,6 +299,7 @@ export interface MockNotSelectedTemplateParams {
   companyName: string;
   jobTitle: string;
   customMessage?: string;
+  hadMockInterview?: boolean;
 }
 
 export function renderMockNotSelectedTemplate(
@@ -299,13 +309,17 @@ export function renderMockNotSelectedTemplate(
   const company = cleanSingleLine(params.companyName || 'Our Company', 100) || 'Our Company';
   const role = cleanSingleLine(params.jobTitle || 'Open Position', 120) || 'Open Position';
   const note = cleanMultiline(params.customMessage || '', 1200);
+  const hadMockInterview = params.hadMockInterview !== false;
 
   const subject = cleanSingleLine(`Update on Your Application — ${role} | ${company}`, 200);
+  const openingText = hadMockInterview
+    ? `Thank you for taking the time to complete the mock interview for the ${role} position at ${company}. We truly appreciate your effort and interest in joining our team.`
+    : `Thank you for applying for the ${role} position at ${company}. We truly appreciate your time and interest in joining our team.`;
 
   const textLines: string[] = [
     `Dear ${fullName},`,
     '',
-    `Thank you for taking the time to complete the mock interview for the ${role} position at ${company}. We truly appreciate your effort and interest in joining our team.`,
+    openingText,
     '',
     'After careful review, we regret to inform you that we will not be moving forward with your application to the final interview stage for this role. This was a difficult decision given the strong group of candidates we evaluated.',
     '',
@@ -329,9 +343,13 @@ export function renderMockNotSelectedTemplate(
     ? `<p style="margin:0 0 14px;white-space:pre-wrap;color:#374151;">${escapeHtml(note)}</p>`
     : '';
 
+  const openingHtml = hadMockInterview
+    ? `Thank you for taking the time to complete the mock interview for the <strong>${escapeHtml(role)}</strong> position at <strong>${escapeHtml(company)}</strong>. We truly appreciate your effort and interest in joining our team.`
+    : `Thank you for applying for the <strong>${escapeHtml(role)}</strong> position at <strong>${escapeHtml(company)}</strong>. We truly appreciate your time and interest in joining our team.`;
+
   const htmlInner = `
     <p style="margin:0 0 14px;">Dear <strong>${escapeHtml(fullName)}</strong>,</p>
-    <p style="margin:0 0 14px;">Thank you for taking the time to complete the mock interview for the <strong>${escapeHtml(role)}</strong> position at <strong>${escapeHtml(company)}</strong>. We truly appreciate your effort and interest in joining our team.</p>
+    <p style="margin:0 0 14px;">${openingHtml}</p>
     <p style="margin:0 0 14px;">After careful review, we regret to inform you that we will not be moving forward with your application to the final interview stage for this role. This was a difficult decision given the strong group of candidates we evaluated.</p>
     <p style="margin:0 0 14px;">We would be happy to keep your profile in mind for future opportunities that match your background.</p>
     ${noteHtml}

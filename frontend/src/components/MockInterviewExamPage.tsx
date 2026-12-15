@@ -107,6 +107,7 @@ export const MockInterviewExamPage: React.FC<MockInterviewExamPageProps> = ({
         setTelemetry((prev) => ({
           ...prev,
           scheduledAtIso: data.securityTelemetry?.scheduledAtIso ?? null,
+          language: data.securityTelemetry?.language || 'en',
           requiredSkills: data.securityTelemetry?.requiredSkills || [],
           responsibilities: data.securityTelemetry?.responsibilities || [],
         }));
@@ -391,6 +392,7 @@ export const MockInterviewExamPage: React.FC<MockInterviewExamPageProps> = ({
         candidateAnswer: cleanAnswer,
         nextPlannedQuestion: nextPlanned,
         turnIndex: nextAnswersList.length,
+        language: telemetry.language || session.securityTelemetry?.language || 'en',
       });
 
       const usedPlanned = !followup.isFollowUp && Boolean(nextPlanned);
@@ -466,6 +468,10 @@ export const MockInterviewExamPage: React.FC<MockInterviewExamPageProps> = ({
     const totalDurationSec = Math.max(1, Math.round((Date.now() - examStartEpochRef.current) / 1000));
     const finalTelemetry: SecurityTelemetry = {
       ...telemetry,
+      scheduledAtIso: session.securityTelemetry?.scheduledAtIso ?? telemetry.scheduledAtIso ?? null,
+      language: session.securityTelemetry?.language || telemetry.language || 'en',
+      requiredSkills: session.securityTelemetry?.requiredSkills || telemetry.requiredSkills || [],
+      responsibilities: session.securityTelemetry?.responsibilities || telemetry.responsibilities || [],
       totalDurationSec,
     };
 

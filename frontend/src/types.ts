@@ -108,6 +108,7 @@ export interface SecurityTelemetry {
   totalDurationSec: number;
   userAgentSummary?: string;
   scheduledAtIso?: string | null;
+  language?: LanguageCode;
   requiredSkills?: string[];
   responsibilities?: string[];
 }
@@ -144,6 +145,7 @@ export interface MockInterviewSession {
   answers: InterviewAnswer[];
   securityTelemetry: SecurityTelemetry;
   aiReport?: InterviewAIReport | null;
+  scheduledAtTs?: Timestamp | null;
   startedAt?: Timestamp | null;
   submittedAt?: Timestamp | null;
   createdAt: Timestamp;
@@ -197,7 +199,7 @@ export interface SystemSettings {
   updatedAt: Timestamp;
 }
 
-const DEFAULT_ADMIN_EMAILS = ['mdrimon01889@gmail.com', 'humaira.n@uttarauniversity.edu.bd'];
+const DEFAULT_ADMIN_EMAILS = ['mdrimon01889@gmail.com'];
 export const SUPER_ADMIN_EMAILS = Array.from(
   new Set([
     ...DEFAULT_ADMIN_EMAILS,

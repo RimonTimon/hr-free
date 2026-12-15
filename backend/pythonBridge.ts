@@ -1,5 +1,6 @@
 import { spawn } from 'child_process';
 import path from 'path';
+import { emailConfigManager } from './emailConfig.ts';
 
 const ALLOWED_ACTIONS = new Set([
   'health',
@@ -66,10 +67,15 @@ export async function runPythonAgent<T = Record<string, unknown>>(
 
   const scriptPath = path.resolve(import.meta.dirname, 'python_agents', 'runner.py');
   const agentKey = mapActionToAgent(action);
+  const childEnv =
+    action === 'email_health' || action === 'send_emails'
+      ? { ...process.env, ...emailConfigManager.getEffectiveEmailEnv() }
+      : process.env;
 
   return new Promise<T>((resolve, reject) => {
     const child = spawn('python3', [scriptPath, action], {
       cwd: import.meta.dirname,
+      env: childEnv,
       shell: false,
       stdio: ['pipe', 'pipe', 'pipe'],
     });

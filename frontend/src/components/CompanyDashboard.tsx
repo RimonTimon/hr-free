@@ -443,7 +443,7 @@ export const CompanyDashboard: React.FC<CompanyDashboardProps> = ({
           query(
             collection(db, 'jobs', jobId, 'applications'),
             where('companyId', '==', user.uid),
-            limit(250)
+            limit(500)
           )
         );
         const list = snap.docs
@@ -536,12 +536,54 @@ export const CompanyDashboard: React.FC<CompanyDashboardProps> = ({
   }, [applications, searchQuery, statusFilter, appSearchIndex]);
 
   const rankedForMailer = useMemo(() => {
-    return [...applications]
-      .filter((a) => a.status !== 'rejected')
+    const stageWeight = (status: CandidateApplication['status']) => {
+      if (status === 'invited_main') return 4;
+      if (status === 'interview_sent') return 3;
+      if (status === 'shortlisted') return 2;
+      if (status === 'submitted') return 1;
+      return 0;
+    };
+
+    const dedupedByEmail = new Map<string, CandidateApplication>();
+    for (const app of applications) {
+      if (app.status === 'rejected') continue;
+      const key = (app.email || '').trim().toLowerCase() || app.id;
+      const existing = dedupedByEmail.get(key);
+      if (!existing) {
+        dedupedByEmail.set(key, app);
+        continue;
+      }
+      const existingWeight = stageWeight(existing.status);
+      const nextWeight = stageWeight(app.status);
+      if (
+        nextWeight > existingWeight ||
+        (nextWeight === existingWeight && app.mockScore > existing.mockScore) ||
+        (nextWeight === existingWeight &&
+          app.mockScore === existing.mockScore &&
+          app.aiScore > existing.aiScore)
+      ) {
+        dedupedByEmail.set(key, app);
+      }
+    }
+
+    const eligible = Array.from(dedupedByEmail.values());
+    const qualifiedOnly = eligible.filter((a) =>
+      ['shortlisted', 'interview_sent', 'invited_main'].includes(a.status)
+    );
+    const pool = qualifiedOnly.length > 0 ? qualifiedOnly : eligible;
+
+    return pool
       .sort((a, b) => {
-        const scoreA = a.mockScore > 0 ? a.aiScore * 0.5 + a.mockScore * 0.5 : a.aiScore;
-        const scoreB = b.mockScore > 0 ? b.aiScore * 0.5 + b.mockScore * 0.5 : b.aiScore;
-        return scoreB - scoreA;
+        const hasMockA = a.mockScore > 0;
+        const hasMockB = b.mockScore > 0;
+        if (hasMockA !== hasMockB) {
+          return hasMockA ? -1 : 1;
+        }
+        const scoreA = hasMockA ? Math.round(a.aiScore * 0.4 + a.mockScore * 0.6) : a.aiScore;
+        const scoreB = hasMockB ? Math.round(b.aiScore * 0.4 + b.mockScore * 0.6) : b.aiScore;
+        if (scoreB !== scoreA) return scoreB - scoreA;
+        if (b.mockScore !== a.mockScore) return b.mockScore - a.mockScore;
+        return b.aiScore - a.aiScore;
       })
       .slice(0, Math.max(1, topN));
   }, [applications, topN]);
@@ -1306,6 +1348,7 @@ export const CompanyDashboard: React.FC<CompanyDashboardProps> = ({
     try {
       const scheduledIso = session.securityTelemetry?.scheduledAtIso;
       const inviteRes = await apiSendMockInvites({
+        jobId: session.jobId,
         companyName: session.companyName,
         jobTitle: session.jobTitle,
         scheduledAtText: scheduledIso ? new Date(scheduledIso).toLocaleString() : '',
@@ -1352,6 +1395,7 @@ export const CompanyDashboard: React.FC<CompanyDashboardProps> = ({
       if (recipients.length === 0) return;
       const firstScheduled = pendingMockInviteSessions[0]?.securityTelemetry?.scheduledAtIso;
       const inviteRes = await apiSendMockInvites({
+        jobId: selectedJob.id,
         companyName: selectedJob.companyName,
         jobTitle: selectedJob.title,
         scheduledAtText: firstScheduled ? new Date(firstScheduled).toLocaleString() : '',
@@ -1395,6 +1439,7 @@ export const CompanyDashboard: React.FC<CompanyDashboardProps> = ({
       });
 
       const scheduledAtIso = resolveScheduledIso();
+      const scheduledAtTs = scheduledAtIso ? Timestamp.fromDate(new Date(scheduledAtIso)) : null;
       const interviewId = generateSafeId('int');
       const batch = writeBatch(db);
 
@@ -1417,6 +1462,7 @@ export const CompanyDashboard: React.FC<CompanyDashboardProps> = ({
         status: 'pending',
         questions: generated.questions,
         answers: [],
+        scheduledAtTs,
         securityTelemetry: {
           tabSwitches: 0,
           focusLosses: 0,
@@ -1425,6 +1471,7 @@ export const CompanyDashboard: React.FC<CompanyDashboardProps> = ({
           pageReloads: 0,
           totalDurationSec: 0,
           scheduledAtIso,
+          language: selectedJob.language,
           requiredSkills: selectedJob.requiredSkills.slice(0, 15),
           responsibilities: selectedJob.responsibilities.slice(0, 12),
         },
@@ -1444,6 +1491,7 @@ export const CompanyDashboard: React.FC<CompanyDashboardProps> = ({
       await batch.commit();
 
       const inviteRes = await apiSendMockInvites({
+        jobId: selectedJob.id,
         companyName: selectedJob.companyName,
         jobTitle: selectedJob.title,
         scheduledAtText: scheduledAtIso ? new Date(scheduledAtIso).toLocaleString() : '',
@@ -1500,6 +1548,7 @@ export const CompanyDashboard: React.FC<CompanyDashboardProps> = ({
       });
 
       const scheduledAtIso = resolveScheduledIso();
+      const scheduledAtTs = scheduledAtIso ? Timestamp.fromDate(new Date(scheduledAtIso)) : null;
       const batch = writeBatch(db);
       const recipients: Array<{ id: string; fullName: string; email: string; interviewUrl: string }> = [];
 
@@ -1511,7 +1560,20 @@ export const CompanyDashboard: React.FC<CompanyDashboardProps> = ({
         });
       }
 
-      const targetBatch = shortlistedPendingMock.slice(0, mockCap);
+      const seenEmails = new Set<string>(
+        applications
+          .filter((a) => Boolean(a.interviewId) && a.email)
+          .map((a) => a.email.trim().toLowerCase())
+      );
+      const targetBatch: CandidateApplication[] = [];
+      for (const app of shortlistedPendingMock) {
+        const normEmail = (app.email || '').trim().toLowerCase();
+        if (normEmail && seenEmails.has(normEmail)) continue;
+        if (normEmail) seenEmails.add(normEmail);
+        targetBatch.push(app);
+        if (targetBatch.length >= mockCap) break;
+      }
+
       for (const app of targetBatch) {
         const interviewId = generateSafeId('int');
         batch.set(doc(db, 'interviews', interviewId), {
@@ -1528,6 +1590,7 @@ export const CompanyDashboard: React.FC<CompanyDashboardProps> = ({
           status: 'pending',
           questions: generated.questions,
           answers: [],
+          scheduledAtTs,
           securityTelemetry: {
             tabSwitches: 0,
             focusLosses: 0,
@@ -1536,6 +1599,7 @@ export const CompanyDashboard: React.FC<CompanyDashboardProps> = ({
             pageReloads: 0,
             totalDurationSec: 0,
             scheduledAtIso,
+            language: selectedJob.language,
             requiredSkills: selectedJob.requiredSkills.slice(0, 15),
             responsibilities: selectedJob.responsibilities.slice(0, 12),
           },
@@ -1563,6 +1627,7 @@ export const CompanyDashboard: React.FC<CompanyDashboardProps> = ({
       await batch.commit();
 
       const inviteRes = await apiSendMockInvites({
+        jobId: selectedJob.id,
         companyName: selectedJob.companyName,
         jobTitle: selectedJob.title,
         scheduledAtText: scheduledAtIso ? new Date(scheduledAtIso).toLocaleString() : '',
@@ -1590,6 +1655,7 @@ export const CompanyDashboard: React.FC<CompanyDashboardProps> = ({
     setBannerMsg(null);
     try {
       const { report } = await apiEvaluateInterview({
+        jobId: session.jobId,
         jobTitle: session.jobTitle,
         questions: session.questions as unknown as Array<Record<string, unknown>>,
         answers: session.answers as unknown as Array<Record<string, unknown>>,
@@ -1634,14 +1700,23 @@ export const CompanyDashboard: React.FC<CompanyDashboardProps> = ({
     setBannerMsg(null);
     try {
       const res = await apiSendCandidateFeedback({
+        jobId: selectedJob.id,
         companyName: selectedJob.companyName,
         jobTitle: selectedJob.title,
         customMessage: feedbackCustomMessage,
-        recipients: activeNotSelectedRecipients.slice(0, 50).map((c) => ({
-          id: c.id,
-          fullName: c.fullName,
-          email: c.email,
-        })),
+        hadMockInterview: notSelectedScope === 'mock_completed',
+        recipients: activeNotSelectedRecipients.slice(0, 50).map((c) => {
+          const linked = c.interviewId ? interviewById.get(c.interviewId) : undefined;
+          const completedMock =
+            c.mockScore > 0 ||
+            Boolean(linked && (linked.status === 'submitted' || linked.status === 'evaluated'));
+          return {
+            id: c.id,
+            fullName: c.fullName,
+            email: c.email,
+            hadMockInterview: completedMock,
+          };
+        }),
       });
       setFeedbackResults(res.results);
 
@@ -1659,7 +1734,7 @@ export const CompanyDashboard: React.FC<CompanyDashboardProps> = ({
 
       showBanner(
         res.smtpConfigured
-          ? `Sent polite post-mock update emails to ${res.dispatchedCount} candidate(s) via ${res.emailProviderLabel || 'Email Agent'}.`
+          ? `Sent polite update emails to ${res.dispatchedCount} candidate(s) via ${res.emailProviderLabel || 'Email Agent'}.`
           : `Prepared ${res.dispatchedCount} polite update email(s). Send for free with Gmail Web, .eml download, or Open Mail below.`
       );
     } catch (err) {
@@ -1683,23 +1758,35 @@ export const CompanyDashboard: React.FC<CompanyDashboardProps> = ({
     setDispatchingEmails(true);
     setBannerMsg(null);
     try {
+      const recipientPayloads = activeMailerRecipients.map((c) => {
+        const linked = c.interviewId ? interviewById.get(c.interviewId) : undefined;
+        const completedMock =
+          c.mockScore > 0 ||
+          Boolean(linked && (linked.status === 'submitted' || linked.status === 'evaluated'));
+        return {
+          id: c.id,
+          fullName: c.fullName,
+          email: c.email,
+          hadMockInterview: completedMock,
+        };
+      });
       const res = await apiSendTopInvites({
+        jobId: selectedJob.id,
         companyName: selectedJob.companyName,
         jobTitle: selectedJob.title,
         interviewDate,
         interviewTime,
         meetingLink,
         customMessage,
-        recipients: activeMailerRecipients.map((c) => ({
-          id: c.id,
-          fullName: c.fullName,
-          email: c.email,
-        })),
+        hadMockInterview: recipientPayloads.some((r) => r.hadMockInterview),
+        recipients: recipientPayloads,
       });
 
       setLastDispatchResults(res.results);
 
       const batch = writeBatch(db);
+      const nextJobStatus =
+        selectedJob.status === 'mock_interview' ? 'final_interview' : selectedJob.status;
       if (selectedJob.status === 'mock_interview') {
         batch.update(doc(db, 'jobs', selectedJob.id), {
           status: 'final_interview',
@@ -1731,8 +1818,11 @@ export const CompanyDashboard: React.FC<CompanyDashboardProps> = ({
 
       await Promise.all([loadWorkspaceData(), loadApplicationsForJob(selectedJob.id)]);
 
-      if (autoCloseAfterTopN && res.dispatchedCount > 0 && canCompleteHiring(selectedJob.status)) {
-        await handleCompleteHiringProcess(selectedJob, { silentTabSwitch: true });
+      if (autoCloseAfterTopN && res.dispatchedCount > 0 && canCompleteHiring(nextJobStatus)) {
+        await handleCompleteHiringProcess(
+          { ...selectedJob, status: nextJobStatus },
+          { silentTabSwitch: true }
+        );
         showBanner(
           res.smtpConfigured
             ? `Sent ${res.dispatchedCount} final interview invite(s) via ${res.emailProviderLabel || 'Email Agent'}, closed "${selectedJob.title}", saved permanent history, and scheduled ${platformRetentionHours}h CV purge.`
@@ -1741,7 +1831,7 @@ export const CompanyDashboard: React.FC<CompanyDashboardProps> = ({
       } else {
         showBanner(
           res.smtpConfigured
-            ? `Sent ${res.dispatchedCount} final interview invitation email(s) via ${res.emailProviderLabel || 'Email Agent'}. You can now send polite updates to non-selected mock candidates or complete hiring.`
+            ? `Sent ${res.dispatchedCount} final interview invitation email(s) via ${res.emailProviderLabel || 'Email Agent'}. You can now send polite updates to non-selected candidates or complete hiring.`
             : `Prepared ${res.dispatchedCount} final interview invitation(s). Send via Gmail Web, .eml, or Open Mail below, then send polite updates or complete hiring.`
         );
       }
@@ -1763,13 +1853,13 @@ export const CompanyDashboard: React.FC<CompanyDashboardProps> = ({
     }
     try {
       const [appSnap, intSnap] = await Promise.all([
-        getDocs(query(collection(db, 'jobs', job.id, 'applications'), where('companyId', '==', user.uid), limit(250))),
+        getDocs(query(collection(db, 'jobs', job.id, 'applications'), where('companyId', '==', user.uid), limit(500))),
         getDocs(
           query(
             collection(db, 'interviews'),
             where('companyId', '==', user.uid),
             where('jobId', '==', job.id),
-            limit(250)
+            limit(500)
           )
         ),
       ]);
@@ -3062,9 +3152,20 @@ export const CompanyDashboard: React.FC<CompanyDashboardProps> = ({
                               {selectedJob.title}
                             </h2>
                             <div className="mt-1 flex flex-wrap items-center gap-2.5 text-xs text-neutral-500">
-                              <span className="font-mono tabular-nums">
+                              <span
+                                className={`font-mono tabular-nums ${
+                                  applications.length >= platformMaxAppsPerJob
+                                    ? 'text-amber-700 font-semibold'
+                                    : ''
+                                }`}
+                              >
                                 {applications.length} / {platformMaxAppsPerJob} CVs
                               </span>
+                              {applications.length >= platformMaxAppsPerJob && (
+                                <span className="text-[11px] font-medium text-amber-700 bg-amber-50 border border-amber-200/80 px-2 py-0.5 rounded">
+                                  Limit reached — close intake or raise cap in Super Admin
+                                </span>
+                              )}
                               <span aria-hidden="true">·</span>
                               <span className="truncate">Skills: {selectedJob.requiredSkills.slice(0, 5).join(', ')}</span>
                               <span aria-hidden="true">·</span>

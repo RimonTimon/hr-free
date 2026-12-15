@@ -242,6 +242,7 @@ function isValidAgentId(id: unknown): id is AgentId {
 class MultiProviderAIRouter {
   private slots: KeySlotInternal[] = [];
   private customKeys: CustomKeyStored[] = [];
+  private disabledSlotIds: Set<string> = new Set();
   private agentOverrides: Partial<Record<AgentId, AgentOverrideStored>> = {};
   private agentStats: Partial<Record<AgentId, AgentRuntimeStats>> = {};
   private strategy: RotationStrategy = 'round_robin';
@@ -262,6 +263,7 @@ class MultiProviderAIRouter {
       if (fs.existsSync(cfgPath)) {
         const saved = JSON.parse(fs.readFileSync(cfgPath, 'utf8')) as {
           customKeys?: CustomKeyStored[];
+          disabledSlotIds?: string[];
           agentOverrides?: Partial<Record<AgentId, AgentOverrideStored>>;
         };
         if (Array.isArray(saved.customKeys)) {
@@ -272,6 +274,11 @@ class MultiProviderAIRouter {
               isValidProvider(k.provider) &&
               typeof k.apiKey === 'string' &&
               k.apiKey.trim().length >= 8
+          );
+        }
+        if (Array.isArray(saved.disabledSlotIds)) {
+          this.disabledSlotIds = new Set(
+            saved.disabledSlotIds.filter((id) => typeof id === 'string' && id.trim().length > 0)
           );
         }
         if (saved.agentOverrides && typeof saved.agentOverrides === 'object') {
@@ -358,9 +365,10 @@ class MultiProviderAIRouter {
           customBaseUrl: this.customBaseUrl,
           strategy: this.strategy,
           customKeys: this.customKeys,
+          disabledSlotIds: Array.from(this.disabledSlotIds),
           agentOverrides: this.agentOverrides,
         }),
-        'utf8'
+        { encoding: 'utf8', mode: 0o600 }
       );
     } catch {
       // Non-fatal on read-only FS
@@ -388,7 +396,7 @@ class MultiProviderAIRouter {
           errorCount: prev?.errorCount ?? 0,
           cooldownUntil: prev?.cooldownUntil ?? 0,
           lastUsedAt: prev?.lastUsedAt ?? null,
-          enabled: prev?.enabled ?? true,
+          enabled: prev ? prev.enabled : !this.disabledSlotIds.has(slotId),
         });
       });
     });
@@ -406,7 +414,7 @@ class MultiProviderAIRouter {
         errorCount: prev?.errorCount ?? 0,
         cooldownUntil: prev?.cooldownUntil ?? 0,
         lastUsedAt: prev?.lastUsedAt ?? null,
-        enabled: prev?.enabled ?? true,
+        enabled: prev ? prev.enabled : !this.disabledSlotIds.has(ck.slotId),
       });
     });
 
@@ -628,6 +636,12 @@ class MultiProviderAIRouter {
     );
     if (!enabled && otherEnabled.length === 0) return false;
     slot.enabled = enabled;
+    if (enabled) {
+      this.disabledSlotIds.delete(slotId);
+    } else {
+      this.disabledSlotIds.add(slotId);
+    }
+    this.persistRuntimeConfig();
     return true;
   }
 
