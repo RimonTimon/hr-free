@@ -26,6 +26,8 @@ export interface VerifiedFirebaseUser {
   uid: string;
   email: string;
   emailVerified: boolean;
+  tokenEmailVerified: boolean;
+  signInProvider: string;
   name?: string;
   isSuperAdmin: boolean;
   isModerator: boolean;
@@ -306,15 +308,16 @@ export async function verifyFirebaseIdToken(idToken: string): Promise<VerifiedFi
 
   const email = (payload.email || '').toLowerCase();
   const signInProvider = payload.firebase?.sign_in_provider || '';
-  const emailVerified =
-    Boolean(payload.email_verified) ||
-    (signInProvider === 'google.com' && /^[^@]+@gmail\.com$/.test(email));
-  const isBootstrapOwner = emailVerified && SUPER_ADMIN_EMAILS.includes(email);
+  const tokenEmailVerified = Boolean(payload.email_verified);
+  const emailVerified = tokenEmailVerified || signInProvider === 'google.com';
+  const isBootstrapOwner = tokenEmailVerified && SUPER_ADMIN_EMAILS.includes(email);
 
   return {
     uid: payload.sub,
     email,
     emailVerified,
+    tokenEmailVerified,
+    signInProvider,
     name: payload.name,
     isSuperAdmin: isBootstrapOwner,
     isModerator: false,
@@ -340,7 +343,11 @@ export async function requireFirebaseAuth(
       return;
     }
     if (!user.isSuperAdmin) {
-      const delegatedRole = await getDelegatedStaffRole(user.uid, user.email, token);
+      const delegatedRole = await getDelegatedStaffRole(
+        user.uid,
+        user.tokenEmailVerified ? user.email : '',
+        token
+      );
       if (delegatedRole === 'admin') {
         user.isSuperAdmin = true;
         user.staffRole = 'admin';

@@ -34,6 +34,7 @@ export async function apiVerifyCompanyOnboarding(payload: {
   industry: string;
   recruiterRole: string;
   linkedInUrl?: string;
+  contactEmail?: string;
   websiteConfirm?: string;
   turnstileToken?: string;
 }) {

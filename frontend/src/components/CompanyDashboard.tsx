@@ -43,7 +43,7 @@ import {
   ArrowRight,
   CheckCircle2,
 } from 'lucide-react';
-import { db, generateSafeId, isUserEmailEffectivelyVerified } from '../lib/firebase';
+import { db, generateSafeId, getEffectiveUserEmail, isUserEmailEffectivelyVerified } from '../lib/firebase';
 import {
   apiEvaluateInterview,
   apiGenerateInterview,
@@ -314,7 +314,7 @@ export const CompanyDashboard: React.FC<CompanyDashboardProps> = ({
 
   const isSuperAdmin =
     isUserEmailEffectivelyVerified(user) &&
-    (Boolean(staffRole) || isBootstrapAdminEmail(user.email));
+    (Boolean(staffRole) || isBootstrapAdminEmail(getEffectiveUserEmail(user)));
   const isPendingReview = !isSuperAdmin && profile?.verificationStatus === 'pending_review';
 
   useEffect(() => {
@@ -2138,7 +2138,7 @@ export const CompanyDashboard: React.FC<CompanyDashboardProps> = ({
         <div className="p-3 border-t border-black/[0.06] space-y-2.5">
           <div className="px-1 min-w-0">
             <p className="text-xs font-medium text-neutral-900 truncate">{profile?.companyName || companyNameInput}</p>
-            <p className="text-[11px] text-neutral-500 truncate">{user.email}</p>
+            <p className="text-[11px] text-neutral-500 truncate">{getEffectiveUserEmail(user) || profile?.email}</p>
           </div>
           <button
             type="button"

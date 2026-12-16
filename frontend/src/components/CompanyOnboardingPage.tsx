@@ -2,7 +2,7 @@ import React, { useEffect, useRef, useState } from 'react';
 import type { User } from 'firebase/auth';
 import { doc, getDoc, serverTimestamp, setDoc, updateDoc } from 'firebase/firestore';
 import { Building2, CheckCircle2, Globe, Loader2, LogOut, ShieldCheck } from 'lucide-react';
-import { db } from '../lib/firebase';
+import { db, getEffectiveUserEmail } from '../lib/firebase';
 import { apiVerifyCompanyOnboarding } from '../lib/api';
 import type { UserProfile } from '../types';
 
@@ -78,6 +78,10 @@ export const CompanyOnboardingPage: React.FC<CompanyOnboardingPageProps> = ({
   const turnstileSiteKey = ((import.meta.env.VITE_TURNSTILE_SITE_KEY as string | undefined) || '').trim();
   const turnstileRef = useRef<HTMLDivElement | null>(null);
 
+  const detectedEmail = getEffectiveUserEmail(user);
+  const [contactEmail, setContactEmail] = useState(
+    existingProfile?.email || detectedEmail
+  );
   const [companyName, setCompanyName] = useState(
     existingProfile?.companyName || ''
   );
@@ -161,6 +165,12 @@ export const CompanyOnboardingPage: React.FC<CompanyOnboardingPageProps> = ({
       return;
     }
 
+    const resolvedAccountEmail = (detectedEmail || contactEmail).trim().slice(0, 140);
+    if (!resolvedAccountEmail || !resolvedAccountEmail.includes('@')) {
+      setErrorMsg('Please enter a valid company or Gmail contact address.');
+      return;
+    }
+
     setSubmitting(true);
     try {
       const result = await apiVerifyCompanyOnboarding({
@@ -171,6 +181,7 @@ export const CompanyOnboardingPage: React.FC<CompanyOnboardingPageProps> = ({
         industry,
         recruiterRole: recruiterRole.trim(),
         linkedInUrl: linkedInUrl.trim(),
+        contactEmail: resolvedAccountEmail,
         websiteConfirm,
         turnstileToken,
       });
@@ -195,7 +206,7 @@ export const CompanyOnboardingPage: React.FC<CompanyOnboardingPageProps> = ({
         await setDoc(userRef, {
           uid: user.uid,
           displayName,
-          email: (user.email || '').slice(0, 140),
+          email: resolvedAccountEmail,
           companyName: result.normalized.companyName,
           companyWebsite: result.normalized.companyWebsite,
           country: result.normalized.country,
@@ -219,7 +230,7 @@ export const CompanyOnboardingPage: React.FC<CompanyOnboardingPageProps> = ({
         onComplete({
           uid: user.uid,
           displayName,
-          email: (user.email || '').slice(0, 140),
+          email: resolvedAccountEmail,
           companyName: result.normalized.companyName,
           companyWebsite: result.normalized.companyWebsite,
           country: result.normalized.country,
@@ -263,7 +274,7 @@ export const CompanyOnboardingPage: React.FC<CompanyOnboardingPageProps> = ({
         <div className="flex items-center gap-4 text-xs shrink-0">
           <span className="hidden sm:inline-flex items-center gap-1.5 text-neutral-500">
             <CheckCircle2 className="w-3.5 h-3.5 text-emerald-600" />
-            <span>{user.email}</span>
+            <span>{detectedEmail || contactEmail || 'Google Account'}</span>
           </span>
           <button
             type="button"
@@ -423,6 +434,24 @@ export const CompanyOnboardingPage: React.FC<CompanyOnboardingPageProps> = ({
                 />
               </div>
             </div>
+
+            {!detectedEmail && (
+              <div>
+                <label className="block text-xs font-medium text-neutral-700 mb-1.5">
+                  Account / Contact Email *
+                </label>
+                <input
+                  type="email"
+                  required
+                  minLength={5}
+                  maxLength={140}
+                  value={contactEmail}
+                  onChange={(e) => setContactEmail(e.target.value)}
+                  placeholder="name@company.com or your Gmail"
+                  className="saas-input"
+                />
+              </div>
+            )}
 
             {turnstileSiteKey && (
               <div className="pt-1">

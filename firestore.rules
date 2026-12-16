@@ -31,14 +31,13 @@ service cloud.firestore {
         request.auth.token.email_verified == true ||
         ('firebase' in request.auth.token
           && 'sign_in_provider' in request.auth.token.firebase
-          && request.auth.token.firebase.sign_in_provider == 'google.com'
-          && request.auth.token.email is string
-          && request.auth.token.email.lower().matches('^[^@]+@gmail\\.com$'))
+          && request.auth.token.firebase.sign_in_provider == 'google.com')
       );
     }
 
     function isBootstrapOwner() {
-      return isVerifiedUser()
+      return isSignedIn()
+        && request.auth.token.email_verified == true
         && request.auth.token.email is string
         && request.auth.token.email.lower() == 'mdrimon01889@gmail.com';
     }
@@ -384,7 +383,13 @@ service cloud.firestore {
         && incoming().status == 'active'
         && incoming().onboardingCompleted == true
         && incoming().verificationStatus in ['domain_verified', 'website_verified', 'pending_review']
-        && (request.auth.token.email is string && incoming().email.lower() == request.auth.token.email.lower())
+        && (
+          (request.auth.token.email is string && incoming().email.lower() == request.auth.token.email.lower())
+          || (!('email' in request.auth.token)
+              && 'firebase' in request.auth.token
+              && request.auth.token.firebase.sign_in_provider == 'google.com'
+              && isValidString(incoming().email, 5, 140))
+        )
         && (isAdmin() || incoming().verificationStatus == 'pending_review')
         && (!('companyWebsite' in incoming()) || isValidString(incoming().companyWebsite, 0, 200))
         && isValidString(incoming().country, 2, 80)
@@ -433,6 +438,8 @@ service cloud.firestore {
         && (
           isAdmin() ||
           (request.auth.uid == userId
+            && request.auth.token.email_verified == true
+            && request.auth.token.email is string
             && 'inviteId' in incoming()
             && exists(/databases/$(database)/documents/role_invites/$(incoming().inviteId))
             && get(/databases/$(database)/documents/role_invites/$(incoming().inviteId)).data.email == request.auth.token.email.lower()
@@ -447,6 +454,8 @@ service cloud.firestore {
         && (
           isAdmin() ||
           (request.auth.uid == userId
+            && request.auth.token.email_verified == true
+            && request.auth.token.email is string
             && 'inviteId' in incoming()
             && exists(/databases/$(database)/documents/role_invites/$(incoming().inviteId))
             && get(/databases/$(database)/documents/role_invites/$(incoming().inviteId)).data.email == request.auth.token.email.lower()
@@ -462,7 +471,7 @@ service cloud.firestore {
     match /role_invites/{inviteId} {
       allow get: if isValidId(inviteId)
         && isVerifiedUser()
-        && (isAdmin() || existing().email == request.auth.token.email.lower());
+        && (isAdmin() || (request.auth.token.email_verified == true && request.auth.token.email is string && existing().email == request.auth.token.email.lower()));
       allow list: if isAdmin();
       allow create: if isValidId(inviteId)
         && isAdmin()
@@ -479,7 +488,9 @@ service cloud.firestore {
         && incoming().updatedAt == request.time
         && (
           isAdmin() ||
-          (existing().email == request.auth.token.email.lower()
+          (request.auth.token.email_verified == true
+            && request.auth.token.email is string
+            && existing().email == request.auth.token.email.lower()
             && incoming().role == existing().role
             && incoming().grantedByUid == existing().grantedByUid
             && incoming().grantedByEmail == existing().grantedByEmail

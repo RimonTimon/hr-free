@@ -15,6 +15,7 @@ import {
 import {
   auth,
   db,
+  getEffectiveUserEmail,
   isUserEmailEffectivelyVerified,
   resolveUserStaffRole,
   sendVerificationEmail,
@@ -129,10 +130,11 @@ function AppShell() {
       ]);
       setStaffRole(resolvedRole);
 
+      const activeEmail = getEffectiveUserEmail(activeUser);
       if (snap.exists()) {
         setProfile(snap.data() as UserProfile);
-      } else if (activeUser.email) {
-        const isStaffAdmin = Boolean(resolvedRole) || isBootstrapAdminEmail(activeUser.email);
+      } else if (activeEmail) {
+        const isStaffAdmin = Boolean(resolvedRole) || isBootstrapAdminEmail(activeEmail);
         let allowSignups = true;
         if (!isStaffAdmin) {
           try {
@@ -204,6 +206,9 @@ function AppShell() {
 
   const formatVerificationError = (err: unknown): string => {
     const code = (err as { code?: string })?.code || '';
+    if (code === 'auth/missing-email') {
+      return 'Your sign-in session did not expose an email address (often caused by "Create multiple accounts for each identity provider" in Firebase Authentication). Sign out and switch to another Google account, or enable "Link accounts that use the same email" in Firebase Console.';
+    }
     if (code === 'auth/too-many-requests') {
       return 'Too many verification requests. Please wait a few minutes and check your Inbox, Spam, or Updates folder before trying again.';
     }
@@ -219,12 +224,19 @@ function AppShell() {
     async (targetUser?: User | null) => {
       const current = targetUser || user;
       if (!current || sendingVerification) return;
+      const targetEmail = getEffectiveUserEmail(current);
+      if (!targetEmail) {
+        setVerificationFeedback(
+          'No email address was returned by this login session. Enable "Link accounts that use the same email" in Firebase Console → Authentication → Settings → User account linking, then click Switch Google Account.'
+        );
+        return;
+      }
       setSendingVerification(true);
       setVerificationFeedback('');
       try {
         await sendVerificationEmail(current);
         setVerificationFeedback(
-          `Verification link sent to ${current.email || 'your email'}. Check Inbox, Spam, or Updates, open the link, then tap "I've Verified — Continue".`
+          `Verification link sent to ${targetEmail}. Check Inbox, Spam, or Updates, open the link, then tap "I've Verified — Continue".`
         );
       } catch (err) {
         setVerificationFeedback(formatVerificationError(err));
@@ -332,7 +344,7 @@ function AppShell() {
             Verify Your Email to Continue
           </h1>
           <p className="mt-2 text-sm text-neutral-600 leading-relaxed">
-            Signed in as <span className="font-medium text-neutral-900">{user?.email || 'your account'}</span>. Confirm your email once before creating or managing a workspace.
+            Signed in as <span className="font-medium text-neutral-900">{getEffectiveUserEmail(user) || 'your Google account'}</span>. Confirm your email once before creating or managing a workspace.
           </p>
         </div>
 
@@ -504,7 +516,7 @@ function AppShell() {
             <div className="flex items-center gap-4 text-xs shrink-0">
               <span className="hidden sm:inline-flex items-center gap-1.5 text-neutral-500">
                 <CheckCircle2 className="w-3.5 h-3.5 text-emerald-600" />
-                <span>{user.email}</span>
+                <span>{getEffectiveUserEmail(user) || profile.email}</span>
               </span>
               <button
                 type="button"
@@ -627,7 +639,8 @@ function AppShell() {
       <LandingPage
         user={user}
         isSuperAdmin={Boolean(
-          isUserEmailEffectivelyVerified(user) && (Boolean(staffRole) || isBootstrapAdminEmail(user?.email))
+          isUserEmailEffectivelyVerified(user) &&
+            (Boolean(staffRole) || isBootstrapAdminEmail(getEffectiveUserEmail(user)))
         )}
         staffRole={staffRole}
         authLoading={!authReady}

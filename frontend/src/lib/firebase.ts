@@ -23,6 +23,8 @@ const app = initializeApp(firebaseConfig);
 export const db = getFirestore(app, firebaseConfig.firestoreDatabaseId);
 export const auth = getAuth(app);
 export const googleProvider = new GoogleAuthProvider();
+googleProvider.addScope('email');
+googleProvider.addScope('profile');
 googleProvider.setCustomParameters({ prompt: 'select_account' });
 
 export enum OperationType {
@@ -96,12 +98,17 @@ export async function signOutUser() {
   return signOut(auth);
 }
 
+export function getEffectiveUserEmail(user: User | null | undefined): string {
+  if (!user) return '';
+  if (user.email && user.email.trim()) return user.email.trim();
+  const providerEmail = user.providerData?.find((p) => p?.email && p.email.trim())?.email;
+  return (providerEmail || '').trim();
+}
+
 export function isUserEmailEffectivelyVerified(user: User | null | undefined): boolean {
   if (!user) return false;
   if (user.emailVerified) return true;
-  const emailLower = (user.email || '').trim().toLowerCase();
-  const isGoogleProvider = user.providerData?.some((p) => p?.providerId === 'google.com');
-  return Boolean(isGoogleProvider && /^[^@]+@gmail\.com$/.test(emailLower));
+  return Boolean(user.providerData?.some((p) => p?.providerId === 'google.com'));
 }
 
 export async function sendVerificationEmail(user: User) {
@@ -127,7 +134,7 @@ export async function hashEmailKey(email: string): Promise<string> {
 
 export async function resolveUserStaffRole(user: User | null): Promise<StaffRole | null> {
   if (!user || !isUserEmailEffectivelyVerified(user)) return null;
-  const emailLower = (user.email || '').trim().toLowerCase();
+  const emailLower = getEffectiveUserEmail(user).toLowerCase();
   if (isBootstrapAdminEmail(emailLower)) {
     return 'admin';
   }

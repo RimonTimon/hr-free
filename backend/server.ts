@@ -571,9 +571,15 @@ app.post('/api/onboarding/verify-company', requireFirebaseAuth, async (req, res)
       }
     }
 
-    const emailDomain = (user.email.split('@')[1] || '').toLowerCase();
-    if (!emailDomain || BLOCKED_DISPOSABLE_OR_SHORTENER_DOMAINS.has(emailDomain)) {
+    const rawContactEmail = String(body.contactEmail || '').trim().toLowerCase();
+    const effectiveEmail = user.email || (user.signInProvider === 'google.com' ? rawContactEmail : '');
+    const emailDomain = (effectiveEmail.split('@')[1] || '').toLowerCase();
+    if (emailDomain && BLOCKED_DISPOSABLE_OR_SHORTENER_DOMAINS.has(emailDomain)) {
       res.status(403).json({ error: 'Temporary or disposable email accounts cannot register a company workspace.' });
+      return;
+    }
+    if (!effectiveEmail && user.signInProvider !== 'google.com') {
+      res.status(403).json({ error: 'A valid account email is required to register a company workspace.' });
       return;
     }
 

@@ -33,6 +33,7 @@ import {
 import {
   db,
   generateSafeId,
+  getEffectiveUserEmail,
   hashEmailKey,
   isUserEmailEffectivelyVerified,
   resolveUserStaffRole,
@@ -87,11 +88,12 @@ export const SuperAdminPanel: React.FC<SuperAdminPanelProps> = ({
   onSignOut,
   onNavigate,
 }) => {
+  const currentEmail = getEffectiveUserEmail(user);
   const [resolvedRole, setResolvedRole] = useState<StaffRole | null>(
-    initialStaffRole ?? (isUserEmailEffectivelyVerified(user) && isBootstrapAdminEmail(user.email) ? 'admin' : null)
+    initialStaffRole ?? (isUserEmailEffectivelyVerified(user) && isBootstrapAdminEmail(currentEmail) ? 'admin' : null)
   );
   const [checkingAuthRole, setCheckingAuthRole] = useState<boolean>(
-    () => !(initialStaffRole || (isUserEmailEffectivelyVerified(user) && isBootstrapAdminEmail(user.email)))
+    () => !(initialStaffRole || (isUserEmailEffectivelyVerified(user) && isBootstrapAdminEmail(currentEmail)))
   );
   const [activeTab, setActiveTab] = useState<AdminTab>('users');
   const [agentStatus, setAgentStatus] = useState<AdminAgentStatusResponse | null>(null);
@@ -150,7 +152,7 @@ export const SuperAdminPanel: React.FC<SuperAdminPanelProps> = ({
   const [emailSmtpPortInput, setEmailSmtpPortInput] = useState(587);
   const [emailSmtpUserInput, setEmailSmtpUserInput] = useState('');
   const [emailSmtpPassInput, setEmailSmtpPassInput] = useState('');
-  const [emailTestRecipient, setEmailTestRecipient] = useState(user.email || '');
+  const [emailTestRecipient, setEmailTestRecipient] = useState(currentEmail);
   const [savingEmailConfig, setSavingEmailConfig] = useState(false);
   const [testingEmailConfig, setTestingEmailConfig] = useState(false);
   const [emailTestResult, setEmailTestResult] = useState<{ ok: boolean; text: string } | null>(null);
@@ -1101,7 +1103,7 @@ export const SuperAdminPanel: React.FC<SuperAdminPanelProps> = ({
       await updateDoc(doc(db, 'role_invites', inviteId), {
         role: targetRole,
         grantedByUid: user.uid,
-        grantedByEmail: (user.email || '').toLowerCase(),
+        grantedByEmail: currentEmail.toLowerCase(),
         ...(knownUid ? { claimedUid: knownUid } : {}),
         updatedAt: serverTimestamp(),
       });
@@ -1110,7 +1112,7 @@ export const SuperAdminPanel: React.FC<SuperAdminPanelProps> = ({
         email: cleanEmail,
         role: targetRole,
         grantedByUid: user.uid,
-        grantedByEmail: (user.email || '').toLowerCase(),
+        grantedByEmail: currentEmail.toLowerCase(),
         ...(knownUid ? { claimedUid: knownUid } : {}),
         createdAt: serverTimestamp(),
         updatedAt: serverTimestamp(),
@@ -1123,7 +1125,7 @@ export const SuperAdminPanel: React.FC<SuperAdminPanelProps> = ({
         email: cleanEmail,
         role: targetRole,
         grantedBy: user.uid,
-        grantedByEmail: (user.email || '').toLowerCase(),
+        grantedByEmail: currentEmail.toLowerCase(),
         inviteId,
         grantedAt: serverTimestamp(),
       });
@@ -1448,7 +1450,7 @@ export const SuperAdminPanel: React.FC<SuperAdminPanelProps> = ({
 
         <div className="flex items-center gap-2 shrink-0">
           <span className="hidden md:inline text-xs font-mono text-neutral-400 mr-1 truncate max-w-[200px]">
-            {user.email}
+            {currentEmail}
           </span>
           <button
             type="button"
@@ -1660,7 +1662,7 @@ export const SuperAdminPanel: React.FC<SuperAdminPanelProps> = ({
                     const vStatus = u.verificationStatus;
                     const isSelf =
                       u.uid === user.uid ||
-                      (u.email || '').toLowerCase() === (user.email || '').toLowerCase();
+                      (Boolean(currentEmail) && (u.email || '').toLowerCase() === currentEmail.toLowerCase());
                     const userStaffBadge = getUserStaffBadge(u);
                     const isAdminAccount = userStaffBadge === 'admin' || isBootstrapAdminEmail(u.email);
                     const canModifyTarget = !isSelf && (isAdminUser || !isAdminAccount);
@@ -1972,7 +1974,7 @@ export const SuperAdminPanel: React.FC<SuperAdminPanelProps> = ({
 
                     {roleInvites.map((inv) => {
                       const rowBusy = busyStaffKey === inv.id;
-                      const isSelf = inv.email.toLowerCase() === (user.email || '').toLowerCase();
+                      const isSelf = Boolean(currentEmail) && inv.email.toLowerCase() === currentEmail.toLowerCase();
                       const nextRole: StaffRole = inv.role === 'admin' ? 'moderator' : 'admin';
                       const claimed = Boolean(
                         inv.claimedUid ||
@@ -2795,7 +2797,7 @@ export const SuperAdminPanel: React.FC<SuperAdminPanelProps> = ({
                           type="email"
                           value={emailTestRecipient}
                           onChange={(e) => setEmailTestRecipient(e.target.value)}
-                          placeholder={user.email || 'admin@example.com'}
+                          placeholder={currentEmail || 'admin@example.com'}
                           className="saas-input text-xs"
                         />
                       </div>

@@ -1,7 +1,7 @@
 import React, { useState } from 'react';
 import { ArrowRight, ArrowUpRight, CheckCircle2, FileText, ShieldCheck } from 'lucide-react';
 import type { User } from 'firebase/auth';
-import { isUserEmailEffectivelyVerified } from '../lib/firebase';
+import { getEffectiveUserEmail, isUserEmailEffectivelyVerified } from '../lib/firebase';
 import { isBootstrapAdminEmail, type LanguageCode, type StaffRole } from '../types';
 
 interface LandingPageProps {
@@ -183,7 +183,7 @@ export const LandingPage: React.FC<LandingPageProps> = ({
 
   const isSuperAdmin =
     isUserEmailEffectivelyVerified(user) &&
-    (Boolean(staffRole) || (isSuperAdminProp ?? isBootstrapAdminEmail(user?.email)));
+    (Boolean(staffRole) || (isSuperAdminProp ?? isBootstrapAdminEmail(getEffectiveUserEmail(user))));
   const adminBtnLabel = staffRole === 'moderator' ? 'Moderation Panel' : copyText.superAdmin;
 
   const handlePrimaryAction = async () => {
