@@ -14,9 +14,28 @@ import zipfile
 import zlib
 from typing import Any
 
-EMAIL_RE = re.compile(r"[a-zA-Z0-9._%+\-]+@[a-zA-Z0-9.\-]+\.[a-zA-Z]{2,}")
-PHONE_RE = re.compile(r"(?:\+?\d{1,3}[\s\-]?)?(?:\(?\d{2,4}\)?[\s\-]?)?\d{3,4}[\s\-]?\d{3,5}")
+EMAIL_RE = re.compile(r"[a-zA-Z0-9._%+\-]+@[a-zA-Z0-9.\-]+\.[a-zA-Z]{2,24}")
+PHONE_RE = re.compile(
+    r"(?<!\d)(?:\+\d{1,3}[\s\-.]?(?:\(?\d{2,4}\)?[\s\-.]?)\d{3,4}[\s\-.]?\d{3,5}|01[3-9]\d{8}|(?:\+?\d{1,3}[\s\-.])?\(\d{3}\)[\s\-.]?\d{3}[\s\-.]\d{4}|\d{3,4}[\-\s]\d{3,4}[\-\s]\d{3,5})(?!\d)"
+)
 EXP_RE = re.compile(r"(\d{1,2})\+?\s*(?:years?|yrs?)\s+(?:of\s+)?(?:experience|exp)?", re.IGNORECASE)
+
+IGNORED_VENDOR_EMAIL_DOMAINS = {
+    "indiantypefoundry.com",
+    "monotype.com",
+    "adobe.com",
+    "apple.com",
+    "microsoft.com",
+    "canva.com",
+    "figma.com",
+    "google.com",
+    "w3.org",
+    "purl.org",
+    "openxmlformats.org",
+    "example.com",
+    "example.org",
+    "example.net",
+}
 
 COMMON_SKILLS = [
     "Python", "JavaScript", "TypeScript", "React", "Next.js", "Node.js", "Express",
@@ -32,6 +51,25 @@ COMMON_SKILLS = [
 
 MAX_DOCX_XML_BYTES = 2 * 1024 * 1024  # 2 MB uncompressed XML limit to block Zip Bombs
 MAX_UPLOAD_BYTES = 5 * 1024 * 1024
+
+
+def _is_readable_cv_text(text: str) -> bool:
+    """Reject binary font/PDF mojibake (e.g. Latin-1 extended byte soup)."""
+    sample = re.sub(r"\s+", "", text or "")
+    if len(sample) < 12:
+        return False
+    ascii_alnum = sum(1 for ch in sample if ("a" <= ch.lower() <= "z") or ("0" <= ch <= "9"))
+    bengali = sum(1 for ch in sample if "\u0980" <= ch <= "\u09FF")
+    normal_punct = sum(1 for ch in sample if ch in ".,;:-_+/@()#&'\"!?*%$[]")
+    weird = sum(
+        1
+        for ch in sample
+        if (0x80 <= ord(ch) <= 0x02FF) or ord(ch) == 0xFFFD or ord(ch) < 32
+    )
+    readable_ratio = (ascii_alnum + bengali + normal_punct) / len(sample)
+    weird_ratio = weird / len(sample)
+    alnum_ratio = (ascii_alnum + bengali) / len(sample)
+    return readable_ratio >= 0.80 and weird_ratio <= 0.08 and alnum_ratio >= 0.45
 
 
 def _extract_docx_text(raw_bytes: bytes) -> str:
@@ -64,37 +102,85 @@ def _extract_docx_text(raw_bytes: bytes) -> str:
     return "\n".join(paragraphs)
 
 
+def _decode_pdf_literal(raw_lit: bytes) -> str:
+    s = (
+        raw_lit.replace(rb"\(", b"(")
+        .replace(rb"\)", b")")
+        .replace(rb"\\", b"\\")
+        .replace(rb"\n", b"\n")
+        .replace(rb"\r", b" ")
+        .replace(rb"\t", b" ")
+    )
+    if s.startswith(b"\xfe\xff"):
+        try:
+            return s[2:].decode("utf-16-be", errors="ignore").strip()
+        except Exception:
+            return ""
+    # Reject high-byte binary font glyph streams immediately
+    if any(b < 9 or (13 < b < 32) or b >= 127 for b in s):
+        try:
+            utf = s.decode("utf-8", errors="strict").strip()
+            return utf if _is_readable_cv_text(utf) or len(utf) <= 12 else ""
+        except Exception:
+            return ""
+    return s.decode("ascii", errors="ignore").strip()
+
+
 def _extract_pdf_text_stdlib(raw_bytes: bytes) -> str:
-    """Lightweight pure-stdlib PDF text extractor for compressed FlateDecode text streams."""
+    """Strict pure-stdlib fallback PDF text extractor.
+
+    Only inspects zlib-decompressed page content streams containing BT...ET text blocks
+    and explicitly skips embedded font programs/images and binary mojibake.
+    """
     chunks: list[str] = []
     total_chars = 0
     for m in re.finditer(rb"stream\r?\n(.*?)\r?\nendstream", raw_bytes[:MAX_UPLOAD_BYTES], re.DOTALL):
         stream_data = m.group(1)
         if len(stream_data) > 2 * 1024 * 1024:
             continue
-        decoded = stream_data
+
+        # Must decompress cleanly OR look like uncompressed PDF page operators (BT...ET)
+        decoded = b""
         try:
             decoded = zlib.decompress(stream_data)
         except Exception:
-            pass
-        # Extract literal strings inside PDF text operators (Tj / TJ)
-        for lit in re.findall(rb"\(([^()\\]*(?:\\.[^()\\]*)*)\)", decoded[:512 * 1024]):
-            s = lit.replace(rb"\(", b"(").replace(rb"\)", b")").replace(rb"\\", b"\\")
-            text = s.decode("latin1", errors="ignore").strip()
-            if len(text) >= 2 and any(ch.isalnum() for ch in text):
-                chunks.append(text)
-                total_chars += len(text) + 1
-                if total_chars >= 11000:
-                    return " ".join(chunks)
-    if chunks:
-        return " ".join(chunks)
-    ascii_chunks = re.findall(rb"[A-Za-z0-9@.,:;+\-/() \n]{6,}", raw_bytes[: 2 * 1024 * 1024])
-    return " ".join(chunk.decode("ascii", errors="ignore") for chunk in ascii_chunks[:400])
+            if b"BT" in stream_data and b"ET" in stream_data and (b"Tj" in stream_data or b"TJ" in stream_data):
+                decoded = stream_data
+            else:
+                continue
+
+        # Skip embedded OpenType/TrueType/PostScript fonts or binary payloads
+        head = decoded[:32]
+        if (
+            head.startswith((b"OTTO", b"\x00\x01\x00\x00", b"true", b"ttcf", b"%!PS", b"\x89PNG", b"\xff\xd8\xff"))
+            or b"indiantypefoundry" in decoded[:4096].lower()
+            or b"Copyright" in decoded[:1024] and b"Font" in decoded[:1024]
+        ):
+            continue
+
+        text_blocks = re.findall(rb"\bBT\b(.*?)\bET\b", decoded[:512 * 1024], re.DOTALL)
+        if not text_blocks:
+            continue
+
+        for block in text_blocks:
+            for lit in re.findall(rb"\(([^()\\]*(?:\\.[^()\\]*)*)\)", block):
+                text = _decode_pdf_literal(lit)
+                if text and any(ch.isalnum() for ch in text):
+                    chunks.append(text)
+                    total_chars += len(text) + 1
+                    if total_chars >= 11000:
+                        joined = " ".join(chunks)
+                        return joined if _is_readable_cv_text(joined) else ""
+
+    joined = " ".join(chunks).strip()
+    if len(joined) >= 30 and _is_readable_cv_text(joined):
+        return joined
+    return ""
 
 
 def _clean_text(text: str) -> str:
-    # Remove NUL and non-printable control characters except newline/tab
-    text = re.sub(r"[\x00-\x08\x0b\x0c\x0e-\x1f\x7f]", "", text)
+    # Remove NUL, replacement chars, and non-printable control characters except newline/tab
+    text = re.sub(r"[\x00-\x08\x0b\x0c\x0e-\x1f\x7f\ufffd]", "", text)
     text = text.replace("\r\n", "\n").replace("\r", "\n")
     text = re.sub(r"[ \t]+", " ", text)
     text = re.sub(r"\n{3,}", "\n\n", text)
@@ -144,6 +230,25 @@ def compress_cv_text(text: str, max_chars: int = MAX_COMPRESSED_CV_CHARS) -> str
     return f"{compact[:head_len].rstrip()}\n...\n{compact[-tail_len:].lstrip()}"
 
 
+def _pick_candidate_email(text: str) -> str:
+    for match in EMAIL_RE.finditer(text):
+        email = match.group(0).strip()
+        domain = email.split("@", 1)[1].lower()
+        if any(domain == d or domain.endswith("." + d) for d in IGNORED_VENDOR_EMAIL_DOMAINS):
+            continue
+        return email
+    return ""
+
+
+def _pick_candidate_phone(text: str) -> str:
+    for match in PHONE_RE.finditer(text):
+        raw_phone = match.group(0).strip()
+        digits = re.sub(r"\D", "", raw_phone)
+        if 10 <= len(digits) <= 15:
+            return raw_phone
+    return ""
+
+
 def parse_document(payload: dict[str, Any]) -> dict[str, Any]:
     file_name = str(payload.get("fileName", "")).strip()
     mime_type = str(payload.get("mimeType", "")).strip().lower()
@@ -153,7 +258,11 @@ def parse_document(payload: dict[str, Any]) -> dict[str, Any]:
     extracted = raw_text
     source_format = "text"
 
-    if file_base64:
+    if raw_text:
+        lower_name = file_name.lower()
+        if lower_name.endswith(".pdf") or "pdf" in mime_type:
+            source_format = "pdf_text"
+    elif file_base64:
         try:
             raw_bytes = base64.b64decode(file_base64, validate=True)[:MAX_UPLOAD_BYTES]
         except Exception:
@@ -172,9 +281,14 @@ def parse_document(payload: dict[str, Any]) -> dict[str, Any]:
         elif lower_name.endswith(".pdf") or "pdf" in mime_type:
             source_format = "pdf_needs_multimodal"
             fallback = _extract_pdf_text_stdlib(raw_bytes)
-            extracted = raw_text or fallback[:10000]
+            extracted = fallback[:10000] if fallback else ""
+            if extracted:
+                source_format = "pdf_text"
 
     cleaned = _clean_text(extracted)
+    if cleaned and not _is_readable_cv_text(cleaned):
+        cleaned = ""
+
     compressed = compress_cv_text(cleaned, max_chars=MAX_COMPRESSED_CV_CHARS)
     original_chars = len(cleaned)
     compressed_chars = len(compressed)
@@ -184,8 +298,8 @@ def parse_document(payload: dict[str, Any]) -> dict[str, Any]:
         else 0
     )
 
-    email_match = EMAIL_RE.search(cleaned)
-    phone_match = PHONE_RE.search(cleaned)
+    candidate_email = _pick_candidate_email(cleaned)
+    candidate_phone = _pick_candidate_phone(cleaned)
     exp_matches = [int(m) for m in EXP_RE.findall(cleaned) if int(m) <= 45]
     years_exp = max(exp_matches) if exp_matches else 0
 
@@ -209,8 +323,8 @@ def parse_document(payload: dict[str, Any]) -> dict[str, Any]:
         "compressionSavedPct": saved_pct,
         "heuristics": {
             "fullName": guessed_name,
-            "email": email_match.group(0) if email_match else "",
-            "phone": phone_match.group(0).strip() if phone_match else "",
+            "email": candidate_email,
+            "phone": candidate_phone,
             "yearsExperience": years_exp,
             "skills": detected_skills,
         },

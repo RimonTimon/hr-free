@@ -257,6 +257,80 @@ function isStrictSingleEmail(email: string): boolean {
   return /^[^\s@,;<>()[\]\\]{1,64}@[^\s@,;<>()[\]\\]{1,190}\.[^\s@,;<>()[\]\\]{2,24}$/.test(email);
 }
 
+const IGNORED_VENDOR_EMAIL_DOMAINS = [
+  'indiantypefoundry.com',
+  'monotype.com',
+  'adobe.com',
+  'apple.com',
+  'microsoft.com',
+  'canva.com',
+  'figma.com',
+  'w3.org',
+  'purl.org',
+  'openxmlformats.org',
+];
+
+function isVendorMetadataEmail(email: string): boolean {
+  const clean = (email || '').trim().toLowerCase();
+  const atIdx = clean.indexOf('@');
+  if (atIdx === -1) return false;
+  const domain = clean.slice(atIdx + 1);
+  return IGNORED_VENDOR_EMAIL_DOMAINS.some((d) => domain === d || domain.endsWith(`.${d}`));
+}
+
+function isReadableCvText(text: string): boolean {
+  const sample = (text || '').replace(/\s+/g, '');
+  if (sample.length < 12) return false;
+  let alnum = 0;
+  let weird = 0;
+  let normalPunct = 0;
+  for (let i = 0; i < sample.length; i += 1) {
+    const code = sample.charCodeAt(i);
+    const ch = sample[i];
+    if ((code >= 48 && code <= 57) || (code >= 65 && code <= 90) || (code >= 97 && code <= 122) || (code >= 0x0980 && code <= 0x09ff)) {
+      alnum += 1;
+    } else if ('.,;:-_+/@()#&\'"!?*%$[]'.includes(ch)) {
+      normalPunct += 1;
+    } else if ((code >= 0x80 && code <= 0x02ff) || code === 0xfffd || code < 32) {
+      weird += 1;
+    }
+  }
+  const readableRatio = (alnum + normalPunct) / sample.length;
+  const weirdRatio = weird / sample.length;
+  const alnumRatio = alnum / sample.length;
+  return readableRatio >= 0.8 && weirdRatio <= 0.08 && alnumRatio >= 0.45;
+}
+
+async function extractPdfTextWithUnpdf(buffer: Buffer): Promise<string> {
+  let pdf: { loadingTask?: { destroy?: () => Promise<void> } } | null = null;
+  try {
+    const { extractText, getDocumentProxy } = await import('unpdf');
+    const loaded = await getDocumentProxy(new Uint8Array(buffer));
+    pdf = loaded as unknown as { loadingTask?: { destroy?: () => Promise<void> } };
+    const { text } = await extractText(loaded, { mergePages: true });
+    const extracted = text as string | string[];
+    const raw = typeof extracted === 'string' ? extracted.trim() : Array.isArray(extracted) ? extracted.join('\n').trim() : '';
+    if (!raw || !isReadableCvText(raw)) return '';
+    return raw.slice(0, 12000);
+  } catch (err) {
+    console.warn('[extract-cv] unpdf extraction error:', err instanceof Error ? err.message : String(err));
+    return '';
+  } finally {
+    try {
+      await pdf?.loadingTask?.destroy?.();
+    } catch {
+      // Ignore cleanup errors
+    }
+  }
+}
+
+function cleanOptionalModelField(value: unknown): string {
+  const s = String(value ?? '').trim();
+  if (!s) return '';
+  if (/^(n\/a|na|none|null|undefined|unknown|not specified|not provided)$/i.test(s)) return '';
+  return s;
+}
+
 function getFirebaseConfigMeta(): { projectId: string; databaseId: string } | null {
   try {
     const candidates = [
@@ -426,8 +500,55 @@ async function verifyPublishedJob(jobId: string): Promise<boolean> {
 
 function parseGeminiJson<T>(rawText: string | undefined, fallback: T): T {
   if (!rawText) return fallback;
-  const trimmed = rawText.trim().replace(/^```json\s*/i, '').replace(/```$/i, '').trim();
-  return JSON.parse(trimmed) as T;
+  let cleaned = rawText.replace(/<think>[\s\S]*?<\/think>/gi, '').trim();
+  const fenced = cleaned.match(/```(?:json)?\s*([\s\S]*?)\s*```/i);
+  if (fenced && fenced[1]) {
+    cleaned = fenced[1].trim();
+  }
+  try {
+    return JSON.parse(cleaned) as T;
+  } catch {
+    const firstObj = cleaned.indexOf('{');
+    const firstArr = cleaned.indexOf('[');
+    if (firstObj !== -1 || firstArr !== -1) {
+      const start =
+        firstObj !== -1 && (firstArr === -1 || firstObj < firstArr) ? firstObj : firstArr;
+      const openCh = cleaned[start];
+      const closeCh = openCh === '{' ? '}' : ']';
+      let depth = 0;
+      let inStr = false;
+      let escaped = false;
+      for (let i = start; i < cleaned.length; i += 1) {
+        const ch = cleaned[i];
+        if (escaped) {
+          escaped = false;
+          continue;
+        }
+        if (ch === '\\' && inStr) {
+          escaped = true;
+          continue;
+        }
+        if (ch === '"') {
+          inStr = !inStr;
+          continue;
+        }
+        if (!inStr) {
+          if (ch === openCh) depth += 1;
+          else if (ch === closeCh) {
+            depth -= 1;
+            if (depth === 0) {
+              try {
+                return JSON.parse(cleaned.slice(start, i + 1)) as T;
+              } catch {
+                return fallback;
+              }
+            }
+          }
+        }
+      }
+    }
+    return fallback;
+  }
 }
 
 // ---------------------------------------------------------------------------
@@ -734,6 +855,9 @@ app.post('/api/agents/generate-job', requireActiveCompanyAuth, async (req, res) 
       usedSlotId = geminiRes.usedSlotId;
       usedModel = geminiRes.usedModel;
       parsed = parseGeminiJson<Record<string, unknown>>(geminiRes.response.text, {});
+      if (!parsed.summary && !Array.isArray(parsed.responsibilities) && !parsed.facebookPost) {
+        throw new Error('Model returned empty job structure.');
+      }
     } catch (geminiErr) {
       if (geminiErr instanceof AgentPausedError) {
         res.status(503).json({ error: geminiErr.message });
@@ -743,6 +867,8 @@ app.post('/api/agents/generate-job', requireActiveCompanyAuth, async (req, res) 
         '[generate-job] AI provider unavailable, using deterministic template:',
         geminiErr instanceof Error ? geminiErr.message : String(geminiErr)
       );
+      usedSlotId = 'python-fallback';
+      usedModel = 'python-fallback';
       const companyName = String(body.companyName || 'Our Company').trim();
       const roleTitle = String(body.roleTitle || 'Specialist').trim();
       const location = String(body.location || 'Remote / Hybrid').trim();
@@ -831,6 +957,10 @@ async function handleExtractCvRequest(
     const fileBase64 = file ? file.buffer.toString('base64') : '';
     const fileName = file ? sanitizeFileName(file.originalname) : 'pasted-resume.txt';
     const mimeType = file ? file.mimetype : 'text/plain';
+    const isPdf = Boolean(file && (fileName.toLowerCase().endsWith('.pdf') || mimeType.includes('pdf')));
+
+    // For PDFs, decode cleanly using PDF.js (unpdf) before compression & contact heuristics
+    const nodePdfText = isPdf && file ? await extractPdfTextWithUnpdf(file.buffer) : '';
 
     // Step 1: Python Document Parser handles DOCX/TXT parsing, compression & contact heuristics
     const parsedDoc = await runPythonAgent<{
@@ -849,14 +979,14 @@ async function handleExtractCvRequest(
     }>('parse_document', {
       fileName,
       mimeType,
-      rawText: rawTextInput,
+      rawText: rawTextInput || nodePdfText,
       fileBase64,
     });
 
-    const isPdf = Boolean(file && (fileName.toLowerCase().endsWith('.pdf') || mimeType.includes('pdf')));
+    const usableCvText = isReadableCvText(parsedDoc.cleanedText) ? parsedDoc.cleanedText : '';
     const useGeminiPdfMultimodal =
       isPdf &&
-      parsedDoc.cleanedText.length < 120 &&
+      usableCvText.length < 120 &&
       geminiRotator.hasConfiguredKeysFor('gemini');
 
     const contents = useGeminiPdfMultimodal
@@ -869,19 +999,19 @@ async function handleExtractCvRequest(
               },
             },
             {
-              text: 'Extract this candidate CV into structured JSON: fullName, email, phone, yearsExperience (integer), education (concise degree/institution), skills (array of max 15 skills), summary (2-3 sentence career overview), and fullExtractedText (compressed high-signal career digest up to 2400 characters keeping skills, experience, projects, and education without boilerplate).',
+              text: 'Extract this candidate CV into structured JSON with keys: fullName, email, phone, yearsExperience (integer), education (concise degree/institution), skills (array of max 15 skills), summary (2-3 sentence career overview), and fullExtractedText (compressed high-signal career digest up to 2400 characters keeping skills, experience, projects, and education without boilerplate). Use empty string "" for unknown fields.',
             },
           ],
         }
-      : `Extract this candidate CV into structured JSON (fullName, email, phone, yearsExperience, education, skills, summary, fullExtractedText up to 2400 chars compressed digest):\n\n${parsedDoc.cleanedText}`;
+      : `Extract this candidate CV into valid JSON with keys: fullName (string), email (string), phone (string), yearsExperience (integer, 0 if unknown), education (string), skills (string array, max 15), summary (2-3 sentence overview), fullExtractedText (compressed digest up to 2400 chars). Use "" for unknown text fields.\n\nCV TEXT:\n${usableCvText}`;
 
     let aiData: {
       fullName?: string;
       email?: string;
       phone?: string;
-      yearsExperience?: number;
+      yearsExperience?: number | string;
       education?: string;
-      skills?: string[];
+      skills?: string[] | string;
       summary?: string;
       fullExtractedText?: string;
     } = {};
@@ -890,7 +1020,7 @@ async function handleExtractCvRequest(
     let fallbackReason = '';
 
     try {
-      if (isPdf && !useGeminiPdfMultimodal && parsedDoc.cleanedText.length < 30) {
+      if (isPdf && !useGeminiPdfMultimodal && usableCvText.length < 30) {
         throw new Error('Scanned PDF requires Gemini OCR or pasted CV text.');
       }
       const geminiResult = await geminiRotator.generateForAgent('cv_extract', {
@@ -922,28 +1052,38 @@ async function handleExtractCvRequest(
         return;
       }
       fallbackUsed = true;
-      fallbackReason = isPdf && parsedDoc.cleanedText.length < 30 ? 'pdf_requires_gemini' : 'ai_unavailable';
+      fallbackReason = isPdf && usableCvText.length < 30 ? 'pdf_requires_gemini' : 'ai_unavailable';
       const msg = geminiErr instanceof Error ? geminiErr.message : String(geminiErr);
       console.warn('[extract-cv] AI unavailable, falling back to Python heuristics:', msg);
     }
 
+    const aiSkillList = Array.isArray(aiData.skills)
+      ? aiData.skills.map((s) => cleanOptionalModelField(s)).filter(Boolean)
+      : typeof aiData.skills === 'string'
+        ? aiData.skills.split(',').map((s) => s.trim()).filter(Boolean)
+        : [];
+
     const mergedSkills = Array.from(
-      new Set([...(aiData.skills || []), ...(parsedDoc.heuristics?.skills || [])])
+      new Set([...aiSkillList, ...(parsedDoc.heuristics?.skills || [])])
     )
       .map((s) => s.trim())
       .filter(Boolean)
       .slice(0, 15);
 
-    // Ensure final stored CV text is compact & high-density (<= 2400 chars)
-    const rawCandidateDigest = (aiData.fullExtractedText || parsedDoc.cleanedText || rawTextInput)
+    const rawCandidateDigest = (
+      cleanOptionalModelField(aiData.fullExtractedText) ||
+      usableCvText ||
+      rawTextInput
+    )
       .replace(/[ \t]+/g, ' ')
       .replace(/\n{2,}/g, '\n')
       .trim();
-    const finalText = rawCandidateDigest.slice(0, 2400);
+    const safeDigest = isReadableCvText(rawCandidateDigest) ? rawCandidateDigest : '';
+    const finalText = safeDigest.slice(0, 2400);
     const baselineOriginalLen = Math.max(
       parsedDoc.originalCharCount || 0,
       rawTextInput.length,
-      rawCandidateDigest.length
+      safeDigest.length
     );
     const compressionSavedPct =
       baselineOriginalLen > finalText.length && baselineOriginalLen > 0
@@ -954,17 +1094,27 @@ async function handleExtractCvRequest(
       ? finalText.replace(/\s+/g, ' ').trim().slice(0, 320)
       : '';
 
+    const rawAiEmail = cleanOptionalModelField(aiData.email);
+    const candidateEmail =
+      (rawAiEmail && !isVendorMetadataEmail(rawAiEmail) ? rawAiEmail : '') ||
+      (parsedDoc.heuristics?.email && !isVendorMetadataEmail(parsedDoc.heuristics.email)
+        ? parsedDoc.heuristics.email
+        : '');
+
+    const rawAiSummary = cleanOptionalModelField(aiData.summary);
+    const safeSummary = rawAiSummary && isReadableCvText(rawAiSummary) ? rawAiSummary : fallbackSummary;
+
     res.json({
-      fullName: (aiData.fullName || parsedDoc.heuristics?.fullName || '').slice(0, 100),
-      email: (aiData.email || parsedDoc.heuristics?.email || '').slice(0, 120),
-      phone: (aiData.phone || parsedDoc.heuristics?.phone || '').slice(0, 40),
+      fullName: (cleanOptionalModelField(aiData.fullName) || parsedDoc.heuristics?.fullName || '').slice(0, 100),
+      email: candidateEmail.slice(0, 120),
+      phone: (cleanOptionalModelField(aiData.phone) || parsedDoc.heuristics?.phone || '').slice(0, 40),
       yearsExperience: Math.max(
         0,
-        Math.min(50, Number(aiData.yearsExperience ?? parsedDoc.heuristics?.yearsExperience ?? 0) || 0)
+        Math.min(50, Math.round(Number(aiData.yearsExperience ?? parsedDoc.heuristics?.yearsExperience ?? 0) || 0))
       ),
-      education: (aiData.education || '').slice(0, 200),
+      education: cleanOptionalModelField(aiData.education).slice(0, 200),
       skills: mergedSkills,
-      summary: (aiData.summary || fallbackSummary).slice(0, 700),
+      summary: safeSummary.slice(0, 700),
       cvText: finalText,
       cvFileName: fileName.slice(0, 120),
       meta: {
@@ -1220,13 +1370,15 @@ Mix practical technical/role-specific questions, real-world scenario problem-sol
 
       usedSlotId = geminiRes.usedSlotId;
       usedModel = geminiRes.usedModel;
-      questions = parseGeminiJson<Record<string, unknown>[]>(geminiRes.response.text, []).map((q, idx) => ({
-        id: `q-${idx + 1}`,
-        category: String(q.category || 'Technical').slice(0, 40),
-        question: String(q.question || '').slice(0, 600),
-        rubric: String(q.rubric || '').slice(0, 400),
-        timeLimitSec: Math.max(90, Math.min(300, Number(q.timeLimitSec) || 180)),
-      }));
+      questions = parseGeminiJson<Record<string, unknown>[]>(geminiRes.response.text, [])
+        .filter((q) => q && typeof q.question === 'string' && q.question.trim().length > 0)
+        .map((q, idx) => ({
+          id: `q-${idx + 1}`,
+          category: String(q.category || 'Technical').slice(0, 40),
+          question: String(q.question || '').slice(0, 600),
+          rubric: String(q.rubric || '').slice(0, 400),
+          timeLimitSec: Math.max(90, Math.min(300, Number(q.timeLimitSec) || 180)),
+        }));
     } catch (geminiErr) {
       if (geminiErr instanceof AgentPausedError) {
         res.status(503).json({ error: geminiErr.message });
@@ -1542,6 +1694,12 @@ app.post('/api/agents/evaluate-interview', requireActiveCompanyAuth, async (req,
       usedSlotId = geminiRes.usedSlotId;
       usedModel = geminiRes.usedModel;
       aiEvaluation = parseGeminiJson<Record<string, unknown>>(geminiRes.response.text, {});
+      if (typeof aiEvaluation.technicalScore === 'string' && Number.isFinite(Number(aiEvaluation.technicalScore))) {
+        aiEvaluation.technicalScore = Math.round(Number(aiEvaluation.technicalScore));
+      }
+      if (typeof aiEvaluation.communicationScore === 'string' && Number.isFinite(Number(aiEvaluation.communicationScore))) {
+        aiEvaluation.communicationScore = Math.round(Number(aiEvaluation.communicationScore));
+      }
     } catch (geminiErr) {
       if (geminiErr instanceof AgentPausedError) {
         res.status(503).json({ error: geminiErr.message });
@@ -1554,7 +1712,7 @@ app.post('/api/agents/evaluate-interview', requireActiveCompanyAuth, async (req,
       );
     }
 
-    if (typeof aiEvaluation.technicalScore !== 'number') {
+    if (typeof aiEvaluation.technicalScore !== 'number' || !Number.isFinite(aiEvaluation.technicalScore)) {
       fallbackUsed = true;
       usedSlotId = 'python-fallback';
       usedModel = 'python-fallback';

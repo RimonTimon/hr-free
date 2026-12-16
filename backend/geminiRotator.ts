@@ -285,6 +285,97 @@ function inferDefaultBaseUrl(provider: AIProvider, apiKey: string, explicitBaseU
   return '';
 }
 
+export function isModelCompatibleWithProvider(model: string, provider: AIProvider): boolean {
+  const trimmed = (model || '').trim();
+  if (!trimmed) return false;
+  const low = trimmed.toLowerCase();
+
+  if (provider === 'groq') {
+    if (low.startsWith('gemini-') || low.includes('models/gemini')) return false;
+    if (/^(gpt-4|gpt-3\.5|o1-|o3-|o4-|claude-)/i.test(low)) return false;
+    return true;
+  }
+
+  if (provider === 'gemini') {
+    if (low.includes('/') || /(llama|qwen|mixtral|mistral|deepseek|gpt-|o1-|o3-|o4-|claude-)/i.test(low)) {
+      return false;
+    }
+    return true;
+  }
+
+  // openai_compatible (OpenAI, OpenRouter, custom)
+  if (low.startsWith('gemini-') && !low.includes('/')) {
+    return false;
+  }
+  return true;
+}
+
+export function sanitizeModelForProvider(model: string | undefined, provider: AIProvider): string {
+  const trimmed = (model || '').trim().slice(0, 120);
+  if (trimmed && isModelCompatibleWithProvider(trimmed, provider)) {
+    return trimmed;
+  }
+  if (provider === 'groq' && process.env.GROQ_MODEL?.trim()) {
+    const envGroq = process.env.GROQ_MODEL.trim();
+    if (isModelCompatibleWithProvider(envGroq, 'groq')) return envGroq;
+  }
+  if (provider === 'gemini' && process.env.GEMINI_MODEL?.trim()) {
+    const envGem = process.env.GEMINI_MODEL.trim();
+    if (isModelCompatibleWithProvider(envGem, 'gemini')) return envGem;
+  }
+  return PROVIDER_CATALOG[provider].defaultModel;
+}
+
+function stripThinkAndFences(raw: string): string {
+  let text = (raw || '').replace(/<think>[\s\S]*?<\/think>/gi, '').trim();
+  const fenced = text.match(/```(?:json)?\s*([\s\S]*?)\s*```/i);
+  if (fenced && fenced[1]) {
+    text = fenced[1].trim();
+  }
+  return text;
+}
+
+function extractBalancedJson(text: string): string {
+  const cleaned = stripThinkAndFences(text);
+  const firstObj = cleaned.indexOf('{');
+  const firstArr = cleaned.indexOf('[');
+  if (firstObj === -1 && firstArr === -1) return cleaned;
+
+  const start =
+    firstObj !== -1 && (firstArr === -1 || firstObj < firstArr) ? firstObj : firstArr;
+  const openCh = cleaned[start];
+  const closeCh = openCh === '{' ? '}' : ']';
+
+  let depth = 0;
+  let inStr = false;
+  let escaped = false;
+  for (let i = start; i < cleaned.length; i++) {
+    const ch = cleaned[i];
+    if (escaped) {
+      escaped = false;
+      continue;
+    }
+    if (ch === '\\' && inStr) {
+      escaped = true;
+      continue;
+    }
+    if (ch === '"') {
+      inStr = !inStr;
+      continue;
+    }
+    if (!inStr) {
+      if (ch === openCh) depth += 1;
+      else if (ch === closeCh) {
+        depth -= 1;
+        if (depth === 0) {
+          return cleaned.slice(start, i + 1);
+        }
+      }
+    }
+  }
+  return cleaned.slice(start);
+}
+
 class MultiProviderAIRouter {
   private slots: KeySlotInternal[] = [];
   private customKeys: CustomKeyStored[] = [];
@@ -294,7 +385,7 @@ class MultiProviderAIRouter {
   private strategy: RotationStrategy = 'round_robin';
   private rotationScope: RotationScope = 'unified';
   private provider: AIProvider = 'gemini';
-  private model: string = PROVIDER_CATALOG.gemini.defaultModel;
+  private model: string = '';
   private customBaseUrl: string = '';
   private providerModels: Partial<Record<AIProvider, string>> = {};
   private rrCursor = 0;
@@ -333,7 +424,7 @@ class MultiProviderAIRouter {
       } else if (openaiCount > 0) {
         this.provider = 'openai_compatible';
       } else {
-        this.provider = 'gemini';
+        this.provider = 'groq';
       }
     }
 
@@ -345,20 +436,20 @@ class MultiProviderAIRouter {
       ).trim();
     }
 
-    if (!this.model) {
-      const envModel = (
-        process.env.AI_MODEL ||
-        (this.provider === 'groq' ? process.env.GROQ_MODEL : process.env.GEMINI_MODEL) ||
-        ''
-      ).trim();
-      this.model = envModel || PROVIDER_CATALOG[this.provider].defaultModel;
-    }
+    const envModel = (
+      process.env.AI_MODEL ||
+      (this.provider === 'groq' ? process.env.GROQ_MODEL : process.env.GEMINI_MODEL) ||
+      ''
+    ).trim();
+    this.model = sanitizeModelForProvider(this.model || envModel, this.provider);
   }
 
   private applySnapshot(
     saved: Partial<AIRouterPersistentSnapshot>,
     opts: { persist: boolean }
   ): void {
+    let healed = false;
+
     if (Array.isArray(saved.customKeys)) {
       this.customKeys = saved.customKeys
         .filter(
@@ -369,14 +460,21 @@ class MultiProviderAIRouter {
             typeof k.apiKey === 'string' &&
             k.apiKey.trim().length >= 8
         )
-        .map((k) => ({
-          slotId: k.slotId.trim().slice(0, 96),
-          provider: k.provider,
-          label: (k.label || 'Admin Key').trim().slice(0, 48),
-          apiKey: k.apiKey.trim(),
-          model: typeof k.model === 'string' ? k.model.trim().slice(0, 120) : '',
-          baseUrl: typeof k.baseUrl === 'string' ? k.baseUrl.trim().slice(0, 240) : '',
-        }));
+        .map((k) => {
+          const rawModel = typeof k.model === 'string' ? k.model.trim().slice(0, 120) : '';
+          const safeModel = rawModel ? sanitizeModelForProvider(rawModel, k.provider) : '';
+          if (rawModel && safeModel !== rawModel) {
+            healed = true;
+          }
+          return {
+            slotId: k.slotId.trim().slice(0, 96),
+            provider: k.provider,
+            label: (k.label || `${k.provider.toUpperCase()} Key`).trim().slice(0, 48),
+            apiKey: k.apiKey.trim(),
+            model: safeModel,
+            baseUrl: typeof k.baseUrl === 'string' ? k.baseUrl.trim().slice(0, 240) : '',
+          };
+        });
     }
     if (Array.isArray(saved.disabledSlotIds)) {
       this.disabledSlotIds = new Set(
@@ -384,14 +482,29 @@ class MultiProviderAIRouter {
       );
     }
     if (saved.agentOverrides && typeof saved.agentOverrides === 'object') {
-      this.agentOverrides = saved.agentOverrides;
+      const cleanedOverrides: Partial<Record<AgentId, AgentOverrideStored>> = {};
+      for (const [id, ov] of Object.entries(saved.agentOverrides)) {
+        if (!isValidAgentId(id) || !ov || typeof ov !== 'object') continue;
+        const nextOv: AgentOverrideStored = { ...ov };
+        if (nextOv.providerOverride && nextOv.modelOverride) {
+          const safeOv = sanitizeModelForProvider(nextOv.modelOverride, nextOv.providerOverride);
+          if (safeOv !== nextOv.modelOverride) {
+            nextOv.modelOverride = safeOv;
+            healed = true;
+          }
+        }
+        cleanedOverrides[id] = nextOv;
+      }
+      this.agentOverrides = cleanedOverrides;
     }
     if (saved.providerModels && typeof saved.providerModels === 'object') {
       const nextPM: Partial<Record<AIProvider, string>> = {};
       (['gemini', 'groq', 'openai_compatible'] as AIProvider[]).forEach((p) => {
         const val = saved.providerModels?.[p];
         if (typeof val === 'string' && val.trim()) {
-          nextPM[p] = val.trim().slice(0, 120);
+          const safe = sanitizeModelForProvider(val, p);
+          if (safe !== val.trim()) healed = true;
+          nextPM[p] = safe;
         }
       });
       this.providerModels = nextPM;
@@ -400,7 +513,9 @@ class MultiProviderAIRouter {
       this.provider = saved.provider;
     }
     if (saved.model && typeof saved.model === 'string' && saved.model.trim()) {
-      this.model = saved.model.trim().slice(0, 120);
+      const safeMain = sanitizeModelForProvider(saved.model, this.provider);
+      if (safeMain !== saved.model.trim()) healed = true;
+      this.model = safeMain;
     }
     if (saved.customBaseUrl && typeof saved.customBaseUrl === 'string') {
       this.customBaseUrl = saved.customBaseUrl.trim().slice(0, 240);
@@ -416,8 +531,20 @@ class MultiProviderAIRouter {
     if (saved.rotationScope === 'unified' || saved.rotationScope === 'single_provider') {
       this.rotationScope = saved.rotationScope;
     }
+
     this.reloadFromEnv();
-    if (opts.persist) {
+
+    // Auto-align default provider if current default has 0 keys while another provider has keys
+    const activeProviders = Array.from(new Set(this.slots.map((s) => s.provider)));
+    if (activeProviders.length > 0 && !activeProviders.includes(this.provider)) {
+      this.provider = activeProviders.includes('groq') ? 'groq' : activeProviders[0];
+      this.model = this.getDefaultModelForProvider(this.provider);
+      healed = true;
+    } else {
+      this.model = sanitizeModelForProvider(this.model, this.provider);
+    }
+
+    if (opts.persist || healed) {
       this.persistRuntimeConfig();
     }
   }
@@ -460,17 +587,13 @@ class MultiProviderAIRouter {
 
   public getDefaultModelForProvider(provider: AIProvider): string {
     const customDefault = this.providerModels[provider]?.trim();
-    if (customDefault) return customDefault;
-    if (provider === this.provider && this.model.trim()) {
+    if (customDefault && isModelCompatibleWithProvider(customDefault, provider)) {
+      return customDefault;
+    }
+    if (provider === this.provider && this.model.trim() && isModelCompatibleWithProvider(this.model, provider)) {
       return this.model.trim();
     }
-    if (provider === 'groq' && process.env.GROQ_MODEL?.trim()) {
-      return process.env.GROQ_MODEL.trim();
-    }
-    if (provider === 'gemini' && process.env.GEMINI_MODEL?.trim()) {
-      return process.env.GEMINI_MODEL.trim();
-    }
-    return PROVIDER_CATALOG[provider].defaultModel;
+    return sanitizeModelForProvider('', provider);
   }
 
   public reloadFromEnv(): void {
@@ -506,7 +629,10 @@ class MultiProviderAIRouter {
 
     this.customKeys.forEach((ck) => {
       const prev = existingStats.get(`${ck.provider}:${ck.slotId}`);
-      const slotModel = (ck.model || '').trim() || this.getDefaultModelForProvider(ck.provider);
+      const slotModel = sanitizeModelForProvider(
+        (ck.model || '').trim() || this.getDefaultModelForProvider(ck.provider),
+        ck.provider
+      );
       const slotBaseUrl =
         ck.provider === 'openai_compatible'
           ? inferDefaultBaseUrl(ck.provider, ck.apiKey, ck.baseUrl || this.customBaseUrl) ||
@@ -557,11 +683,13 @@ class MultiProviderAIRouter {
 
     const slotId = `${opts.provider}-admin-${Date.now().toString(36)}`;
     const cleanLabel = (opts.label || '').trim().slice(0, 48) || `${opts.provider.toUpperCase()} Key`;
-    const cleanModel = (opts.model || '').trim().slice(0, 120);
+    const safeModel = sanitizeModelForProvider(opts.model, opts.provider);
     const cleanBaseUrl = inferDefaultBaseUrl(opts.provider, cleanKey, opts.baseUrl);
 
-    if (cleanModel) {
-      this.providerModels[opts.provider] = cleanModel;
+    this.providerModels[opts.provider] = safeModel;
+    if (!this.slots.some((s) => s.provider === this.provider)) {
+      this.provider = opts.provider;
+      this.model = safeModel;
     }
 
     this.customKeys.push({
@@ -569,7 +697,7 @@ class MultiProviderAIRouter {
       provider: opts.provider,
       label: cleanLabel,
       apiKey: cleanKey,
-      ...(cleanModel ? { model: cleanModel } : {}),
+      model: safeModel,
       ...(cleanBaseUrl ? { baseUrl: cleanBaseUrl } : {}),
     });
     this.reloadFromEnv();
@@ -604,10 +732,9 @@ class MultiProviderAIRouter {
       ck.label = patch.label.trim().slice(0, 48);
     }
     if (typeof patch.model === 'string') {
-      ck.model = patch.model.trim().slice(0, 120);
-      if (ck.model) {
-        this.providerModels[ck.provider] = ck.model;
-      }
+      const safeModel = sanitizeModelForProvider(patch.model, ck.provider);
+      ck.model = safeModel;
+      this.providerModels[ck.provider] = safeModel;
     }
     if (typeof patch.baseUrl === 'string') {
       ck.baseUrl = inferDefaultBaseUrl(ck.provider, ck.apiKey, patch.baseUrl);
@@ -644,6 +771,12 @@ class MultiProviderAIRouter {
   }
 
   public getAgentConfigs(): AgentConfigPublic[] {
+    const activeProviders = Array.from(new Set(this.slots.filter((s) => s.enabled).map((s) => s.provider)));
+    const fallbackProvider =
+      activeProviders.length > 0 && !activeProviders.includes(this.provider)
+        ? activeProviders[0]
+        : this.provider;
+
     return (Object.keys(AGENT_CATALOG) as AgentId[]).map((id) => {
       const def = AGENT_CATALOG[id];
       const ov = this.agentOverrides[id] || {};
@@ -653,14 +786,21 @@ class MultiProviderAIRouter {
           : def.defaultInstruction;
       const providerOverride = isValidProvider(ov.providerOverride) ? ov.providerOverride : '';
       const modelOverride = typeof ov.modelOverride === 'string' ? ov.modelOverride.trim() : '';
-      const resolvedProvider = providerOverride || this.provider;
-      let resolvedModel = this.getActiveModel();
+      const resolvedProvider = providerOverride || fallbackProvider;
+      let resolvedModel = this.getDefaultModelForProvider(resolvedProvider);
       if (modelOverride) {
-        resolvedModel = modelOverride;
+        resolvedModel = providerOverride
+          ? sanitizeModelForProvider(modelOverride, providerOverride)
+          : modelOverride;
       } else if (providerOverride) {
         resolvedModel = this.getDefaultModelForProvider(providerOverride);
-      } else if (this.rotationScope === 'unified') {
+      } else if (this.rotationScope === 'unified' && activeProviders.length > 1) {
         resolvedModel = 'Unified Pool (Per-Key Model)';
+      } else {
+        const firstActiveSlot = this.slots.find((s) => s.enabled && s.provider === resolvedProvider);
+        if (firstActiveSlot?.model) {
+          resolvedModel = firstActiveSlot.model;
+        }
       }
       const temperature =
         typeof ov.temperature === 'number' && !Number.isNaN(ov.temperature)
@@ -758,7 +898,7 @@ class MultiProviderAIRouter {
   }
 
   public getActiveModel(): string {
-    return this.model || PROVIDER_CATALOG[this.provider].defaultModel;
+    return sanitizeModelForProvider(this.model, this.provider);
   }
 
   public getCustomBaseUrl(): string {
@@ -782,8 +922,11 @@ class MultiProviderAIRouter {
       }
     }
     if (typeof opts.model === 'string' && opts.model.trim()) {
-      this.model = opts.model.trim().slice(0, 120);
-      this.providerModels[this.provider] = this.model;
+      const safeModel = sanitizeModelForProvider(opts.model, this.provider);
+      this.model = safeModel;
+      this.providerModels[this.provider] = safeModel;
+    } else {
+      this.model = sanitizeModelForProvider(this.model, this.provider);
     }
     if (typeof opts.customBaseUrl === 'string' && opts.customBaseUrl.trim()) {
       const clean = opts.customBaseUrl.trim().slice(0, 240).replace(/\/+$/, '');
@@ -1058,11 +1201,11 @@ class MultiProviderAIRouter {
     if (wantsJson) {
       if (expectsArray) {
         systemParts.push(
-          `Return ONLY valid JSON as an object with a single key "items" containing the array matching this schema: ${schemaSummary}. Example: {"items": [...]}.`
+          `Return ONLY valid JSON as an object with a single key "items" containing the array matching this schema: ${schemaSummary}. Example: {"items": [...]}. Do not include markdown fences or commentary.`
         );
       } else {
         systemParts.push(
-          `Return ONLY valid JSON object matching this schema: ${schemaSummary}.`
+          `Return ONLY a valid JSON object matching this schema: ${schemaSummary}. Do not include markdown fences or commentary.`
         );
       }
     }
@@ -1070,32 +1213,50 @@ class MultiProviderAIRouter {
     const userText = this.extractTextPrompt(params.contents);
     const temperature =
       typeof params.config?.temperature === 'number' ? params.config.temperature : 0.2;
-    const bodyPayload: Record<string, unknown> = {
-      model,
-      messages: [
-        ...(systemParts.filter(Boolean).length > 0
-          ? [{ role: 'system', content: systemParts.filter(Boolean).join('\n\n') }]
-          : []),
-        { role: 'user', content: userText },
-      ],
-      temperature,
+
+    const sendChatRequest = async (useJsonMode: boolean): Promise<Response> => {
+      const bodyPayload: Record<string, unknown> = {
+        model,
+        messages: [
+          ...(systemParts.filter(Boolean).length > 0
+            ? [{ role: 'system', content: systemParts.filter(Boolean).join('\n\n') }]
+            : []),
+          { role: 'user', content: userText },
+        ],
+        temperature,
+      };
+      if (useJsonMode) {
+        bodyPayload.response_format = { type: 'json_object' };
+      }
+      const controller = new AbortController();
+      const timer = setTimeout(() => controller.abort(), 35_000);
+      return fetch(endpoint, {
+        method: 'POST',
+        headers: {
+          Authorization: `Bearer ${apiKey}`,
+          'Content-Type': 'application/json',
+        },
+        body: JSON.stringify(bodyPayload),
+        signal: controller.signal,
+      }).finally(() => clearTimeout(timer));
     };
 
-    if (wantsJson) {
-      bodyPayload.response_format = { type: 'json_object' };
+    let resp = await sendChatRequest(wantsJson);
+    if (!resp.ok && resp.status === 400 && wantsJson) {
+      const firstErrBody = await resp.text().catch(() => '');
+      const lowErr = firstErrBody.toLowerCase();
+      if (
+        lowErr.includes('json_validate_failed') ||
+        lowErr.includes('response_format') ||
+        lowErr.includes('json_object') ||
+        lowErr.includes('failed_generation')
+      ) {
+        // Retry once without strict json_object response_format for models/prompts that reject strict mode
+        resp = await sendChatRequest(false);
+      } else {
+        throw new Error(`HTTP 400 from ${provider} (${model}): ${firstErrBody.slice(0, 300)}`);
+      }
     }
-
-    const controller = new AbortController();
-    const timer = setTimeout(() => controller.abort(), 30_000);
-    const resp = await fetch(endpoint, {
-      method: 'POST',
-      headers: {
-        Authorization: `Bearer ${apiKey}`,
-        'Content-Type': 'application/json',
-      },
-      body: JSON.stringify(bodyPayload),
-      signal: controller.signal,
-    }).finally(() => clearTimeout(timer));
 
     if (!resp.ok) {
       const errBody = await resp.text().catch(() => '');
@@ -1105,24 +1266,28 @@ class MultiProviderAIRouter {
     const json = (await resp.json()) as {
       choices?: Array<{ message?: { content?: string } }>;
     };
-    let text = json.choices?.[0]?.message?.content || '';
+    let text = stripThinkAndFences(json.choices?.[0]?.message?.content || '');
 
-    if (wantsJson && expectsArray && text.trim()) {
-      try {
-        const cleaned = text.trim().replace(/^```json\s*/i, '').replace(/```$/i, '').trim();
-        const parsed = JSON.parse(cleaned) as Record<string, unknown> | unknown[];
-        if (Array.isArray(parsed)) {
-          text = JSON.stringify(parsed);
-        } else if (parsed && typeof parsed === 'object') {
-          if (Array.isArray(parsed.items)) {
-            text = JSON.stringify(parsed.items);
-          } else {
-            const firstArr = Object.values(parsed).find((v) => Array.isArray(v));
-            text = JSON.stringify(firstArr || []);
+    if (wantsJson && text.trim()) {
+      const extracted = extractBalancedJson(text);
+      if (expectsArray) {
+        try {
+          const parsed = JSON.parse(extracted) as Record<string, unknown> | unknown[];
+          if (Array.isArray(parsed)) {
+            text = JSON.stringify(parsed);
+          } else if (parsed && typeof parsed === 'object') {
+            if (Array.isArray(parsed.items)) {
+              text = JSON.stringify(parsed.items);
+            } else {
+              const firstArr = Object.values(parsed).find((v) => Array.isArray(v));
+              text = JSON.stringify(firstArr || []);
+            }
           }
+        } catch {
+          text = extracted;
         }
-      } catch {
-        // Leave text as-is for downstream parser
+      } else {
+        text = extracted;
       }
     }
 
@@ -1217,10 +1382,14 @@ class MultiProviderAIRouter {
       if (!slot) break;
       attempted.add(slot.slotId);
 
-      const activeModel =
-        params.model && params.model.trim() && (slot.provider === preferredProvider || strictProvider)
+      const rawCandidateModel =
+        params.model &&
+        params.model.trim() &&
+        (slot.provider === preferredProvider || strictProvider) &&
+        isModelCompatibleWithProvider(params.model, slot.provider)
           ? params.model.trim()
           : slot.model || this.getDefaultModelForProvider(slot.provider);
+      const activeModel = sanitizeModelForProvider(rawCandidateModel, slot.provider);
 
       try {
         let response: GenerateContentResponse;
