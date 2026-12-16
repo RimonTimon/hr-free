@@ -245,7 +245,7 @@ export const CompanyDashboard: React.FC<CompanyDashboardProps> = ({
   const [refiningJob, setRefiningJob] = useState(false);
   const [jobPreviewMode, setJobPreviewMode] = useState<'edit' | 'candidate'>('edit');
   const [showAliasesEditor, setShowAliasesEditor] = useState(false);
-  const [lastPublishedJobId, setLastPublishedJobId] = useState('');
+  const [lastStudioJobId, setLastStudioJobId] = useState('');
   const [generatedDraft, setGeneratedDraft] = useState<{
     summary: string;
     responsibilities: string[];
@@ -324,6 +324,7 @@ export const CompanyDashboard: React.FC<CompanyDashboardProps> = ({
   const [feedbackResults, setFeedbackResults] = useState<EmailDispatchItemResult[]>([]);
   const [savedTemplates, setSavedTemplates] = useState<EmailTemplatePreview[]>([]);
   const [activeTemplateTab, setActiveTemplateTab] = useState<EmailTemplateId>('final_interview_invite');
+  const [showTemplatesPreview, setShowTemplatesPreview] = useState(false);
 
   // Retention / configurable auto-purge & platform policy sync
   const [retentionBusyJobId, setRetentionBusyJobId] = useState('');
@@ -706,6 +707,89 @@ export const CompanyDashboard: React.FC<CompanyDashboardProps> = ({
     return `https://twitter.com/intent/tweet?text=${text}&url=${url}`;
   };
 
+  const renderDispatchResults = (
+    results: EmailDispatchItemResult[],
+    keyPrefix: string,
+    title: string,
+    variant: 'card' | 'inline' = 'card'
+  ) => {
+    if (results.length === 0) return null;
+    const rows = results.map((res) => {
+      const statusMeta = formatEmailStatusMeta(res);
+      const copyKey = `${keyPrefix}-${res.candidateId || res.email}`;
+      return (
+        <div
+          key={res.candidateId || res.email}
+          className={
+            variant === 'card'
+              ? 'pt-3 border-t border-black/[0.06] first:border-t-0 first:pt-0 flex flex-col sm:flex-row sm:items-center justify-between gap-3 text-xs'
+              : 'flex flex-col sm:flex-row sm:items-center justify-between gap-2 text-xs py-1'
+          }
+        >
+          <div className="min-w-0">
+            <p className="font-medium text-neutral-900 truncate">
+              {res.fullName} ({res.email})
+            </p>
+            {variant === 'card' && <p className="text-neutral-500 truncate">{res.subject}</p>}
+            {res.error && <p className="text-red-600 text-[11px] truncate">{res.error}</p>}
+          </div>
+          <div className="flex flex-wrap items-center gap-3 shrink-0">
+            <span className={`font-medium ${statusMeta.className}`}>{statusMeta.label}</span>
+            <a
+              href={buildGmailComposeUrl(res.email, res.subject, res.bodyPreview)}
+              target="_blank"
+              rel="noopener noreferrer"
+              className="font-medium text-neutral-900 hover:underline"
+            >
+              Gmail Web
+            </a>
+            <button
+              type="button"
+              onClick={() => downloadEmlFile(res)}
+              className="text-neutral-600 hover:text-neutral-950"
+            >
+              .eml
+            </button>
+            <button
+              type="button"
+              onClick={() =>
+                void copyToClipboard(
+                  `To: ${res.email}\nSubject: ${res.subject}\n\n${res.bodyPreview}`,
+                  copyKey
+                )
+              }
+              className="text-neutral-600 hover:text-neutral-950"
+            >
+              {copiedId === copyKey ? 'Copied' : 'Copy Email'}
+            </button>
+            <a
+              href={`mailto:${encodeURIComponent(res.email)}?subject=${encodeURIComponent(res.subject)}&body=${encodeURIComponent(res.bodyPreview)}`}
+              className="font-medium text-neutral-900 underline"
+            >
+              Open Mail
+            </a>
+          </div>
+        </div>
+      );
+    });
+
+    if (variant === 'inline') {
+      return (
+        <div className="pt-3 border-t border-black/[0.06] space-y-2">
+          <p className="text-xs font-medium text-neutral-600">{title}</p>
+          {rows}
+        </div>
+      );
+    }
+
+    return (
+      <div className="saas-surface rounded-xl p-5 space-y-3">
+        <h3 className="font-display text-sm font-semibold text-neutral-950">{title}</h3>
+        {rows}
+      </div>
+    );
+  };
+
   const resolveScheduledIso = (): string | null => {
     if (mockScheduleMode === '2h') {
       return new Date(Date.now() + 2 * 3600_000).toISOString();
@@ -961,6 +1045,7 @@ export const CompanyDashboard: React.FC<CompanyDashboardProps> = ({
   };
 
   const handleStartManualDraft = () => {
+    setLastStudioJobId('');
     const cleanTitle = roleTitle.trim() || 'Open Position';
     if (!roleTitle.trim()) setRoleTitle(cleanTitle);
     const parsedSkills = skillsInput
@@ -998,7 +1083,7 @@ export const CompanyDashboard: React.FC<CompanyDashboardProps> = ({
     }
     setGeneratingJob(true);
     setBannerMsg(null);
-    setLastPublishedJobId('');
+    setLastStudioJobId('');
     try {
       const skills = skillsInput
         .split(',')
@@ -1182,7 +1267,7 @@ export const CompanyDashboard: React.FC<CompanyDashboardProps> = ({
       setRefineInstruction('');
       await loadWorkspaceData();
       setSelectedJobId(jobId);
-      setLastPublishedJobId(targetStatus === 'published' ? jobId : '');
+      setLastStudioJobId(jobId);
       showBanner(
         targetStatus === 'draft'
           ? wasEditing
@@ -1202,7 +1287,7 @@ export const CompanyDashboard: React.FC<CompanyDashboardProps> = ({
 
   const handleStartEditJob = (job: JobPost) => {
     setEditingJobId(job.id);
-    setLastPublishedJobId('');
+    setLastStudioJobId('');
     setRoleTitle(job.title);
     setDepartment(job.department);
     setLocation(job.location);
@@ -1228,6 +1313,7 @@ export const CompanyDashboard: React.FC<CompanyDashboardProps> = ({
 
   const handleCancelEditJob = () => {
     setEditingJobId(null);
+    setLastStudioJobId('');
     setGeneratedDraft(null);
     setRoleTitle('');
     setJobNotes('');
@@ -2564,18 +2650,20 @@ export const CompanyDashboard: React.FC<CompanyDashboardProps> = ({
                 ))}
               </select>
             )}
-            <button
-              type="button"
-              onClick={() => {
-                if (editingJobId) handleCancelEditJob();
-                setActiveTab('jobs');
-              }}
-              className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium text-white bg-neutral-950 rounded-lg hover:bg-neutral-800 transition-colors whitespace-nowrap shrink-0"
-            >
-              <Plus className="w-3.5 h-3.5" />
-              <span className="hidden sm:inline">{t(lang, 'createJob')}</span>
-              <span className="sm:hidden">{t(lang, 'newJobShort')}</span>
-            </button>
+            {activeTab !== 'jobs' && (
+              <button
+                type="button"
+                onClick={() => {
+                  if (editingJobId) handleCancelEditJob();
+                  setActiveTab('jobs');
+                }}
+                className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium text-white bg-neutral-950 rounded-lg hover:bg-neutral-800 transition-colors whitespace-nowrap shrink-0"
+              >
+                <Plus className="w-3.5 h-3.5" />
+                <span className="hidden sm:inline">{t(lang, 'createJob')}</span>
+                <span className="sm:hidden">{t(lang, 'newJobShort')}</span>
+              </button>
+            )}
           </div>
         </header>
 
@@ -2806,37 +2894,26 @@ export const CompanyDashboard: React.FC<CompanyDashboardProps> = ({
 
                   {/* Company Profile & Verification Summary Bar */}
                   <div className="saas-surface rounded-xl p-5 space-y-4">
-                    <div className="flex flex-col sm:flex-row sm:items-end justify-between gap-4">
-                      <div className="flex-1 max-w-md">
-                        <label className="block text-xs font-medium text-neutral-600 mb-1.5">
-                          {t(lang, 'companyNameLabel')}
-                        </label>
-                        <div className="flex items-center gap-2">
-                          <input
-                            type="text"
-                            maxLength={120}
-                            value={companyNameInput}
-                            onChange={(e) => setCompanyNameInput(e.target.value)}
-                            className="saas-input"
-                          />
-                          <button
-                            type="button"
-                            onClick={() => void handleSaveCompanyName()}
-                            className="px-3.5 py-2 text-xs font-medium text-neutral-800 bg-neutral-100 hover:bg-neutral-200 rounded-lg transition-colors whitespace-nowrap shrink-0"
-                          >
-                            {t(lang, 'save')}
-                          </button>
-                        </div>
+                    <div className="max-w-md">
+                      <label className="block text-xs font-medium text-neutral-600 mb-1.5">
+                        {t(lang, 'companyNameLabel')}
+                      </label>
+                      <div className="flex items-center gap-2">
+                        <input
+                          type="text"
+                          maxLength={120}
+                          value={companyNameInput}
+                          onChange={(e) => setCompanyNameInput(e.target.value)}
+                          className="saas-input"
+                        />
+                        <button
+                          type="button"
+                          onClick={() => void handleSaveCompanyName()}
+                          className="px-3.5 py-2 text-xs font-medium text-neutral-800 bg-neutral-100 hover:bg-neutral-200 rounded-lg transition-colors whitespace-nowrap shrink-0"
+                        >
+                          {t(lang, 'save')}
+                        </button>
                       </div>
-
-                      <button
-                        type="button"
-                        disabled={isPendingReview}
-                        onClick={() => setActiveTab('jobs')}
-                        className="px-3.5 py-2 text-xs font-medium text-white bg-neutral-950 rounded-lg hover:bg-neutral-800 transition-colors disabled:opacity-50 whitespace-nowrap shrink-0"
-                      >
-                        {t(lang, 'createJob')}
-                      </button>
                     </div>
 
                     <div className="pt-3 border-t border-black/[0.05] flex flex-wrap items-center justify-between gap-3 text-xs text-neutral-500">
@@ -3347,96 +3424,130 @@ export const CompanyDashboard: React.FC<CompanyDashboardProps> = ({
                     <div className="lg:col-span-7 saas-surface rounded-xl p-6">
                       {!generatedDraft ? (
                         (() => {
-                          const publishedJob = lastPublishedJobId ? jobById.get(lastPublishedJobId) : null;
-                          if (publishedJob) {
+                          const studioJob = lastStudioJobId ? jobById.get(lastStudioJobId) : null;
+                          if (studioJob) {
+                            const isPublished = studioJob.status === 'published';
                             return (
                               <div className="space-y-5">
                                 <div className="flex items-start justify-between gap-3 pb-4 border-b border-black/[0.06]">
                                   <div>
-                                    <div className="flex items-center gap-2 text-emerald-700 text-xs font-semibold">
+                                    <div
+                                      className={`flex items-center gap-2 text-xs font-semibold ${
+                                        isPublished ? 'text-emerald-700' : 'text-neutral-700'
+                                      }`}
+                                    >
                                       <CheckCircle2 className="w-4 h-4" />
-                                      <span>Published &amp; Accepting CVs</span>
+                                      <span>
+                                        {isPublished ? 'Published & Accepting CVs' : 'Saved as Draft (CV Portal Paused)'}
+                                      </span>
                                     </div>
                                     <h3 className="font-display text-base font-semibold text-neutral-950 mt-1">
-                                      {publishedJob.title}
+                                      {studioJob.title}
                                     </h3>
                                     <p className="text-xs text-neutral-500 mt-0.5">
-                                      {publishedJob.department} · {publishedJob.location} · {publishedJob.salaryRange}
+                                      {studioJob.department} · {studioJob.location} · {studioJob.salaryRange}
                                     </p>
                                   </div>
-                                  <button
-                                    type="button"
-                                    onClick={() => {
-                                      setSelectedJobId(publishedJob.id);
-                                      setActiveTab('candidates');
-                                    }}
-                                    className="inline-flex items-center gap-1.5 px-3.5 py-2 text-xs font-medium text-white bg-neutral-950 rounded-lg hover:bg-neutral-800 whitespace-nowrap shrink-0"
-                                  >
-                                    <span>Open CVs &amp; Screening</span>
-                                    <ArrowRight className="w-3.5 h-3.5" />
-                                  </button>
+                                  {isPublished ? (
+                                    <button
+                                      type="button"
+                                      onClick={() => {
+                                        setSelectedJobId(studioJob.id);
+                                        setActiveTab('candidates');
+                                      }}
+                                      className="inline-flex items-center gap-1.5 px-3.5 py-2 text-xs font-medium text-white bg-neutral-950 rounded-lg hover:bg-neutral-800 whitespace-nowrap shrink-0"
+                                    >
+                                      <span>Open CVs &amp; Screening</span>
+                                      <ArrowRight className="w-3.5 h-3.5" />
+                                    </button>
+                                  ) : (
+                                    <button
+                                      type="button"
+                                      disabled={busyJobId === studioJob.id || isPendingReview}
+                                      onClick={() => void handleToggleJobPublish(studioJob)}
+                                      className="inline-flex items-center gap-1.5 px-3.5 py-2 text-xs font-medium text-white bg-neutral-950 rounded-lg hover:bg-neutral-800 disabled:opacity-40 whitespace-nowrap shrink-0"
+                                    >
+                                      <span>Publish &amp; Open CV Portal</span>
+                                      <ArrowRight className="w-3.5 h-3.5" />
+                                    </button>
+                                  )}
                                 </div>
 
-                                <div className="rounded-lg border border-black/[0.07] bg-neutral-50/70 p-4 space-y-2.5">
-                                  <p className="text-[11px] font-medium text-neutral-500">
-                                    Public Candidate CV Drop Link
-                                  </p>
+                                {isPublished && (
+                                  <div className="rounded-lg border border-black/[0.07] bg-neutral-50/70 p-4 space-y-2.5">
+                                    <p className="text-[11px] font-medium text-neutral-500">
+                                      Public Candidate CV Drop Link
+                                    </p>
+                                    <div className="flex flex-wrap items-center gap-2">
+                                      <code className="flex-1 min-w-[180px] text-xs font-mono text-neutral-800 bg-white border border-black/[0.08] rounded-md px-3 py-1.5 truncate">
+                                        {getApplyUrl(studioJob.id)}
+                                      </code>
+                                      <button
+                                        type="button"
+                                        onClick={() => void copyToClipboard(getApplyUrl(studioJob.id), `pub-url-${studioJob.id}`)}
+                                        className="inline-flex items-center gap-1 px-3 py-1.5 text-xs font-medium text-neutral-800 bg-white border border-black/[0.1] rounded-md hover:bg-neutral-100"
+                                      >
+                                        {copiedId === `pub-url-${studioJob.id}` ? <Check className="w-3.5 h-3.5 text-emerald-600" /> : <Copy className="w-3.5 h-3.5" />}
+                                        <span>{copiedId === `pub-url-${studioJob.id}` ? 'Copied Link' : 'Copy Link'}</span>
+                                      </button>
+                                      <button
+                                        type="button"
+                                        onClick={() => onNavigate(`/apply/${studioJob.id}`)}
+                                        className="inline-flex items-center gap-1 px-3 py-1.5 text-xs font-medium text-neutral-800 bg-white border border-black/[0.1] rounded-md hover:bg-neutral-100"
+                                      >
+                                        <ExternalLink className="w-3.5 h-3.5" />
+                                        <span>Open Apply Page</span>
+                                      </button>
+                                    </div>
+                                  </div>
+                                )}
+
+                                <div className="flex flex-wrap items-center justify-between gap-2 text-xs">
                                   <div className="flex flex-wrap items-center gap-2">
-                                    <code className="flex-1 min-w-[180px] text-xs font-mono text-neutral-800 bg-white border border-black/[0.08] rounded-md px-3 py-1.5 truncate">
-                                      {getApplyUrl(publishedJob.id)}
-                                    </code>
+                                    {isPublished && (
+                                      <>
+                                        <button
+                                          type="button"
+                                          onClick={() => void copyToClipboard(studioJob.facebookPost, `pub-post-${studioJob.id}`)}
+                                          className="inline-flex items-center gap-1.5 px-3 py-1.5 font-medium text-neutral-800 bg-neutral-100 hover:bg-neutral-200 rounded-lg"
+                                        >
+                                          {copiedId === `pub-post-${studioJob.id}` ? <Check className="w-3.5 h-3.5 text-emerald-600" /> : <Copy className="w-3.5 h-3.5" />}
+                                          <span>{copiedId === `pub-post-${studioJob.id}` ? 'Social Post Copied' : 'Copy Social Post'}</span>
+                                        </button>
+                                        <a
+                                          href={getFacebookShareHref(studioJob)}
+                                          target="_blank"
+                                          rel="noopener noreferrer"
+                                          className="inline-flex items-center gap-1.5 px-3 py-1.5 font-medium text-neutral-700 bg-white border border-black/[0.1] hover:bg-neutral-50 rounded-lg"
+                                        >
+                                          <Share2 className="w-3.5 h-3.5" />
+                                          <span>Share on Facebook</span>
+                                        </a>
+                                        <a
+                                          href={getLinkedInShareHref(studioJob)}
+                                          target="_blank"
+                                          rel="noopener noreferrer"
+                                          className="px-3 py-1.5 font-medium text-neutral-700 bg-white border border-black/[0.1] hover:bg-neutral-50 rounded-lg"
+                                        >
+                                          LinkedIn
+                                        </a>
+                                      </>
+                                    )}
                                     <button
                                       type="button"
-                                      onClick={() => void copyToClipboard(getApplyUrl(publishedJob.id), `pub-url-${publishedJob.id}`)}
-                                      className="inline-flex items-center gap-1 px-3 py-1.5 text-xs font-medium text-neutral-800 bg-white border border-black/[0.1] rounded-md hover:bg-neutral-100"
+                                      onClick={() => handleStartEditJob(studioJob)}
+                                      className="inline-flex items-center gap-1 px-3 py-1.5 font-medium text-neutral-700 bg-white border border-black/[0.1] hover:bg-neutral-50 rounded-lg"
                                     >
-                                      {copiedId === `pub-url-${publishedJob.id}` ? <Check className="w-3.5 h-3.5 text-emerald-600" /> : <Copy className="w-3.5 h-3.5" />}
-                                      <span>{copiedId === `pub-url-${publishedJob.id}` ? 'Copied Link' : 'Copy Link'}</span>
-                                    </button>
-                                    <button
-                                      type="button"
-                                      onClick={() => onNavigate(`/apply/${publishedJob.id}`)}
-                                      className="inline-flex items-center gap-1 px-3 py-1.5 text-xs font-medium text-neutral-800 bg-white border border-black/[0.1] rounded-md hover:bg-neutral-100"
-                                    >
-                                      <ExternalLink className="w-3.5 h-3.5" />
-                                      <span>Open Apply Page</span>
+                                      <Pencil className="w-3.5 h-3.5" />
+                                      <span>{isPublished ? 'Edit Post' : 'Resume Editing'}</span>
                                     </button>
                                   </div>
-                                </div>
-
-                                <div className="flex flex-wrap items-center gap-2 text-xs">
                                   <button
                                     type="button"
-                                    onClick={() => void copyToClipboard(publishedJob.facebookPost, `pub-post-${publishedJob.id}`)}
-                                    className="inline-flex items-center gap-1.5 px-3 py-1.5 font-medium text-neutral-800 bg-neutral-100 hover:bg-neutral-200 rounded-lg"
+                                    onClick={() => setActiveTab('overview')}
+                                    className="font-medium text-neutral-500 hover:text-neutral-950 hover:underline"
                                   >
-                                    {copiedId === `pub-post-${publishedJob.id}` ? <Check className="w-3.5 h-3.5 text-emerald-600" /> : <Copy className="w-3.5 h-3.5" />}
-                                    <span>{copiedId === `pub-post-${publishedJob.id}` ? 'Social Post Copied' : 'Copy Social Post'}</span>
-                                  </button>
-                                  <a
-                                    href={getFacebookShareHref(publishedJob)}
-                                    target="_blank"
-                                    rel="noopener noreferrer"
-                                    className="inline-flex items-center gap-1.5 px-3 py-1.5 font-medium text-neutral-700 bg-white border border-black/[0.1] hover:bg-neutral-50 rounded-lg"
-                                  >
-                                    <Share2 className="w-3.5 h-3.5" />
-                                    <span>Share on Facebook</span>
-                                  </a>
-                                  <a
-                                    href={getLinkedInShareHref(publishedJob)}
-                                    target="_blank"
-                                    rel="noopener noreferrer"
-                                    className="px-3 py-1.5 font-medium text-neutral-700 bg-white border border-black/[0.1] hover:bg-neutral-50 rounded-lg"
-                                  >
-                                    LinkedIn
-                                  </a>
-                                  <button
-                                    type="button"
-                                    onClick={() => handleStartEditJob(publishedJob)}
-                                    className="inline-flex items-center gap-1 px-3 py-1.5 font-medium text-neutral-600 hover:text-neutral-950"
-                                  >
-                                    <Pencil className="w-3.5 h-3.5" />
-                                    <span>Edit Post</span>
+                                    Manage all jobs in Overview →
                                   </button>
                                 </div>
                               </div>
@@ -3451,6 +3562,15 @@ export const CompanyDashboard: React.FC<CompanyDashboardProps> = ({
                               <p className="mt-1 text-xs text-neutral-500">
                                 Pick a quick starter or enter any role title, then click Generate with AI or Write Manually to edit, preview, and publish.
                               </p>
+                              {jobs.length > 0 && (
+                                <button
+                                  type="button"
+                                  onClick={() => setActiveTab('overview')}
+                                  className="mt-4 text-xs font-medium text-neutral-600 hover:text-neutral-950 underline"
+                                >
+                                  Edit or manage existing jobs in Overview →
+                                </button>
+                              )}
                             </div>
                           );
                         })()
@@ -3727,104 +3847,6 @@ export const CompanyDashboard: React.FC<CompanyDashboardProps> = ({
                       )}
                     </div>
                   </div>
-
-                  {/* Saved Jobs & Drafts Ledger inside Job Studio */}
-                  {jobs.length > 0 && (
-                    <div className="saas-surface rounded-xl overflow-hidden">
-                      <div className="px-5 py-3.5 border-b border-black/[0.06] flex items-center justify-between">
-                        <h3 className="font-display text-sm font-semibold text-neutral-950">
-                          {t(lang, 'savedJobsHeading')}
-                        </h3>
-                        <span className="font-mono text-xs text-neutral-400 tabular-nums">{jobs.length}</span>
-                      </div>
-                      <div className="divide-y divide-black/[0.05]">
-                        {jobs.map((job) => (
-                          <div
-                            key={job.id}
-                            className="px-5 py-3 flex flex-col sm:flex-row sm:items-center justify-between gap-3 text-xs"
-                          >
-                            <div className="min-w-0">
-                              <div className="flex items-center gap-2">
-                                <span className="font-medium text-neutral-950 text-[13px] truncate">
-                                  {job.title}
-                                </span>
-                                {(() => {
-                                  const meta = getJobStageMeta(job.status);
-                                  return (
-                                    <span className={`text-xs font-medium ${meta.toneClass}`}>
-                                      {meta.shortLabel}
-                                    </span>
-                                  );
-                                })()}
-                              </div>
-                              <p className="text-neutral-500 truncate mt-0.5">
-                                {job.department} · {job.location} · {job.qualifications.length} qualifications
-                              </p>
-                            </div>
-                            <div className="flex flex-wrap items-center gap-3 shrink-0 text-neutral-600">
-                              {isJobEditable(job.status) && (
-                                <>
-                                  <button
-                                    type="button"
-                                    onClick={() => handleStartEditJob(job)}
-                                    className="inline-flex items-center gap-1 hover:text-neutral-950"
-                                  >
-                                    <Pencil className="w-3 h-3" />
-                                    <span>Edit</span>
-                                  </button>
-                                  <button
-                                    type="button"
-                                    disabled={busyJobId === job.id}
-                                    onClick={() => void handleToggleJobPublish(job)}
-                                    className="hover:text-neutral-950"
-                                  >
-                                    {job.status === 'published' ? 'Unpublish' : 'Publish'}
-                                  </button>
-                                </>
-                              )}
-                              {job.status === 'published' && (
-                                <button
-                                  type="button"
-                                  onClick={() => void copyToClipboard(getApplyUrl(job.id), `studio-${job.id}`)}
-                                  className="hover:text-neutral-950"
-                                >
-                                  {copiedId === `studio-${job.id}` ? 'Copied Link' : 'Copy Link'}
-                                </button>
-                              )}
-                              {canDeleteJob(job.status) &&
-                                (confirmDeleteJobId === job.id ? (
-                                  <span className="inline-flex items-center gap-1.5">
-                                    <button
-                                      type="button"
-                                      disabled={busyJobId === job.id}
-                                      onClick={() => void handleDeleteJob(job)}
-                                      className="font-medium text-red-700 hover:underline"
-                                    >
-                                      Confirm?
-                                    </button>
-                                    <button
-                                      type="button"
-                                      onClick={() => setConfirmDeleteJobId('')}
-                                      className="text-neutral-400"
-                                    >
-                                      Cancel
-                                    </button>
-                                  </span>
-                                ) : (
-                                  <button
-                                    type="button"
-                                    onClick={() => setConfirmDeleteJobId(job.id)}
-                                    className="text-red-600 hover:underline"
-                                  >
-                                    Delete
-                                  </button>
-                                ))}
-                            </div>
-                          </div>
-                        ))}
-                      </div>
-                    </div>
-                  )}
                 </div>
               )}
 
@@ -3890,23 +3912,6 @@ export const CompanyDashboard: React.FC<CompanyDashboardProps> = ({
                                   )}
                                   <span>{copiedId === `cand-url-${selectedJob.id}` ? 'Copied CV Link' : t(lang, 'copyApplyLink')}</span>
                                 </button>
-                                <a
-                                  href={getFacebookShareHref(selectedJob)}
-                                  target="_blank"
-                                  rel="noopener noreferrer"
-                                  className="inline-flex items-center gap-1 px-2.5 py-1.5 text-xs font-medium text-neutral-700 bg-white border border-black/[0.09] rounded-lg hover:bg-neutral-50 whitespace-nowrap"
-                                >
-                                  <Share2 className="w-3 h-3" />
-                                  <span>Facebook</span>
-                                </a>
-                                <a
-                                  href={getLinkedInShareHref(selectedJob)}
-                                  target="_blank"
-                                  rel="noopener noreferrer"
-                                  className="inline-flex items-center gap-1 px-2.5 py-1.5 text-xs font-medium text-neutral-700 bg-white border border-black/[0.09] rounded-lg hover:bg-neutral-50 whitespace-nowrap"
-                                >
-                                  <span>LinkedIn</span>
-                                </a>
                                 <button
                                   type="button"
                                   onClick={() => onNavigate(`/apply/${selectedJob.id}`)}
@@ -3922,8 +3927,8 @@ export const CompanyDashboard: React.FC<CompanyDashboardProps> = ({
 
                         {/* Independent Screening Controls: Any custom finalist count (1..200 or All), gate, and pass threshold */}
                         <div className="pt-4 border-t border-black/[0.06] space-y-3">
-                          <div className="grid grid-cols-1 sm:grid-cols-12 gap-3 items-end">
-                            <div className="sm:col-span-4">
+                          <div className="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-12 gap-3 items-end">
+                            <div className="xl:col-span-4">
                               <label className="block text-[11px] font-medium text-neutral-500 mb-1">
                                 Additional Relevant Skills (Stage-1 &amp; AI Ranking)
                               </label>
@@ -3935,7 +3940,7 @@ export const CompanyDashboard: React.FC<CompanyDashboardProps> = ({
                                 className="saas-input py-1.5 text-xs"
                               />
                             </div>
-                            <div className="sm:col-span-2">
+                            <div className="xl:col-span-2">
                               <label className="block text-[11px] font-medium text-neutral-500 mb-1">
                                 Stage-1 Gate
                               </label>
@@ -3949,7 +3954,7 @@ export const CompanyDashboard: React.FC<CompanyDashboardProps> = ({
                                 <option value="flexible">Flexible Top-K</option>
                               </select>
                             </div>
-                            <div className="sm:col-span-4">
+                            <div className="xl:col-span-4">
                               <label className="block text-[11px] font-medium text-neutral-500 mb-1">
                                 Candidates to AI Screen (Pick Any Count)
                               </label>
@@ -3996,7 +4001,7 @@ export const CompanyDashboard: React.FC<CompanyDashboardProps> = ({
                                 />
                               </div>
                             </div>
-                            <div className="sm:col-span-2">
+                            <div className="xl:col-span-2">
                               <label className="block text-[11px] font-medium text-neutral-500 mb-1">
                                 Shortlist Cutoff %
                               </label>
@@ -4160,21 +4165,6 @@ export const CompanyDashboard: React.FC<CompanyDashboardProps> = ({
                                 onChange={(e) => setMockCustomTime(e.target.value)}
                                 className="rounded-lg border border-black/[0.1] px-2.5 py-1.5 text-xs"
                               />
-                            )}
-                            {selectedPendingMockApps.length > 0 && (
-                              <button
-                                type="button"
-                                disabled={
-                                  bulkCreatingMocks ||
-                                  !canCreateMockInterviews(selectedJob.status)
-                                }
-                                onClick={() => void handleBulkCreateMockInterviews(selectedPendingMockApps)}
-                                className="px-3 py-1.5 text-xs font-medium text-white bg-neutral-950 hover:bg-neutral-800 rounded-lg disabled:opacity-40 whitespace-nowrap transition-colors"
-                              >
-                                {bulkCreatingMocks
-                                  ? 'Creating...'
-                                  : `Send to Selected (${selectedPendingMockApps.length})`}
-                              </button>
                             )}
                             <button
                               type="button"
@@ -4576,18 +4566,6 @@ export const CompanyDashboard: React.FC<CompanyDashboardProps> = ({
                             </span>
                           </button>
                         )}
-                        {selectedJob?.status === 'mock_interview' &&
-                          jobInterviews.some((i) => i.status === 'evaluated') && (
-                            <button
-                              type="button"
-                              disabled={busyJobId === selectedJob.id}
-                              onClick={() => void handleAdvanceToFinalInterview(selectedJob)}
-                              className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium text-neutral-900 bg-white border border-black/[0.1] rounded-lg hover:bg-neutral-50 whitespace-nowrap"
-                            >
-                              <span>Advance to Final Mailer</span>
-                              <ArrowRight className="w-3.5 h-3.5" />
-                            </button>
-                          )}
                       </div>
                     </div>
 
@@ -4752,69 +4730,11 @@ export const CompanyDashboard: React.FC<CompanyDashboardProps> = ({
                   </div>
 
                   {/* Mock Interview Email Invite Previews */}
-                  {mockInviteResults.length > 0 && (
-                    <div className="saas-surface rounded-xl p-5 space-y-3">
-                      <h3 className="font-display text-sm font-semibold text-neutral-950">
-                        Mock Exam Invite Dispatch ({mockInviteResults.length})
-                      </h3>
-                      {mockInviteResults.map((res) => {
-                        const statusMeta = formatEmailStatusMeta(res);
-                        return (
-                          <div
-                            key={res.candidateId || res.email}
-                            className="pt-3 border-t border-black/[0.06] first:border-t-0 first:pt-0 flex flex-col sm:flex-row sm:items-center justify-between gap-3 text-xs"
-                          >
-                            <div className="min-w-0">
-                              <p className="font-medium text-neutral-900 truncate">
-                                {res.fullName} ({res.email})
-                              </p>
-                              <p className="text-neutral-500 truncate">{res.subject}</p>
-                              {res.error && (
-                                <p className="text-red-600 text-[11px] truncate">{res.error}</p>
-                              )}
-                            </div>
-                            <div className="flex flex-wrap items-center gap-3 shrink-0">
-                              <span className={`font-medium ${statusMeta.className}`}>
-                                {statusMeta.label}
-                              </span>
-                              <a
-                                href={buildGmailComposeUrl(res.email, res.subject, res.bodyPreview)}
-                                target="_blank"
-                                rel="noopener noreferrer"
-                                className="font-medium text-neutral-900 hover:underline"
-                              >
-                                Gmail Web
-                              </a>
-                              <button
-                                type="button"
-                                onClick={() => downloadEmlFile(res)}
-                                className="text-neutral-600 hover:text-neutral-950"
-                              >
-                                .eml
-                              </button>
-                              <button
-                                type="button"
-                                onClick={() =>
-                                  void copyToClipboard(
-                                    `To: ${res.email}\nSubject: ${res.subject}\n\n${res.bodyPreview}`,
-                                    `mock-mail-${res.candidateId || res.email}`
-                                  )
-                                }
-                                className="text-neutral-600 hover:text-neutral-950"
-                              >
-                                {copiedId === `mock-mail-${res.candidateId || res.email}` ? 'Copied' : 'Copy Email'}
-                              </button>
-                              <a
-                                href={`mailto:${encodeURIComponent(res.email)}?subject=${encodeURIComponent(res.subject)}&body=${encodeURIComponent(res.bodyPreview)}`}
-                                className="font-medium text-neutral-900 underline"
-                              >
-                                Open Mail
-                              </a>
-                            </div>
-                          </div>
-                        );
-                      })}
-                    </div>
+                  {renderDispatchResults(
+                    mockInviteResults,
+                    'mock-mail',
+                    `Mock Exam Invite Dispatch (${mockInviteResults.length})`,
+                    'card'
                   )}
                 </div>
               )}
@@ -4840,10 +4760,10 @@ export const CompanyDashboard: React.FC<CompanyDashboardProps> = ({
                       {selectedJob.status !== 'purged' && (
                         <button
                           type="button"
-                          onClick={() => setActiveTab('candidates')}
+                          onClick={() => setActiveTab(selectedJob.status === 'draft' ? 'jobs' : 'candidates')}
                           className="px-3 py-1.5 text-xs font-medium text-white bg-neutral-950 rounded-lg hover:bg-neutral-800 whitespace-nowrap shrink-0"
                         >
-                          Go to Step 3–4 (Applicants)
+                          {selectedJob.status === 'draft' ? 'Go to Step 1 (Job Studio)' : 'Go to Step 3–4 (Applicants)'}
                         </button>
                       )}
                     </div>
@@ -5088,70 +5008,7 @@ export const CompanyDashboard: React.FC<CompanyDashboardProps> = ({
                     </div>
 
                     {/* Dispatch Output */}
-                    {lastDispatchResults.length > 0 && (
-                      <div className="saas-surface rounded-xl p-5 space-y-3">
-                        <h3 className="font-display text-sm font-semibold text-neutral-950">
-                          Latest Dispatch Batch
-                        </h3>
-                        {lastDispatchResults.map((res) => {
-                          const statusMeta = formatEmailStatusMeta(res);
-                          return (
-                            <div
-                              key={res.candidateId || res.email}
-                              className="pt-3 border-t border-black/[0.06] first:border-t-0 first:pt-0 flex flex-col sm:flex-row sm:items-center justify-between gap-3 text-xs"
-                            >
-                              <div className="min-w-0">
-                                <p className="font-medium text-neutral-900 truncate">
-                                  {res.fullName} ({res.email})
-                                </p>
-                                <p className="text-neutral-500 truncate">{res.subject}</p>
-                                {res.error && (
-                                  <p className="text-red-600 text-[11px] truncate">{res.error}</p>
-                                )}
-                              </div>
-                              <div className="flex flex-wrap items-center gap-3 shrink-0">
-                                <span className={`font-medium ${statusMeta.className}`}>
-                                  {statusMeta.label}
-                                </span>
-                                <a
-                                  href={buildGmailComposeUrl(res.email, res.subject, res.bodyPreview)}
-                                  target="_blank"
-                                  rel="noopener noreferrer"
-                                  className="font-medium text-neutral-900 hover:underline"
-                                >
-                                  Gmail Web
-                                </a>
-                                <button
-                                  type="button"
-                                  onClick={() => downloadEmlFile(res)}
-                                  className="text-neutral-600 hover:text-neutral-950"
-                                >
-                                  .eml
-                                </button>
-                                <button
-                                  type="button"
-                                  onClick={() =>
-                                    void copyToClipboard(
-                                      `To: ${res.email}\nSubject: ${res.subject}\n\n${res.bodyPreview}`,
-                                      `top-mail-${res.candidateId || res.email}`
-                                    )
-                                  }
-                                  className="text-neutral-600 hover:text-neutral-950"
-                                >
-                                  {copiedId === `top-mail-${res.candidateId || res.email}` ? 'Copied' : 'Copy Email'}
-                                </button>
-                                <a
-                                  href={`mailto:${encodeURIComponent(res.email)}?subject=${encodeURIComponent(res.subject)}&body=${encodeURIComponent(res.bodyPreview)}`}
-                                  className="font-medium text-neutral-900 underline"
-                                >
-                                  Open Mail
-                                </a>
-                              </div>
-                            </div>
-                          );
-                        })}
-                      </div>
-                    )}
+                    {renderDispatchResults(lastDispatchResults, 'top-mail', 'Latest Dispatch Batch', 'card')}
 
                     {/* Post-Mock Not-Selected Polite Notice Mailer (Template #3) */}
                     <div className="saas-surface rounded-xl p-5 space-y-4">
@@ -5259,73 +5116,17 @@ export const CompanyDashboard: React.FC<CompanyDashboardProps> = ({
                         </>
                       )}
 
-                      {feedbackResults.length > 0 && (
-                        <div className="pt-3 border-t border-black/[0.06] space-y-2">
-                          <p className="text-xs font-medium text-neutral-600">Polite Notice Batch</p>
-                          {feedbackResults.map((res) => {
-                            const statusMeta = formatEmailStatusMeta(res);
-                            return (
-                              <div
-                                key={res.candidateId || res.email}
-                                className="flex flex-col sm:flex-row sm:items-center justify-between gap-2 text-xs py-1"
-                              >
-                                <div className="min-w-0">
-                                  <span className="text-neutral-800 truncate block">
-                                    {res.fullName} ({res.email})
-                                  </span>
-                                  {res.error && (
-                                    <span className="text-red-600 text-[11px] truncate block">{res.error}</span>
-                                  )}
-                                </div>
-                                <div className="flex flex-wrap items-center gap-3 shrink-0">
-                                  <span className={`font-medium ${statusMeta.className}`}>
-                                    {statusMeta.label}
-                                  </span>
-                                  <a
-                                    href={buildGmailComposeUrl(res.email, res.subject, res.bodyPreview)}
-                                    target="_blank"
-                                    rel="noopener noreferrer"
-                                    className="font-medium text-neutral-900 hover:underline"
-                                  >
-                                    Gmail Web
-                                  </a>
-                                  <button
-                                    type="button"
-                                    onClick={() => downloadEmlFile(res)}
-                                    className="text-neutral-600 hover:text-neutral-950"
-                                  >
-                                    .eml
-                                  </button>
-                                  <button
-                                    type="button"
-                                    onClick={() =>
-                                      void copyToClipboard(
-                                        `To: ${res.email}\nSubject: ${res.subject}\n\n${res.bodyPreview}`,
-                                        `fb-mail-${res.candidateId || res.email}`
-                                      )
-                                    }
-                                    className="text-neutral-600 hover:text-neutral-950"
-                                  >
-                                    {copiedId === `fb-mail-${res.candidateId || res.email}` ? 'Copied' : 'Copy Email'}
-                                  </button>
-                                  <a
-                                    href={`mailto:${encodeURIComponent(res.email)}?subject=${encodeURIComponent(res.subject)}&body=${encodeURIComponent(res.bodyPreview)}`}
-                                    className="font-medium text-neutral-900 underline"
-                                  >
-                                    Open Mail
-                                  </a>
-                                </div>
-                              </div>
-                            );
-                          })}
-                        </div>
-                      )}
+                      {renderDispatchResults(feedbackResults, 'fb-mail', 'Polite Notice Batch', 'inline')}
                     </div>
 
-                    {/* Saved Reusable Email Templates (3) */}
+                    {/* Saved Reusable Email Templates (3) — Collapsible */}
                     {savedTemplates.length > 0 && (
                       <div className="saas-surface rounded-xl p-5 space-y-4">
-                        <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2">
+                        <button
+                          type="button"
+                          onClick={() => setShowTemplatesPreview((prev) => !prev)}
+                          className="w-full flex items-center justify-between gap-3 text-left"
+                        >
                           <div>
                             <h3 className="font-display text-sm font-semibold text-neutral-950">
                               Saved Reusable Email Templates (3)
@@ -5334,70 +5135,78 @@ export const CompanyDashboard: React.FC<CompanyDashboardProps> = ({
                               Standardized templates reused automatically every time you email candidates.
                             </p>
                           </div>
-                        </div>
+                          <span className="inline-flex items-center gap-1 text-xs font-medium text-neutral-600 hover:text-neutral-950 shrink-0">
+                            <span>{showTemplatesPreview ? 'Hide Templates' : 'View Templates'}</span>
+                            {showTemplatesPreview ? <ChevronUp className="w-4 h-4" /> : <ChevronDown className="w-4 h-4" />}
+                          </span>
+                        </button>
 
-                        <div className="flex flex-wrap gap-1.5 border-b border-black/[0.06] pb-3">
-                          {savedTemplates.map((tpl) => {
-                            const active = activeTemplateTab === tpl.id;
-                            return (
-                              <button
-                                key={tpl.id}
-                                type="button"
-                                onClick={() => setActiveTemplateTab(tpl.id)}
-                                className={`px-3 py-1.5 text-xs rounded-lg border transition-colors ${
-                                  active
-                                    ? 'bg-neutral-950 text-white border-neutral-950 font-medium'
-                                    : 'bg-white text-neutral-600 border-black/[0.09] hover:bg-neutral-50'
-                                }`}
-                              >
-                                {tpl.title}
-                              </button>
-                            );
-                          })}
-                        </div>
-
-                        {(() => {
-                          const currentTpl =
-                            savedTemplates.find((tpl) => tpl.id === activeTemplateTab) || savedTemplates[0];
-                          if (!currentTpl) return null;
-                          return (
-                            <div className="space-y-3">
-                              <div className="flex flex-wrap items-start justify-between gap-2 text-xs">
-                                <div className="min-w-0">
-                                  <p className="text-neutral-500">{currentTpl.audience}</p>
-                                  <p className="mt-1 font-medium text-neutral-900">
-                                    Subject: <span className="font-normal text-neutral-700">{currentTpl.subject}</span>
-                                  </p>
-                                </div>
-                                <button
-                                  type="button"
-                                  onClick={() =>
-                                    void copyToClipboard(
-                                      `Subject: ${currentTpl.subject}\n\n${currentTpl.bodyPreview}`,
-                                      `tpl-copy-${currentTpl.id}`
-                                    )
-                                  }
-                                  className="inline-flex items-center gap-1 px-2.5 py-1 text-xs font-medium text-neutral-700 bg-neutral-100 hover:bg-neutral-200 rounded-md transition-colors shrink-0"
-                                >
-                                  {copiedId === `tpl-copy-${currentTpl.id}` ? (
-                                    <>
-                                      <Check className="w-3 h-3 text-emerald-700" />
-                                      <span>Copied</span>
-                                    </>
-                                  ) : (
-                                    <>
-                                      <Copy className="w-3 h-3" />
-                                      <span>Copy Template</span>
-                                    </>
-                                  )}
-                                </button>
-                              </div>
-                              <pre className="p-4 rounded-lg bg-[#FAFAFA] border border-black/[0.07] text-xs text-neutral-700 font-sans whitespace-pre-wrap leading-relaxed max-h-72 overflow-y-auto">
-                                {currentTpl.bodyPreview}
-                              </pre>
+                        {showTemplatesPreview && (
+                          <>
+                            <div className="flex flex-wrap gap-1.5 border-b border-black/[0.06] pb-3 pt-1">
+                              {savedTemplates.map((tpl) => {
+                                const active = activeTemplateTab === tpl.id;
+                                return (
+                                  <button
+                                    key={tpl.id}
+                                    type="button"
+                                    onClick={() => setActiveTemplateTab(tpl.id)}
+                                    className={`px-3 py-1.5 text-xs rounded-lg border transition-colors ${
+                                      active
+                                        ? 'bg-neutral-950 text-white border-neutral-950 font-medium'
+                                        : 'bg-white text-neutral-600 border-black/[0.09] hover:bg-neutral-50'
+                                    }`}
+                                  >
+                                    {tpl.title}
+                                  </button>
+                                );
+                              })}
                             </div>
-                          );
-                        })()}
+
+                            {(() => {
+                              const currentTpl =
+                                savedTemplates.find((tpl) => tpl.id === activeTemplateTab) || savedTemplates[0];
+                              if (!currentTpl) return null;
+                              return (
+                                <div className="space-y-3">
+                                  <div className="flex flex-wrap items-start justify-between gap-2 text-xs">
+                                    <div className="min-w-0">
+                                      <p className="text-neutral-500">{currentTpl.audience}</p>
+                                      <p className="mt-1 font-medium text-neutral-900">
+                                        Subject: <span className="font-normal text-neutral-700">{currentTpl.subject}</span>
+                                      </p>
+                                    </div>
+                                    <button
+                                      type="button"
+                                      onClick={() =>
+                                        void copyToClipboard(
+                                          `Subject: ${currentTpl.subject}\n\n${currentTpl.bodyPreview}`,
+                                          `tpl-copy-${currentTpl.id}`
+                                        )
+                                      }
+                                      className="inline-flex items-center gap-1 px-2.5 py-1 text-xs font-medium text-neutral-700 bg-neutral-100 hover:bg-neutral-200 rounded-md transition-colors shrink-0"
+                                    >
+                                      {copiedId === `tpl-copy-${currentTpl.id}` ? (
+                                        <>
+                                          <Check className="w-3 h-3 text-emerald-700" />
+                                          <span>Copied</span>
+                                        </>
+                                      ) : (
+                                        <>
+                                          <Copy className="w-3 h-3" />
+                                          <span>Copy Template</span>
+                                        </>
+                                      )}
+                                    </button>
+                                  </div>
+                                  <pre className="p-4 rounded-lg bg-[#FAFAFA] border border-black/[0.07] text-xs text-neutral-700 font-sans whitespace-pre-wrap leading-relaxed max-h-72 overflow-y-auto">
+                                    {currentTpl.bodyPreview}
+                                  </pre>
+                                </div>
+                              );
+                            })()}
+                          </>
+                        )}
                       </div>
                     )}
 

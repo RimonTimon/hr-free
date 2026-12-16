@@ -814,10 +814,16 @@ def merge_and_rank(payload: dict[str, Any]) -> dict[str, Any]:
             extra_note = f"; extra skills: {', '.join(extra_matched[:4])}" if extra_matched else ""
 
             if passed_stage1:
-                reason = (
-                    f"Stage-1 PASS (100% Skills, Degree & Exp {base.get('yearsExperience', 0):g}y{extra_note})."
-                )
-                recommended = True
+                if len(ai_scores) > 0:
+                    reason = (
+                        f"Stage-1 PASS (Exp {base.get('yearsExperience', 0):g}y{extra_note}) — outside AI Top-K batch."
+                    )
+                    recommended = False
+                else:
+                    reason = (
+                        f"Stage-1 PASS (100% Skills, Degree & Exp {base.get('yearsExperience', 0):g}y{extra_note})."
+                    )
+                    recommended = bool(base_score >= shortlist_threshold)
             else:
                 fail_str = ", ".join(failed_pillars[:4]) if failed_pillars else "Below criteria"
                 reason = (
