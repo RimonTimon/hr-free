@@ -293,6 +293,33 @@ service cloud.firestore {
         && data.updatedAt is timestamp;
     }
 
+    function isValidAdminSecrets(data) {
+      return data.keys().hasAll(['version', 'aiPool', 'updatedAt'])
+        && data.keys().hasOnly(['version', 'aiPool', 'emailConfig', 'updatedAt'])
+        && data.version is number && data.version >= 1 && data.version <= 100
+        && data.aiPool is map
+        && data.aiPool.keys().hasAll(['rotationScope', 'strategy', 'provider', 'model', 'customKeys', 'disabledSlotIds'])
+        && data.aiPool.keys().hasOnly([
+          'rotationScope', 'strategy', 'provider', 'model', 'customBaseUrl',
+          'providerModels', 'customKeys', 'disabledSlotIds', 'agentOverrides'
+        ])
+        && data.aiPool.rotationScope in ['unified', 'single_provider']
+        && data.aiPool.strategy in ['round_robin', 'least_used', 'failover']
+        && data.aiPool.provider in ['gemini', 'groq', 'openai_compatible']
+        && isValidString(data.aiPool.model, 1, 120)
+        && (!('customBaseUrl' in data.aiPool) || isValidString(data.aiPool.customBaseUrl, 0, 240))
+        && (!('providerModels' in data.aiPool) || data.aiPool.providerModels is map)
+        && data.aiPool.customKeys is list && data.aiPool.customKeys.size() <= 25
+        && isBoundedStringList(data.aiPool.disabledSlotIds, 30)
+        && (!('agentOverrides' in data.aiPool) || data.aiPool.agentOverrides is map)
+        && (!('emailConfig' in data) || data.emailConfig == null || (
+          data.emailConfig is map
+          && data.emailConfig.keys().hasAll(['provider'])
+          && data.emailConfig.provider in ['brevo', 'resend', 'smtp']
+        ))
+        && data.updatedAt is timestamp;
+    }
+
     // -------------------------------------------------------------------------
     // Collection Rules
     // -------------------------------------------------------------------------
@@ -574,6 +601,15 @@ service cloud.firestore {
       allow create: if isValidId(settingId) && isAdmin() && isValidSettings(incoming()) && incoming().updatedAt == request.time;
       allow update: if isValidId(settingId) && isAdmin() && isValidSettings(incoming()) && incoming().updatedAt == request.time;
       allow delete: if isValidId(settingId) && isAdmin();
+    }
+
+    // 8. Super Admin Permanent Runtime Secrets (API Keys & Email Config — Strictly Admin Only)
+    match /admin_secrets/{secretId} {
+      allow get: if isValidId(secretId) && isAdmin();
+      allow list: if isAdmin();
+      allow create: if isValidId(secretId) && isAdmin() && isValidAdminSecrets(incoming()) && incoming().updatedAt == request.time;
+      allow update: if isValidId(secretId) && isAdmin() && isValidAdminSecrets(incoming()) && incoming().updatedAt == request.time;
+      allow delete: if isValidId(secretId) && isAdmin();
     }
   }
 }

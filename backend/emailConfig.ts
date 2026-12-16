@@ -59,6 +59,17 @@ function maskSecret(secret: string): string {
   return `${trimmed.slice(0, 4)}••••${trimmed.slice(-4)}`;
 }
 
+function resolvePersistentDir(): string {
+  const localDir = path.resolve(process.cwd(), '.hireme-runtime');
+  try {
+    fs.mkdirSync(localDir, { recursive: true, mode: 0o700 });
+    fs.accessSync(localDir, fs.constants.W_OK);
+    return localDir;
+  } catch {
+    return '/tmp';
+  }
+}
+
 function getEmailRuntimeConfigPath(): string {
   const explicit = (process.env.RUNTIME_EMAIL_CONFIG_PATH || '').trim();
   if (explicit) return path.resolve(explicit);
@@ -66,7 +77,11 @@ function getEmailRuntimeConfigPath(): string {
   if (aiCfg) {
     return path.join(path.dirname(path.resolve(aiCfg)), 'hireme-email-runtime.json');
   }
-  return path.resolve('/tmp', 'hireme-email-runtime.json');
+  const preferred = path.join(resolvePersistentDir(), 'hireme-email-runtime.json');
+  if (fs.existsSync(preferred)) return preferred;
+  const legacyTmp = path.resolve('/tmp', 'hireme-email-runtime.json');
+  if (fs.existsSync(legacyTmp)) return legacyTmp;
+  return preferred;
 }
 
 function detectSmtpHost(user: string, explicitHost: string, explicitPort: number): { host: string; port: number } {
@@ -109,6 +124,7 @@ class EmailRuntimeManager {
   private persistToDisk(): void {
     const cfgPath = getEmailRuntimeConfigPath();
     try {
+      fs.mkdirSync(path.dirname(cfgPath), { recursive: true, mode: 0o700 });
       if (!this.runtime) {
         if (fs.existsSync(cfgPath)) {
           fs.unlinkSync(cfgPath);
@@ -119,6 +135,22 @@ class EmailRuntimeManager {
     } catch {
       // Non-fatal on read-only FS
     }
+  }
+
+  public hasAdminConfig(): boolean {
+    return Boolean(this.runtime);
+  }
+
+  public exportPersistentSnapshot(): EmailRuntimeConfigStored | null {
+    return this.runtime ? { ...this.runtime } : null;
+  }
+
+  public importPersistentSnapshot(saved: EmailRuntimeConfigStored | null | undefined): void {
+    if (!saved || (saved.provider !== 'brevo' && saved.provider !== 'resend' && saved.provider !== 'smtp')) {
+      return;
+    }
+    this.runtime = { ...saved };
+    this.persistToDisk();
   }
 
   private hasEnvEmailConfigured(): boolean {

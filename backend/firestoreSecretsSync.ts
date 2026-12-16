@@ -1,0 +1,341 @@
+import fs from 'fs';
+import path from 'path';
+import type { AIRouterPersistentSnapshot, AIProvider, RotationScope, RotationStrategy } from './geminiRotator.ts';
+import type { EmailRuntimeConfigStored } from './emailConfig.ts';
+
+export interface AdminSecretsDocument {
+  version: number;
+  aiPool: AIRouterPersistentSnapshot;
+  emailConfig?: EmailRuntimeConfigStored | null;
+  updatedAt?: string;
+}
+
+export interface FirestoreSyncStatus {
+  synced: boolean;
+  lastSyncedAt: string | null;
+  warning: string | null;
+  rulesUpdateRequired: boolean;
+}
+
+type FirestoreValue =
+  | { nullValue: null }
+  | { booleanValue: boolean }
+  | { integerValue: string }
+  | { doubleValue: number }
+  | { timestampValue: string }
+  | { stringValue: string }
+  | { arrayValue: { values?: FirestoreValue[] } }
+  | { mapValue: { fields?: Record<string, FirestoreValue> } };
+
+let lastSyncState: FirestoreSyncStatus = {
+  synced: false,
+  lastSyncedAt: null,
+  warning: null,
+  rulesUpdateRequired: false,
+};
+
+export function getFirestoreSyncStatus(): FirestoreSyncStatus {
+  return { ...lastSyncState };
+}
+
+function getFirebaseMeta(): { projectId: string; databaseId: string } | null {
+  try {
+    const candidates = [
+      path.resolve(import.meta.dirname, 'firebase-applet-config.json'),
+      path.resolve(process.cwd(), 'firebase-applet-config.json'),
+      path.resolve(import.meta.dirname, '..', 'firebase-applet-config.json'),
+    ];
+    for (const configPath of candidates) {
+      if (fs.existsSync(configPath)) {
+        const raw = fs.readFileSync(configPath, 'utf8');
+        const parsed = JSON.parse(raw) as { projectId?: string; firestoreDatabaseId?: string };
+        if (parsed.projectId) {
+          return {
+            projectId: parsed.projectId,
+            databaseId: parsed.firestoreDatabaseId || '(default)',
+          };
+        }
+      }
+    }
+    const envProject = (process.env.FIREBASE_PROJECT_ID || '').trim();
+    if (envProject) {
+      return {
+        projectId: envProject,
+        databaseId: (process.env.FIREBASE_DATABASE_ID || '(default)').trim(),
+      };
+    }
+    return null;
+  } catch {
+    return null;
+  }
+}
+
+function toFirestoreValue(val: unknown): FirestoreValue {
+  if (val === null || val === undefined) {
+    return { nullValue: null };
+  }
+  if (typeof val === 'boolean') {
+    return { booleanValue: val };
+  }
+  if (typeof val === 'number') {
+    if (!Number.isFinite(val)) return { integerValue: '0' };
+    if (Number.isInteger(val)) return { integerValue: String(val) };
+    return { doubleValue: val };
+  }
+  if (typeof val === 'string') {
+    return { stringValue: val };
+  }
+  if (Array.isArray(val)) {
+    return {
+      arrayValue: {
+        values: val.map((item) => toFirestoreValue(item)),
+      },
+    };
+  }
+  if (typeof val === 'object') {
+    const fields: Record<string, FirestoreValue> = {};
+    for (const [k, v] of Object.entries(val as Record<string, unknown>)) {
+      if (v !== undefined) {
+        fields[k] = toFirestoreValue(v);
+      }
+    }
+    return { mapValue: { fields } };
+  }
+  return { stringValue: String(val) };
+}
+
+function fromFirestoreValue(val: FirestoreValue | undefined): unknown {
+  if (!val || typeof val !== 'object') return undefined;
+  if ('nullValue' in val) return null;
+  if ('booleanValue' in val) return val.booleanValue;
+  if ('integerValue' in val) return Number(val.integerValue);
+  if ('doubleValue' in val) return Number(val.doubleValue);
+  if ('timestampValue' in val) return val.timestampValue;
+  if ('stringValue' in val) return val.stringValue;
+  if ('arrayValue' in val) {
+    return (val.arrayValue.values || []).map((v) => fromFirestoreValue(v));
+  }
+  if ('mapValue' in val) {
+    const out: Record<string, unknown> = {};
+    const fields = val.mapValue.fields || {};
+    for (const [k, v] of Object.entries(fields)) {
+      out[k] = fromFirestoreValue(v);
+    }
+    return out;
+  }
+  return undefined;
+}
+
+function sanitizeAiSnapshotForFirestore(snap: AIRouterPersistentSnapshot): AIRouterPersistentSnapshot {
+  const rotationScope: RotationScope =
+    snap.rotationScope === 'single_provider' ? 'single_provider' : 'unified';
+  const strategy: RotationStrategy =
+    snap.strategy === 'least_used' || snap.strategy === 'failover' ? snap.strategy : 'round_robin';
+  const provider: AIProvider =
+    snap.provider === 'groq' || snap.provider === 'openai_compatible' ? snap.provider : 'gemini';
+  const model = (snap.model || '').trim().slice(0, 120) || 'gemini-2.5-flash';
+
+  return {
+    rotationScope,
+    strategy,
+    provider,
+    model,
+    customBaseUrl: (snap.customBaseUrl || '').trim().slice(0, 240),
+    providerModels: snap.providerModels || {},
+    customKeys: (snap.customKeys || []).slice(0, 25),
+    disabledSlotIds: (snap.disabledSlotIds || []).slice(0, 30),
+    agentOverrides: snap.agentOverrides || {},
+  };
+}
+
+export async function loadAdminSecretsFromFirestore(
+  bearerToken: string
+): Promise<{
+  ok: boolean;
+  found: boolean;
+  data?: AdminSecretsDocument;
+  rulesUpdateRequired?: boolean;
+  error?: string;
+}> {
+  if (!bearerToken) {
+    return { ok: false, found: false, error: 'Missing auth token' };
+  }
+  const fb = getFirebaseMeta();
+  if (!fb) {
+    return { ok: false, found: false, error: 'Missing Firebase config' };
+  }
+
+  try {
+    const controller = new AbortController();
+    const timer = setTimeout(() => controller.abort(), 5000);
+    const url = `https://firestore.googleapis.com/v1/projects/${fb.projectId}/databases/${fb.databaseId}/documents/admin_secrets/runtime`;
+    const resp = await fetch(url, {
+      headers: { Authorization: `Bearer ${bearerToken}` },
+      signal: controller.signal,
+    }).finally(() => clearTimeout(timer));
+
+    if (resp.status === 404) {
+      lastSyncState = {
+        synced: true,
+        lastSyncedAt: lastSyncState.lastSyncedAt,
+        warning: null,
+        rulesUpdateRequired: false,
+      };
+      return { ok: true, found: false };
+    }
+
+    if (resp.status === 403) {
+      lastSyncState = {
+        synced: false,
+        lastSyncedAt: lastSyncState.lastSyncedAt,
+        warning:
+          'Firebase Security Rules need publishing for /admin_secrets so API keys sync permanently in Firestore.',
+        rulesUpdateRequired: true,
+      };
+      return { ok: false, found: false, rulesUpdateRequired: true, error: 'Permission denied by Firestore Rules' };
+    }
+
+    if (!resp.ok) {
+      const txt = await resp.text().catch(() => '');
+      return { ok: false, found: false, error: `HTTP ${resp.status}: ${txt.slice(0, 140)}` };
+    }
+
+    const docJson = (await resp.json()) as { fields?: Record<string, FirestoreValue> };
+    const decoded = fromFirestoreValue({ mapValue: { fields: docJson.fields || {} } }) as
+      | Partial<AdminSecretsDocument>
+      | undefined;
+
+    lastSyncState = {
+      synced: true,
+      lastSyncedAt: typeof decoded?.updatedAt === 'string' ? decoded.updatedAt : new Date().toISOString(),
+      warning: null,
+      rulesUpdateRequired: false,
+    };
+
+    if (!decoded || !decoded.aiPool) {
+      return { ok: true, found: false };
+    }
+
+    return {
+      ok: true,
+      found: true,
+      data: {
+        version: Number(decoded.version || 1),
+        aiPool: decoded.aiPool as AIRouterPersistentSnapshot,
+        emailConfig: (decoded.emailConfig as EmailRuntimeConfigStored | null | undefined) ?? null,
+        updatedAt: typeof decoded.updatedAt === 'string' ? decoded.updatedAt : undefined,
+      },
+    };
+  } catch (err) {
+    return {
+      ok: false,
+      found: false,
+      error: err instanceof Error ? err.message : 'Unable to load Firebase secrets',
+    };
+  }
+}
+
+export async function saveAdminSecretsToFirestore(
+  bearerToken: string,
+  payload: {
+    aiPool: AIRouterPersistentSnapshot;
+    emailConfig: EmailRuntimeConfigStored | null;
+  }
+): Promise<FirestoreSyncStatus> {
+  if (!bearerToken) {
+    return {
+      synced: false,
+      lastSyncedAt: lastSyncState.lastSyncedAt,
+      warning: 'Missing Super Admin bearer token for Firestore sync.',
+      rulesUpdateRequired: false,
+    };
+  }
+  const fb = getFirebaseMeta();
+  if (!fb) {
+    return {
+      synced: false,
+      lastSyncedAt: lastSyncState.lastSyncedAt,
+      warning: 'Firebase project configuration unavailable.',
+      rulesUpdateRequired: false,
+    };
+  }
+
+  try {
+    const cleanPool = sanitizeAiSnapshotForFirestore(payload.aiPool);
+    const fields: Record<string, FirestoreValue> = {
+      version: { integerValue: '1' },
+      aiPool: toFirestoreValue(cleanPool),
+    };
+    if (payload.emailConfig) {
+      fields.emailConfig = toFirestoreValue(payload.emailConfig);
+    }
+
+    const docName = `projects/${fb.projectId}/databases/${fb.databaseId}/documents/admin_secrets/runtime`;
+    const commitUrl = `https://firestore.googleapis.com/v1/projects/${fb.projectId}/databases/${fb.databaseId}/documents:commit`;
+
+    const controller = new AbortController();
+    const timer = setTimeout(() => controller.abort(), 5000);
+    const resp = await fetch(commitUrl, {
+      method: 'POST',
+      headers: {
+        Authorization: `Bearer ${bearerToken}`,
+        'Content-Type': 'application/json',
+      },
+      body: JSON.stringify({
+        writes: [
+          {
+            update: {
+              name: docName,
+              fields,
+            },
+            updateTransforms: [
+              {
+                fieldPath: 'updatedAt',
+                setToServerValue: 'REQUEST_TIME',
+              },
+            ],
+          },
+        ],
+      }),
+      signal: controller.signal,
+    }).finally(() => clearTimeout(timer));
+
+    if (resp.status === 403) {
+      lastSyncState = {
+        synced: false,
+        lastSyncedAt: lastSyncState.lastSyncedAt,
+        warning:
+          'Keys saved on server disk, but Firestore blocked permanent sync until you publish the updated firestore.rules in Firebase Console.',
+        rulesUpdateRequired: true,
+      };
+      return getFirestoreSyncStatus();
+    }
+
+    if (!resp.ok) {
+      const errText = await resp.text().catch(() => '');
+      lastSyncState = {
+        synced: false,
+        lastSyncedAt: lastSyncState.lastSyncedAt,
+        warning: `Firestore sync warning (HTTP ${resp.status}): ${errText.slice(0, 140)}`,
+        rulesUpdateRequired: false,
+      };
+      return getFirestoreSyncStatus();
+    }
+
+    lastSyncState = {
+      synced: true,
+      lastSyncedAt: new Date().toISOString(),
+      warning: null,
+      rulesUpdateRequired: false,
+    };
+    return getFirestoreSyncStatus();
+  } catch (err) {
+    lastSyncState = {
+      synced: false,
+      lastSyncedAt: lastSyncState.lastSyncedAt,
+      warning: err instanceof Error ? err.message : 'Firestore sync failed',
+      rulesUpdateRequired: false,
+    };
+    return getFirestoreSyncStatus();
+  }
+}

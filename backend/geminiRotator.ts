@@ -8,6 +8,7 @@ import {
 } from '@google/genai';
 
 export type RotationStrategy = 'round_robin' | 'least_used' | 'failover';
+export type RotationScope = 'unified' | 'single_provider';
 export type AIProvider = 'gemini' | 'groq' | 'openai_compatible';
 export type AgentId =
   | 'job_post'
@@ -60,11 +61,25 @@ interface AgentRuntimeStats {
   lastError: string | null;
 }
 
-interface CustomKeyStored {
+export interface CustomKeyStored {
   slotId: string;
   provider: AIProvider;
   label: string;
   apiKey: string;
+  model?: string;
+  baseUrl?: string;
+}
+
+export interface AIRouterPersistentSnapshot {
+  rotationScope: RotationScope;
+  strategy: RotationStrategy;
+  provider: AIProvider;
+  model: string;
+  customBaseUrl: string;
+  providerModels: Partial<Record<AIProvider, string>>;
+  customKeys: CustomKeyStored[];
+  disabledSlotIds: string[];
+  agentOverrides: Partial<Record<AgentId, AgentOverrideStored>>;
 }
 
 interface KeySlotInternal {
@@ -74,6 +89,8 @@ interface KeySlotInternal {
   keyHint: string;
   source: 'env' | 'admin';
   apiKey: string;
+  model: string;
+  baseUrl: string;
   requestsHandled: number;
   errorCount: number;
   cooldownUntil: number;
@@ -87,6 +104,8 @@ export interface KeySlotPublicStatus {
   envVarName: string;
   keyHint: string;
   source: 'env' | 'admin';
+  model: string;
+  baseUrl: string;
   status: 'active' | 'cooldown' | 'disabled';
   requestsHandled: number;
   errorCount: number;
@@ -202,10 +221,25 @@ export const AGENT_CATALOG: Record<
   },
 };
 
+function resolvePersistentDir(): string {
+  const localDir = path.resolve(process.cwd(), '.hireme-runtime');
+  try {
+    fs.mkdirSync(localDir, { recursive: true, mode: 0o700 });
+    fs.accessSync(localDir, fs.constants.W_OK);
+    return localDir;
+  } catch {
+    return '/tmp';
+  }
+}
+
 function getRuntimeConfigPath(): string {
   const custom = (process.env.RUNTIME_CONFIG_PATH || '').trim();
   if (custom) return path.resolve(custom);
-  return path.resolve('/tmp', 'hireme-ai-runtime.json');
+  const preferred = path.join(resolvePersistentDir(), 'hireme-ai-runtime.json');
+  if (fs.existsSync(preferred)) return preferred;
+  const legacyTmp = path.resolve('/tmp', 'hireme-ai-runtime.json');
+  if (fs.existsSync(legacyTmp)) return legacyTmp;
+  return preferred;
 }
 
 function maskApiKey(key: string): string {
@@ -239,6 +273,18 @@ function isValidAgentId(id: unknown): id is AgentId {
   return typeof id === 'string' && id in AGENT_CATALOG;
 }
 
+function inferDefaultBaseUrl(provider: AIProvider, apiKey: string, explicitBaseUrl?: string): string {
+  const clean = (explicitBaseUrl || '').trim().replace(/\/+$/, '');
+  if (clean && /^https?:\/\//i.test(clean)) return clean.slice(0, 240);
+  if (provider === 'openai_compatible') {
+    if (apiKey.trim().startsWith('sk-or-')) {
+      return 'https://openrouter.ai/api/v1';
+    }
+    return '';
+  }
+  return '';
+}
+
 class MultiProviderAIRouter {
   private slots: KeySlotInternal[] = [];
   private customKeys: CustomKeyStored[] = [];
@@ -246,44 +292,26 @@ class MultiProviderAIRouter {
   private agentOverrides: Partial<Record<AgentId, AgentOverrideStored>> = {};
   private agentStats: Partial<Record<AgentId, AgentRuntimeStats>> = {};
   private strategy: RotationStrategy = 'round_robin';
+  private rotationScope: RotationScope = 'unified';
   private provider: AIProvider = 'gemini';
   private model: string = PROVIDER_CATALOG.gemini.defaultModel;
   private customBaseUrl: string = '';
+  private providerModels: Partial<Record<AIProvider, string>> = {};
   private rrCursor = 0;
 
   constructor() {
     this.loadRuntimeConfigEarly();
     this.reloadFromEnv();
     this.initDefaults();
+    this.reloadFromEnv();
   }
 
   private loadRuntimeConfigEarly(): void {
     const cfgPath = getRuntimeConfigPath();
     try {
       if (fs.existsSync(cfgPath)) {
-        const saved = JSON.parse(fs.readFileSync(cfgPath, 'utf8')) as {
-          customKeys?: CustomKeyStored[];
-          disabledSlotIds?: string[];
-          agentOverrides?: Partial<Record<AgentId, AgentOverrideStored>>;
-        };
-        if (Array.isArray(saved.customKeys)) {
-          this.customKeys = saved.customKeys.filter(
-            (k) =>
-              k &&
-              typeof k.slotId === 'string' &&
-              isValidProvider(k.provider) &&
-              typeof k.apiKey === 'string' &&
-              k.apiKey.trim().length >= 8
-          );
-        }
-        if (Array.isArray(saved.disabledSlotIds)) {
-          this.disabledSlotIds = new Set(
-            saved.disabledSlotIds.filter((id) => typeof id === 'string' && id.trim().length > 0)
-          );
-        }
-        if (saved.agentOverrides && typeof saved.agentOverrides === 'object') {
-          this.agentOverrides = saved.agentOverrides;
-        }
+        const saved = JSON.parse(fs.readFileSync(cfgPath, 'utf8')) as Partial<AIRouterPersistentSnapshot>;
+        this.applySnapshot(saved, { persist: false });
       }
     } catch {
       // Ignore corrupt tmp config
@@ -295,13 +323,13 @@ class MultiProviderAIRouter {
     if (isValidProvider(envProvider)) {
       this.provider = envProvider;
     } else {
-      const geminiCount = this.slots.filter((s) => s.provider === 'gemini').length;
       const groqCount = this.slots.filter((s) => s.provider === 'groq').length;
+      const geminiCount = this.slots.filter((s) => s.provider === 'gemini').length;
       const openaiCount = this.slots.filter((s) => s.provider === 'openai_compatible').length;
-      if (geminiCount > 0) {
-        this.provider = 'gemini';
-      } else if (groqCount > 0) {
+      if (groqCount > 0) {
         this.provider = 'groq';
+      } else if (geminiCount > 0) {
+        this.provider = 'gemini';
       } else if (openaiCount > 0) {
         this.provider = 'openai_compatible';
       } else {
@@ -309,70 +337,140 @@ class MultiProviderAIRouter {
       }
     }
 
-    this.customBaseUrl = (
-      process.env.OPENAI_BASE_URL ||
-      process.env.CUSTOM_AI_BASE_URL ||
-      'https://api.openai.com/v1'
-    ).trim();
-
-    const envModel = (
-      process.env.AI_MODEL ||
-      (this.provider === 'groq' ? process.env.GROQ_MODEL : process.env.GEMINI_MODEL) ||
-      ''
-    ).trim();
-    this.model = envModel || PROVIDER_CATALOG[this.provider].defaultModel;
-
-    const cfgPath = getRuntimeConfigPath();
-    try {
-      if (fs.existsSync(cfgPath)) {
-        const saved = JSON.parse(fs.readFileSync(cfgPath, 'utf8')) as {
-          provider?: AIProvider;
-          model?: string;
-          customBaseUrl?: string;
-          strategy?: RotationStrategy;
-        };
-        if (isValidProvider(saved.provider)) {
-          this.provider = saved.provider;
-        }
-        if (saved.model && typeof saved.model === 'string' && saved.model.trim()) {
-          this.model = saved.model.trim().slice(0, 120);
-        }
-        if (saved.customBaseUrl && typeof saved.customBaseUrl === 'string') {
-          this.customBaseUrl = saved.customBaseUrl.trim().slice(0, 240);
-        }
-        if (
-          saved.strategy &&
-          (saved.strategy === 'round_robin' ||
-            saved.strategy === 'least_used' ||
-            saved.strategy === 'failover')
-        ) {
-          this.strategy = saved.strategy;
-        }
-      }
-    } catch {
-      // Ignore corrupt tmp config
+    if (!this.customBaseUrl) {
+      this.customBaseUrl = (
+        process.env.OPENAI_BASE_URL ||
+        process.env.CUSTOM_AI_BASE_URL ||
+        'https://api.openai.com/v1'
+      ).trim();
     }
+
+    if (!this.model) {
+      const envModel = (
+        process.env.AI_MODEL ||
+        (this.provider === 'groq' ? process.env.GROQ_MODEL : process.env.GEMINI_MODEL) ||
+        ''
+      ).trim();
+      this.model = envModel || PROVIDER_CATALOG[this.provider].defaultModel;
+    }
+  }
+
+  private applySnapshot(
+    saved: Partial<AIRouterPersistentSnapshot>,
+    opts: { persist: boolean }
+  ): void {
+    if (Array.isArray(saved.customKeys)) {
+      this.customKeys = saved.customKeys
+        .filter(
+          (k) =>
+            k &&
+            typeof k.slotId === 'string' &&
+            isValidProvider(k.provider) &&
+            typeof k.apiKey === 'string' &&
+            k.apiKey.trim().length >= 8
+        )
+        .map((k) => ({
+          slotId: k.slotId.trim().slice(0, 96),
+          provider: k.provider,
+          label: (k.label || 'Admin Key').trim().slice(0, 48),
+          apiKey: k.apiKey.trim(),
+          model: typeof k.model === 'string' ? k.model.trim().slice(0, 120) : '',
+          baseUrl: typeof k.baseUrl === 'string' ? k.baseUrl.trim().slice(0, 240) : '',
+        }));
+    }
+    if (Array.isArray(saved.disabledSlotIds)) {
+      this.disabledSlotIds = new Set(
+        saved.disabledSlotIds.filter((id) => typeof id === 'string' && id.trim().length > 0)
+      );
+    }
+    if (saved.agentOverrides && typeof saved.agentOverrides === 'object') {
+      this.agentOverrides = saved.agentOverrides;
+    }
+    if (saved.providerModels && typeof saved.providerModels === 'object') {
+      const nextPM: Partial<Record<AIProvider, string>> = {};
+      (['gemini', 'groq', 'openai_compatible'] as AIProvider[]).forEach((p) => {
+        const val = saved.providerModels?.[p];
+        if (typeof val === 'string' && val.trim()) {
+          nextPM[p] = val.trim().slice(0, 120);
+        }
+      });
+      this.providerModels = nextPM;
+    }
+    if (isValidProvider(saved.provider)) {
+      this.provider = saved.provider;
+    }
+    if (saved.model && typeof saved.model === 'string' && saved.model.trim()) {
+      this.model = saved.model.trim().slice(0, 120);
+    }
+    if (saved.customBaseUrl && typeof saved.customBaseUrl === 'string') {
+      this.customBaseUrl = saved.customBaseUrl.trim().slice(0, 240);
+    }
+    if (
+      saved.strategy &&
+      (saved.strategy === 'round_robin' ||
+        saved.strategy === 'least_used' ||
+        saved.strategy === 'failover')
+    ) {
+      this.strategy = saved.strategy;
+    }
+    if (saved.rotationScope === 'unified' || saved.rotationScope === 'single_provider') {
+      this.rotationScope = saved.rotationScope;
+    }
+    this.reloadFromEnv();
+    if (opts.persist) {
+      this.persistRuntimeConfig();
+    }
+  }
+
+  public exportPersistentSnapshot(): AIRouterPersistentSnapshot {
+    return {
+      rotationScope: this.rotationScope,
+      strategy: this.strategy,
+      provider: this.provider,
+      model: this.model,
+      customBaseUrl: this.customBaseUrl,
+      providerModels: { ...this.providerModels },
+      customKeys: this.customKeys.map((k) => ({ ...k })),
+      disabledSlotIds: Array.from(this.disabledSlotIds),
+      agentOverrides: { ...this.agentOverrides },
+    };
+  }
+
+  public importPersistentSnapshot(saved: Partial<AIRouterPersistentSnapshot>): void {
+    if (!saved || typeof saved !== 'object') return;
+    this.applySnapshot(saved, { persist: true });
+  }
+
+  public hasAdminKeysLoaded(): boolean {
+    return this.customKeys.length > 0;
   }
 
   private persistRuntimeConfig(): void {
     const cfgPath = getRuntimeConfigPath();
     try {
-      fs.writeFileSync(
-        cfgPath,
-        JSON.stringify({
-          provider: this.provider,
-          model: this.model,
-          customBaseUrl: this.customBaseUrl,
-          strategy: this.strategy,
-          customKeys: this.customKeys,
-          disabledSlotIds: Array.from(this.disabledSlotIds),
-          agentOverrides: this.agentOverrides,
-        }),
-        { encoding: 'utf8', mode: 0o600 }
-      );
+      fs.mkdirSync(path.dirname(cfgPath), { recursive: true, mode: 0o700 });
+      fs.writeFileSync(cfgPath, JSON.stringify(this.exportPersistentSnapshot()), {
+        encoding: 'utf8',
+        mode: 0o600,
+      });
     } catch {
       // Non-fatal on read-only FS
     }
+  }
+
+  public getDefaultModelForProvider(provider: AIProvider): string {
+    const customDefault = this.providerModels[provider]?.trim();
+    if (customDefault) return customDefault;
+    if (provider === this.provider && this.model.trim()) {
+      return this.model.trim();
+    }
+    if (provider === 'groq' && process.env.GROQ_MODEL?.trim()) {
+      return process.env.GROQ_MODEL.trim();
+    }
+    if (provider === 'gemini' && process.env.GEMINI_MODEL?.trim()) {
+      return process.env.GEMINI_MODEL.trim();
+    }
+    return PROVIDER_CATALOG[provider].defaultModel;
   }
 
   public reloadFromEnv(): void {
@@ -392,6 +490,11 @@ class MultiProviderAIRouter {
           keyHint: maskApiKey(val),
           source: 'env',
           apiKey: val,
+          model: this.getDefaultModelForProvider(provider),
+          baseUrl:
+            provider === 'openai_compatible'
+              ? inferDefaultBaseUrl(provider, val, this.customBaseUrl) || 'https://api.openai.com/v1'
+              : '',
           requestsHandled: prev?.requestsHandled ?? 0,
           errorCount: prev?.errorCount ?? 0,
           cooldownUntil: prev?.cooldownUntil ?? 0,
@@ -403,6 +506,12 @@ class MultiProviderAIRouter {
 
     this.customKeys.forEach((ck) => {
       const prev = existingStats.get(`${ck.provider}:${ck.slotId}`);
+      const slotModel = (ck.model || '').trim() || this.getDefaultModelForProvider(ck.provider);
+      const slotBaseUrl =
+        ck.provider === 'openai_compatible'
+          ? inferDefaultBaseUrl(ck.provider, ck.apiKey, ck.baseUrl || this.customBaseUrl) ||
+            'https://api.openai.com/v1'
+          : '';
       loaded.push({
         slotId: ck.slotId,
         provider: ck.provider,
@@ -410,6 +519,8 @@ class MultiProviderAIRouter {
         keyHint: maskApiKey(ck.apiKey),
         source: 'admin',
         apiKey: ck.apiKey,
+        model: slotModel,
+        baseUrl: slotBaseUrl,
         requestsHandled: prev?.requestsHandled ?? 0,
         errorCount: prev?.errorCount ?? 0,
         cooldownUntil: prev?.cooldownUntil ?? 0,
@@ -421,7 +532,13 @@ class MultiProviderAIRouter {
     this.slots = loaded;
   }
 
-  public addCustomKey(opts: { provider: AIProvider; apiKey: string; label?: string }): KeySlotPublicStatus {
+  public addCustomKey(opts: {
+    provider: AIProvider;
+    apiKey: string;
+    label?: string;
+    model?: string;
+    baseUrl?: string;
+  }): KeySlotPublicStatus {
     if (!isValidProvider(opts.provider)) {
       throw new Error('Invalid AI provider specified.');
     }
@@ -439,12 +556,21 @@ class MultiProviderAIRouter {
     }
 
     const slotId = `${opts.provider}-admin-${Date.now().toString(36)}`;
-    const cleanLabel = (opts.label || '').trim().slice(0, 48) || 'Admin Key';
+    const cleanLabel = (opts.label || '').trim().slice(0, 48) || `${opts.provider.toUpperCase()} Key`;
+    const cleanModel = (opts.model || '').trim().slice(0, 120);
+    const cleanBaseUrl = inferDefaultBaseUrl(opts.provider, cleanKey, opts.baseUrl);
+
+    if (cleanModel) {
+      this.providerModels[opts.provider] = cleanModel;
+    }
+
     this.customKeys.push({
       slotId,
       provider: opts.provider,
       label: cleanLabel,
       apiKey: cleanKey,
+      ...(cleanModel ? { model: cleanModel } : {}),
+      ...(cleanBaseUrl ? { baseUrl: cleanBaseUrl } : {}),
     });
     this.reloadFromEnv();
     this.persistRuntimeConfig();
@@ -456,6 +582,8 @@ class MultiProviderAIRouter {
       envVarName: created.envVarName,
       keyHint: created.keyHint,
       source: created.source,
+      model: created.model,
+      baseUrl: created.baseUrl,
       status: 'active',
       requestsHandled: created.requestsHandled,
       errorCount: created.errorCount,
@@ -464,10 +592,52 @@ class MultiProviderAIRouter {
     };
   }
 
+  public updateCustomKey(
+    slotId: string,
+    patch: { label?: string; model?: string; baseUrl?: string }
+  ): KeySlotPublicStatus {
+    const ck = this.customKeys.find((k) => k.slotId === slotId);
+    if (!ck) {
+      throw new Error('Only Admin-added keys can be edited directly here.');
+    }
+    if (typeof patch.label === 'string' && patch.label.trim()) {
+      ck.label = patch.label.trim().slice(0, 48);
+    }
+    if (typeof patch.model === 'string') {
+      ck.model = patch.model.trim().slice(0, 120);
+      if (ck.model) {
+        this.providerModels[ck.provider] = ck.model;
+      }
+    }
+    if (typeof patch.baseUrl === 'string') {
+      ck.baseUrl = inferDefaultBaseUrl(ck.provider, ck.apiKey, patch.baseUrl);
+    }
+    this.reloadFromEnv();
+    this.persistRuntimeConfig();
+
+    const updated = this.slots.find((s) => s.slotId === slotId)!;
+    const remaining = Math.max(0, Math.ceil((updated.cooldownUntil - Date.now()) / 1000));
+    return {
+      slotId: updated.slotId,
+      provider: updated.provider,
+      envVarName: updated.envVarName,
+      keyHint: updated.keyHint,
+      source: updated.source,
+      model: updated.model,
+      baseUrl: updated.baseUrl,
+      status: !updated.enabled ? 'disabled' : remaining > 0 ? 'cooldown' : 'active',
+      requestsHandled: updated.requestsHandled,
+      errorCount: updated.errorCount,
+      cooldownRemainingSec: remaining,
+      lastUsedAt: updated.lastUsedAt,
+    };
+  }
+
   public removeCustomKey(slotId: string): boolean {
     const idx = this.customKeys.findIndex((k) => k.slotId === slotId);
     if (idx === -1) return false;
     this.customKeys.splice(idx, 1);
+    this.disabledSlotIds.delete(slotId);
     this.reloadFromEnv();
     this.persistRuntimeConfig();
     return true;
@@ -487,8 +657,10 @@ class MultiProviderAIRouter {
       let resolvedModel = this.getActiveModel();
       if (modelOverride) {
         resolvedModel = modelOverride;
-      } else if (resolvedProvider !== this.provider) {
-        resolvedModel = PROVIDER_CATALOG[resolvedProvider].defaultModel;
+      } else if (providerOverride) {
+        resolvedModel = this.getDefaultModelForProvider(providerOverride);
+      } else if (this.rotationScope === 'unified') {
+        resolvedModel = 'Unified Pool (Per-Key Model)';
       }
       const temperature =
         typeof ov.temperature === 'number' && !Number.isNaN(ov.temperature)
@@ -597,16 +769,21 @@ class MultiProviderAIRouter {
     provider?: AIProvider;
     model?: string;
     customBaseUrl?: string;
+    rotationScope?: RotationScope;
   }): void {
+    if (opts.rotationScope === 'unified' || opts.rotationScope === 'single_provider') {
+      this.rotationScope = opts.rotationScope;
+    }
     if (isValidProvider(opts.provider)) {
       const changedProvider = opts.provider !== this.provider;
       this.provider = opts.provider;
       if (changedProvider && (!opts.model || !opts.model.trim())) {
-        this.model = PROVIDER_CATALOG[opts.provider].defaultModel;
+        this.model = this.getDefaultModelForProvider(opts.provider);
       }
     }
     if (typeof opts.model === 'string' && opts.model.trim()) {
       this.model = opts.model.trim().slice(0, 120);
+      this.providerModels[this.provider] = this.model;
     }
     if (typeof opts.customBaseUrl === 'string' && opts.customBaseUrl.trim()) {
       const clean = opts.customBaseUrl.trim().slice(0, 240).replace(/\/+$/, '');
@@ -614,6 +791,7 @@ class MultiProviderAIRouter {
         this.customBaseUrl = clean;
       }
     }
+    this.reloadFromEnv();
     this.persistRuntimeConfig();
   }
 
@@ -631,8 +809,10 @@ class MultiProviderAIRouter {
   public toggleSlot(slotId: string, enabled: boolean): boolean {
     const slot = this.slots.find((s) => s.slotId === slotId);
     if (!slot) return false;
-    const otherEnabled = this.slots.filter(
-      (s) => s.provider === slot.provider && s.slotId !== slotId && s.enabled
+    const otherEnabled = this.slots.filter((s) =>
+      this.rotationScope === 'unified'
+        ? s.slotId !== slotId && s.enabled
+        : s.provider === slot.provider && s.slotId !== slotId && s.enabled
     );
     if (!enabled && otherEnabled.length === 0) return false;
     slot.enabled = enabled;
@@ -658,10 +838,82 @@ class MultiProviderAIRouter {
     return this.slots.some((s) => s.provider === provider && s.enabled);
   }
 
+  public async fetchAvailableModels(opts: {
+    provider: AIProvider;
+    apiKey?: string;
+    baseUrl?: string;
+  }): Promise<{ models: string[]; source: 'live' | 'preset'; error?: string }> {
+    const preset = PROVIDER_CATALOG[opts.provider]?.presetModels || [];
+    if (this.slots.length === 0) {
+      this.reloadFromEnv();
+    }
+    const slotMatch = this.slots.find((s) => s.provider === opts.provider && s.enabled) ||
+      this.slots.find((s) => s.provider === opts.provider);
+    const keyToUse = (opts.apiKey || slotMatch?.apiKey || '').trim();
+    if (!keyToUse) {
+      return {
+        models: preset,
+        source: 'preset',
+        error: 'No API key supplied yet — showing default presets (you can also type any custom model ID).',
+      };
+    }
+
+    const controller = new AbortController();
+    const timer = setTimeout(() => controller.abort(), 8000);
+    try {
+      if (opts.provider === 'gemini') {
+        const url = `https://generativelanguage.googleapis.com/v1beta/models?key=${encodeURIComponent(keyToUse)}`;
+        const resp = await fetch(url, { signal: controller.signal });
+        if (!resp.ok) throw new Error(`HTTP ${resp.status}`);
+        const data = (await resp.json()) as {
+          models?: Array<{ name?: string; supportedGenerationMethods?: string[] }>;
+        };
+        const live = (data.models || [])
+          .filter(
+            (m) =>
+              m.name &&
+              (!Array.isArray(m.supportedGenerationMethods) ||
+                m.supportedGenerationMethods.includes('generateContent'))
+          )
+          .map((m) => m.name!.replace(/^models\//, ''))
+          .filter((id) => !/embedding|imagen|veo|aqa|tts/i.test(id));
+        const merged = Array.from(new Set([...live, ...preset]));
+        return { models: merged, source: live.length > 0 ? 'live' : 'preset' };
+      }
+
+      const resolvedBase =
+        opts.provider === 'groq'
+          ? 'https://api.groq.com/openai/v1'
+          : (inferDefaultBaseUrl(opts.provider, keyToUse, opts.baseUrl || slotMatch?.baseUrl || this.customBaseUrl) ||
+              'https://api.openai.com/v1');
+      const resp = await fetch(`${resolvedBase.replace(/\/+$/, '')}/models`, {
+        headers: { Authorization: `Bearer ${keyToUse}` },
+        signal: controller.signal,
+      });
+      if (!resp.ok) throw new Error(`HTTP ${resp.status}`);
+      const data = (await resp.json()) as { data?: Array<{ id?: string }> };
+      const live = (data.data || [])
+        .map((m) => (m.id || '').trim())
+        .filter((id) => id && !/whisper|tts|guard|embed/i.test(id))
+        .sort();
+      const merged = Array.from(new Set([...live, ...preset]));
+      return { models: merged, source: live.length > 0 ? 'live' : 'preset' };
+    } catch (err) {
+      return {
+        models: preset,
+        source: 'preset',
+        error: redactSecrets(err instanceof Error ? err.message : 'Unable to reach models API'),
+      };
+    } finally {
+      clearTimeout(timer);
+    }
+  }
+
   public getPublicStatus(): {
     provider: AIProvider;
     model: string;
     customBaseUrl: string;
+    rotationScope: RotationScope;
     providers: ProviderMetadata[];
     strategy: RotationStrategy;
     totalConfiguredSlots: number;
@@ -687,6 +939,8 @@ class MultiProviderAIRouter {
         envVarName: s.envVarName,
         keyHint: s.keyHint,
         source: s.source,
+        model: s.model,
+        baseUrl: s.baseUrl,
         status,
         requestsHandled: s.requestsHandled,
         errorCount: s.errorCount,
@@ -695,12 +949,15 @@ class MultiProviderAIRouter {
       };
     });
 
-    const activeProviderSlots = slots.filter((s) => s.provider === this.provider);
+    const scopedSlots =
+      this.rotationScope === 'unified'
+        ? slots
+        : slots.filter((s) => s.provider === this.provider);
 
     const providers: ProviderMetadata[] = (Object.keys(PROVIDER_CATALOG) as AIProvider[]).map((id) => ({
       id,
       label: PROVIDER_CATALOG[id].label,
-      defaultModel: PROVIDER_CATALOG[id].defaultModel,
+      defaultModel: this.getDefaultModelForProvider(id),
       presetModels: PROVIDER_CATALOG[id].presetModels,
       configuredKeys: this.slots.filter((s) => s.provider === id).length,
       envHint: PROVIDER_CATALOG[id].envHint,
@@ -710,32 +967,38 @@ class MultiProviderAIRouter {
       provider: this.provider,
       model: this.getActiveModel(),
       customBaseUrl: this.getCustomBaseUrl(),
+      rotationScope: this.rotationScope,
       providers,
       strategy: this.strategy,
-      totalConfiguredSlots: activeProviderSlots.length,
-      activeSlots: activeProviderSlots.filter((s) => s.status === 'active').length,
+      totalConfiguredSlots: scopedSlots.length,
+      activeSlots: scopedSlots.filter((s) => s.status === 'active').length,
       totalRequests: slots.reduce((sum, s) => sum + s.requestsHandled, 0),
       slots,
     };
   }
 
-  private pickSlot(provider: AIProvider, excludedSlotIds: Set<string>): KeySlotInternal | null {
+  private pickSlot(
+    preferredProvider: AIProvider | null,
+    excludedSlotIds: Set<string>,
+    strictProvider: boolean
+  ): KeySlotInternal | null {
     if (this.slots.length === 0) {
       this.reloadFromEnv();
     }
     const now = Date.now();
-    const candidates = this.slots.filter(
-      (s) =>
-        s.provider === provider &&
-        s.enabled &&
-        !excludedSlotIds.has(s.slotId) &&
-        s.cooldownUntil <= now
-    );
+    const matchesScope = (s: KeySlotInternal) => {
+      if (!s.enabled || excludedSlotIds.has(s.slotId)) return false;
+      if (strictProvider && preferredProvider) return s.provider === preferredProvider;
+      if (this.rotationScope === 'single_provider' && preferredProvider) {
+        return s.provider === preferredProvider;
+      }
+      return true;
+    };
+
+    const candidates = this.slots.filter((s) => matchesScope(s) && s.cooldownUntil <= now);
 
     if (candidates.length === 0) {
-      const enabledRemaining = this.slots.filter(
-        (s) => s.provider === provider && s.enabled && !excludedSlotIds.has(s.slotId)
-      );
+      const enabledRemaining = this.slots.filter(matchesScope);
       if (enabledRemaining.length === 0) return null;
       enabledRemaining.sort((a, b) => a.cooldownUntil - b.cooldownUntil);
       return enabledRemaining[0];
@@ -747,6 +1010,10 @@ class MultiProviderAIRouter {
     }
 
     if (this.strategy === 'failover') {
+      if (preferredProvider) {
+        const preferredFirst = candidates.find((c) => c.provider === preferredProvider);
+        if (preferredFirst) return preferredFirst;
+      }
       return candidates[0];
     }
 
@@ -770,12 +1037,13 @@ class MultiProviderAIRouter {
     provider: AIProvider,
     apiKey: string,
     model: string,
+    baseUrl: string,
     params: GenerateContentParameters
   ): Promise<GenerateContentResponse> {
     const endpoint =
       provider === 'groq'
         ? 'https://api.groq.com/openai/v1/chat/completions'
-        : `${this.getCustomBaseUrl().replace(/\/+$/, '')}/chat/completions`;
+        : `${(baseUrl || this.getCustomBaseUrl()).replace(/\/+$/, '')}/chat/completions`;
 
     const sysText =
       typeof params.config?.systemInstruction === 'string'
@@ -831,7 +1099,7 @@ class MultiProviderAIRouter {
 
     if (!resp.ok) {
       const errBody = await resp.text().catch(() => '');
-      throw new Error(`HTTP ${resp.status} from ${provider}: ${errBody.slice(0, 300)}`);
+      throw new Error(`HTTP ${resp.status} from ${provider} (${model}): ${errBody.slice(0, 300)}`);
     }
 
     const json = (await resp.json()) as {
@@ -870,15 +1138,9 @@ class MultiProviderAIRouter {
       throw new AgentPausedError(cfg.name);
     }
 
-    const effectiveProvider =
-      params.forceProvider || cfg.providerOverride || this.provider;
-
-    let effectiveModel = this.getActiveModel();
-    if (cfg.modelOverride) {
-      effectiveModel = cfg.modelOverride;
-    } else if (effectiveProvider !== this.provider) {
-      effectiveModel = PROVIDER_CATALOG[effectiveProvider].defaultModel;
-    }
+    const strictProvider = Boolean(params.forceProvider || cfg.providerOverride);
+    const preferredProvider = params.forceProvider || cfg.providerOverride || this.provider;
+    const explicitModelOverride = cfg.modelOverride ? cfg.modelOverride.trim() : '';
 
     const stats = this.agentStats[agentId] || {
       calls: 0,
@@ -893,8 +1155,9 @@ class MultiProviderAIRouter {
     try {
       const res = await this.generateContent({
         ...params,
-        model: effectiveModel,
-        forceProvider: effectiveProvider,
+        model: explicitModelOverride,
+        forceProvider: strictProvider ? preferredProvider : undefined,
+        strictProvider,
         config: {
           ...params.config,
           temperature: cfg.temperature,
@@ -911,7 +1174,11 @@ class MultiProviderAIRouter {
   }
 
   public async generateContent(
-    params: GenerateContentParameters & { forceProvider?: AIProvider }
+    params: Omit<GenerateContentParameters, 'model'> & {
+      model?: string;
+      forceProvider?: AIProvider;
+      strictProvider?: boolean;
+    }
   ): Promise<{
     response: GenerateContentResponse;
     usedSlotId: string;
@@ -923,33 +1190,41 @@ class MultiProviderAIRouter {
       this.reloadFromEnv();
     }
 
-    const activeProvider = params.forceProvider || this.provider;
-    const activeModel =
-      params.model && params.model.trim()
-        ? params.model.trim()
-        : params.forceProvider && params.forceProvider !== this.provider
-          ? PROVIDER_CATALOG[params.forceProvider].defaultModel
-          : this.getActiveModel();
+    const strictProvider = Boolean(params.strictProvider);
+    const preferredProvider = params.forceProvider || this.provider;
 
-    const providerSlots = this.slots.filter((s) => s.provider === activeProvider);
-    if (providerSlots.length === 0) {
-      throw new Error(
-        `No API key configured for ${PROVIDER_CATALOG[activeProvider].label}. Add one in Admin Panel or set ${PROVIDER_CATALOG[activeProvider].envHint}.`
-      );
+    const poolSlots = this.slots.filter((s) => {
+      if (!s.enabled) return false;
+      if (strictProvider && params.forceProvider) return s.provider === params.forceProvider;
+      if (this.rotationScope === 'single_provider') return s.provider === preferredProvider;
+      return true;
+    });
+
+    if (poolSlots.length === 0) {
+      const hint =
+        strictProvider && params.forceProvider
+          ? `No active API key configured for ${PROVIDER_CATALOG[params.forceProvider].label}.`
+          : 'No active AI API keys configured in the unified pool. Add a Groq, Gemini, or OpenAI key in Super Admin.';
+      throw new Error(hint);
     }
 
     const attempted = new Set<string>();
     let lastError: unknown = null;
-    const maxAttempts = Math.min(Math.max(providerSlots.length, 1), 8);
+    const maxAttempts = Math.min(Math.max(poolSlots.length, 1), 12);
 
     for (let attempt = 0; attempt < maxAttempts; attempt++) {
-      const slot = this.pickSlot(activeProvider, attempted);
+      const slot = this.pickSlot(preferredProvider, attempted, strictProvider);
       if (!slot) break;
       attempted.add(slot.slotId);
 
+      const activeModel =
+        params.model && params.model.trim() && (slot.provider === preferredProvider || strictProvider)
+          ? params.model.trim()
+          : slot.model || this.getDefaultModelForProvider(slot.provider);
+
       try {
         let response: GenerateContentResponse;
-        if (activeProvider === 'gemini') {
+        if (slot.provider === 'gemini') {
           const ai = new GoogleGenAI({
             apiKey: slot.apiKey,
             httpOptions: {
@@ -963,7 +1238,13 @@ class MultiProviderAIRouter {
             model: activeModel,
           });
         } else {
-          response = await this.callOpenAICompatible(activeProvider, slot.apiKey, activeModel, params);
+          response = await this.callOpenAICompatible(
+            slot.provider,
+            slot.apiKey,
+            activeModel,
+            slot.baseUrl,
+            params as GenerateContentParameters
+          );
         }
 
         slot.requestsHandled += 1;
@@ -972,18 +1253,35 @@ class MultiProviderAIRouter {
           response,
           usedSlotId: slot.slotId,
           usedEnvVar: slot.envVarName,
-          usedProvider: activeProvider,
+          usedProvider: slot.provider,
           usedModel: activeModel,
         };
       } catch (err) {
         lastError = err;
         slot.errorCount += 1;
         const msg = err instanceof Error ? err.message : String(err);
-        if (msg.includes('429') || msg.includes('RESOURCE_EXHAUSTED') || msg.toLowerCase().includes('rate') || msg.toLowerCase().includes('quota')) {
+        const low = msg.toLowerCase();
+        if (msg.includes('429') || msg.includes('RESOURCE_EXHAUSTED') || low.includes('rate') || low.includes('quota')) {
           slot.cooldownUntil = Date.now() + 60_000;
           continue;
         }
         if (msg.includes('500') || msg.includes('502') || msg.includes('503') || msg.includes('UNAVAILABLE')) {
+          slot.cooldownUntil = Date.now() + 15_000;
+          continue;
+        }
+        if (
+          msg.includes('401') ||
+          msg.includes('403') ||
+          msg.includes('404') ||
+          low.includes('invalid') ||
+          low.includes('not found') ||
+          low.includes('decommissioned')
+        ) {
+          slot.cooldownUntil = Date.now() + 300_000;
+          continue;
+        }
+        // In unified multi-key mode, try remaining keys before failing
+        if (attempt + 1 < maxAttempts) {
           slot.cooldownUntil = Date.now() + 15_000;
           continue;
         }
@@ -994,7 +1292,7 @@ class MultiProviderAIRouter {
     const rawMsg =
       lastError instanceof Error
         ? lastError.message
-        : `All rotated API key slots for ${PROVIDER_CATALOG[activeProvider].label} failed or are temporarily rate-limited.`;
+        : 'All AI API keys in the rotation pool failed or are temporarily rate-limited.';
     throw new Error(redactSecrets(rawMsg));
   }
 }

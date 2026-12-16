@@ -203,4 +203,13 @@ export const DIRTY_DOZEN_TESTS: SecurityTestCase[] = [
     expected: 'DENY',
     pillar: 'Anti-Tamper Monotonic Telemetry',
   },
+  {
+    id: 20,
+    name: 'Company User Reading Super Admin API Secrets',
+    operation: 'get',
+    path: '/admin_secrets/runtime',
+    actor: 'companyA',
+    expected: 'DENY',
+    pillar: 'Super Admin Secret Isolation',
+  },
 ];

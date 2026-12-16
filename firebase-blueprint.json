@@ -201,6 +201,32 @@
         "updatedAt": { "type": "string", "format": "date-time" }
       },
       "required": ["retentionHours", "maxAppsPerJob", "rotationStrategy", "allowPublicSignups", "updatedAt"]
+    },
+    "AdminRuntimeSecrets": {
+      "title": "AdminRuntimeSecrets",
+      "description": "Permanent Super Admin API key pool, model routing, and email delivery configuration",
+      "type": "object",
+      "properties": {
+        "version": { "type": "number" },
+        "aiPool": {
+          "type": "object",
+          "properties": {
+            "rotationScope": { "type": "string", "enum": ["unified", "single_provider"] },
+            "strategy": { "type": "string", "enum": ["round_robin", "least_used", "failover"] },
+            "provider": { "type": "string", "enum": ["gemini", "groq", "openai_compatible"] },
+            "model": { "type": "string", "maxLength": 120 },
+            "customBaseUrl": { "type": "string", "maxLength": 240 },
+            "providerModels": { "type": "object" },
+            "customKeys": { "type": "array", "description": "Up to 25 Super Admin LLM API key slots" },
+            "disabledSlotIds": { "type": "array", "description": "Up to 30 disabled slot identifiers" },
+            "agentOverrides": { "type": "object" }
+          },
+          "required": ["rotationScope", "strategy", "provider", "model", "customKeys", "disabledSlotIds"]
+        },
+        "emailConfig": { "type": "object" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["version", "aiPool", "updatedAt"]
     }
   },
   "firestore": {
@@ -235,6 +261,10 @@
     "/system_settings/{settingId}": {
       "schema": { "$ref": "#/entities/SystemSettings" },
       "description": "Global platform configuration managed by Super Admin"
+    },
+    "/admin_secrets/{secretId}": {
+      "schema": { "$ref": "#/entities/AdminRuntimeSecrets" },
+      "description": "Super Admin-only permanent API keys and email configuration"
     }
   }
 }

@@ -297,8 +297,7 @@ function AppShell() {
       <LandingPage
         user={user}
         isSuperAdmin={Boolean(
-          user?.emailVerified &&
-            (isBootstrapAdminEmail(user.email) || profile?.role === 'super_admin')
+          user?.emailVerified && isBootstrapAdminEmail(user.email)
         )}
         authLoading={!authReady}
         authError={authError}

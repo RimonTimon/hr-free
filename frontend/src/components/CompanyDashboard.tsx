@@ -308,11 +308,9 @@ export const CompanyDashboard: React.FC<CompanyDashboardProps> = ({
   const [retentionBusyJobId, setRetentionBusyJobId] = useState('');
   const [platformRetentionHours, setPlatformRetentionHours] = useState(24);
   const [platformMaxAppsPerJob, setPlatformMaxAppsPerJob] = useState(100);
-  const staleAutoClosedRef = useRef<Set<string>>(new Set());
 
   const isSuperAdmin =
-    Boolean(user.emailVerified) &&
-    (isBootstrapAdminEmail(user.email) || profile?.role === 'super_admin');
+    Boolean(user.emailVerified) && isBootstrapAdminEmail(user.email);
   const isPendingReview = !isSuperAdmin && profile?.verificationStatus === 'pending_review';
 
   useEffect(() => {
@@ -2006,22 +2004,6 @@ export const CompanyDashboard: React.FC<CompanyDashboardProps> = ({
       setRetentionBusyJobId('');
     }
   }, [loadWorkspaceData, platformRetentionHours, user.uid]);
-
-  // Auto-close abandoned published jobs older than 14 days so CVs never linger indefinitely
-  useEffect(() => {
-    const FOURTEEN_DAYS_MS = 14 * 86_400_000;
-    const staleJob = jobs.find(
-      (j) =>
-        j.status === 'published' &&
-        !staleAutoClosedRef.current.has(j.id) &&
-        j.createdAt?.toMillis &&
-        Date.now() - j.createdAt.toMillis() >= FOURTEEN_DAYS_MS
-    );
-    if (staleJob && !retentionBusyJobId) {
-      staleAutoClosedRef.current.add(staleJob.id);
-      void handleCompleteHiringProcess(staleJob, { silentTabSwitch: true });
-    }
-  }, [jobs, retentionBusyJobId, handleCompleteHiringProcess]);
 
   const navItems: Array<{ key: TabKey; label: string; icon: React.ComponentType<{ className?: string }> }> = [
     { key: 'overview', label: t(lang, 'overview'), icon: LayoutDashboard },

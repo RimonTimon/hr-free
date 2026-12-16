@@ -36,6 +36,7 @@ import {
   apiClearAdminEmailConfig,
   apiClearUserAuthCache,
   apiDeleteRuntimeApiKey,
+  apiFetchProviderModels,
   apiGetAdminAgentStatus,
   apiSaveAdminEmailConfig,
   apiTestAdminEmail,
@@ -43,11 +44,13 @@ import {
   apiTestSingleAgent,
   apiUpdateAgentConfig,
   apiUpdateRotationStrategy,
+  apiUpdateRuntimeApiKey,
   type AIProvider,
   type AdminAgentConfig,
   type AdminAgentStatusResponse,
   type AgentId,
   type EmailProviderChoice,
+  type RotationScope,
 } from '../lib/api';
 import {
   isBootstrapAdminEmail,
@@ -71,7 +74,6 @@ export const SuperAdminPanel: React.FC<SuperAdminPanelProps> = ({ user, onSignOu
   const [activeTab, setActiveTab] = useState<AdminTab>('users');
   const [agentStatus, setAgentStatus] = useState<AdminAgentStatusResponse | null>(null);
   const [usersList, setUsersList] = useState<UserProfile[]>([]);
-  const [adminUids, setAdminUids] = useState<Set<string>>(new Set());
   const [allJobs, setAllJobs] = useState<JobPost[]>([]);
   const [allHistories, setAllHistories] = useState<HiringHistoryRecord[]>([]);
   const [settings, setSettings] = useState<{
@@ -91,12 +93,26 @@ export const SuperAdminPanel: React.FC<SuperAdminPanelProps> = ({ user, onSignOu
     aiModel: 'gemini-2.5-flash',
     aiBaseUrl: 'https://api.openai.com/v1',
   });
-  const [savingAiConfig, setSavingAiConfig] = useState(false);
 
   const [newKeyProvider, setNewKeyProvider] = useState<AIProvider>('groq');
   const [newKeyLabel, setNewKeyLabel] = useState('');
   const [newKeyValue, setNewKeyValue] = useState('');
+  const [newKeyModel, setNewKeyModel] = useState('llama-3.3-70b-versatile');
+  const [newKeyBaseUrl, setNewKeyBaseUrl] = useState('');
+  const [modelManuallyEdited, setModelManuallyEdited] = useState(false);
+  const [fetchedModelsByProvider, setFetchedModelsByProvider] = useState<
+    Partial<Record<AIProvider, string[]>>
+  >({});
+  const [fetchingModels, setFetchingModels] = useState(false);
   const [addingKey, setAddingKey] = useState(false);
+
+  const [editingSlotId, setEditingSlotId] = useState<string | null>(null);
+  const [editSlotDraft, setEditSlotDraft] = useState<{
+    label: string;
+    model: string;
+    baseUrl: string;
+  } | null>(null);
+  const [savingSlotId, setSavingSlotId] = useState<string | null>(null);
 
   const [emailProviderChoice, setEmailProviderChoice] = useState<EmailProviderChoice>('brevo');
   const [emailApiKeyInput, setEmailApiKeyInput] = useState('');
@@ -141,30 +157,8 @@ export const SuperAdminPanel: React.FC<SuperAdminPanelProps> = ({ user, onSignOu
   const [pinging, setPinging] = useState(false);
   const [savingSettings, setSavingSettings] = useState(false);
   const [notice, setNotice] = useState<{ type: 'info' | 'error'; text: string } | null>(null);
-  const [isAdminDoc, setIsAdminDoc] = useState(false);
 
-  const isEmailAdmin =
-    Boolean(user.emailVerified) && isBootstrapAdminEmail(user.email);
-  const isAuthorized = Boolean(user.emailVerified) && (isEmailAdmin || isAdminDoc);
-
-  useEffect(() => {
-    let active = true;
-    async function checkAdminDoc() {
-      if (!user.emailVerified || isEmailAdmin) return;
-      try {
-        const snap = await getDoc(doc(db, 'admins', user.uid));
-        if (active && snap.exists()) {
-          setIsAdminDoc(true);
-        }
-      } catch {
-        // Ignore if not admin
-      }
-    }
-    void checkAdminDoc();
-    return () => {
-      active = false;
-    };
-  }, [user.uid, user.emailVerified, isEmailAdmin]);
+  const isAuthorized = Boolean(user.emailVerified) && isBootstrapAdminEmail(user.email);
 
   const loadAllAdminData = useCallback(async () => {
     if (!isAuthorized) {
@@ -173,17 +167,23 @@ export const SuperAdminPanel: React.FC<SuperAdminPanelProps> = ({ user, onSignOu
     }
     setLoading(true);
     try {
-      const [statusData, usersSnap, adminsSnap, jobsSnap, histSnap, settingsSnap] = await Promise.all([
+      const [statusData, usersSnap, jobsSnap, histSnap, settingsSnap] = await Promise.all([
         apiGetAdminAgentStatus(),
         getDocs(query(collection(db, 'users'), limit(150))),
-        getDocs(query(collection(db, 'admins'), limit(50))),
         getDocs(query(collection(db, 'jobs'), limit(150))),
         getDocs(query(collection(db, 'hiring_histories'), limit(100))),
         getDoc(doc(db, 'system_settings', 'global')),
       ]);
 
       setAgentStatus(statusData);
-      setNewKeyProvider(statusData.keyRotation.provider);
+      const initialProvider = statusData.keyRotation.provider;
+      setNewKeyProvider(initialProvider);
+      const defaultModelForInitial =
+        statusData.keyRotation.providers.find((p) => p.id === initialProvider)?.defaultModel ||
+        statusData.keyRotation.model;
+      if (defaultModelForInitial) {
+        setNewKeyModel(defaultModelForInitial);
+      }
       if (statusData.emailConfig) {
         const ec = statusData.emailConfig;
         if (ec.primaryProvider === 'brevo' || ec.primaryProvider === 'resend') {
@@ -198,7 +198,6 @@ export const SuperAdminPanel: React.FC<SuperAdminPanelProps> = ({ user, onSignOu
           setEmailSenderInput(ec.senderEmail || '');
         }
       }
-      setAdminUids(new Set(adminsSnap.docs.map((d) => d.id)));
       setUsersList(
         usersSnap.docs
           .map((d) => d.data() as UserProfile)
@@ -227,16 +226,8 @@ export const SuperAdminPanel: React.FC<SuperAdminPanelProps> = ({ user, onSignOu
       if (settingsSnap.exists()) {
         const s = settingsSnap.data() as SystemSettings;
         resolvedStrategy = s.rotationStrategy || resolvedStrategy;
-        const savedProviderHasKeys = Boolean(
-          s.aiProvider &&
-            statusData.keyRotation.providers.some(
-              (p) => p.id === s.aiProvider && p.configuredKeys > 0
-            )
-        );
-        if (s.aiProvider && savedProviderHasKeys) {
-          resolvedProvider = s.aiProvider;
-          if (s.aiModel) resolvedModel = s.aiModel;
-        }
+        if (s.aiProvider) resolvedProvider = s.aiProvider;
+        if (s.aiModel) resolvedModel = s.aiModel;
         if (s.aiBaseUrl) resolvedBaseUrl = s.aiBaseUrl;
 
         setSettings({
@@ -248,23 +239,6 @@ export const SuperAdminPanel: React.FC<SuperAdminPanelProps> = ({ user, onSignOu
           aiModel: resolvedModel,
           aiBaseUrl: resolvedBaseUrl,
         });
-
-        if (
-          resolvedProvider !== statusData.keyRotation.provider ||
-          resolvedModel !== statusData.keyRotation.model
-        ) {
-          try {
-            const synced = await apiUpdateRotationStrategy({
-              provider: resolvedProvider,
-              model: resolvedModel,
-              customBaseUrl: resolvedBaseUrl,
-              strategy: resolvedStrategy,
-            });
-            setAgentStatus((prev) => (prev ? { ...prev, keyRotation: synced.keyRotation } : prev));
-          } catch {
-            // Non-fatal sync error
-          }
-        }
       } else {
         setSettings((prev) => ({
           ...prev,
@@ -288,10 +262,7 @@ export const SuperAdminPanel: React.FC<SuperAdminPanelProps> = ({ user, onSignOu
     void loadAllAdminData();
   }, [loadAllAdminData]);
 
-  const userIsAdmin = useCallback(
-    (u: UserProfile) => adminUids.has(u.uid) || isBootstrapAdminEmail(u.email),
-    [adminUids]
-  );
+  const userIsAdmin = useCallback((u: UserProfile) => isBootstrapAdminEmail(u.email), []);
 
   const userCounts = useMemo(() => {
     let active = 0;
@@ -351,58 +322,121 @@ export const SuperAdminPanel: React.FC<SuperAdminPanelProps> = ({ user, onSignOu
     });
   }, [allJobs, jobSearch, jobStatusFilter]);
 
-  const handleSelectProvider = (nextProvider: AIProvider) => {
-    const meta = agentStatus?.keyRotation.providers?.find((p) => p.id === nextProvider);
-    setSettings((prev) => ({
-      ...prev,
-      aiProvider: nextProvider,
-      aiModel: meta?.defaultModel || prev.aiModel,
-    }));
+  const getDefaultModelForProvider = (provider: AIProvider): string => {
+    return (
+      agentStatus?.keyRotation.providers.find((p) => p.id === provider)?.defaultModel ||
+      (provider === 'groq'
+        ? 'llama-3.3-70b-versatile'
+        : provider === 'gemini'
+          ? 'gemini-2.5-flash'
+          : 'gpt-4o-mini')
+    );
   };
 
-  const handleApplyAiProviderConfig = async (e: React.FormEvent) => {
-    e.preventDefault();
-    setSavingAiConfig(true);
-    try {
-      const res = await apiUpdateRotationStrategy({
-        provider: settings.aiProvider,
-        model: settings.aiModel.trim(),
-        customBaseUrl: settings.aiBaseUrl.trim(),
-      });
-      setAgentStatus((prev) => (prev ? { ...prev, keyRotation: res.keyRotation } : prev));
-      await setDoc(
-        doc(db, 'system_settings', 'global'),
-        {
-          retentionHours: Math.max(1, Math.min(168, settings.retentionHours)),
-          maxAppsPerJob: Math.max(5, Math.min(500, settings.maxAppsPerJob)),
-          rotationStrategy: settings.rotationStrategy,
-          allowPublicSignups: settings.allowPublicSignups,
-          aiProvider: res.keyRotation.provider,
-          aiModel: res.keyRotation.model,
-          aiBaseUrl: res.keyRotation.customBaseUrl,
-          updatedAt: serverTimestamp(),
-        },
-        { merge: true }
-      ).catch(() => undefined);
+  const handleNewKeyProviderChange = (nextProvider: AIProvider) => {
+    setNewKeyProvider(nextProvider);
+    if (!modelManuallyEdited) {
+      setNewKeyModel(getDefaultModelForProvider(nextProvider));
+    }
+    if (nextProvider === 'openai_compatible' && !newKeyBaseUrl.trim()) {
+      setNewKeyBaseUrl('https://openrouter.ai/api/v1');
+    }
+  };
 
+  const handleKeyInputChange = (raw: string) => {
+    setNewKeyValue(raw);
+    const trimmed = raw.trim();
+    let detected: AIProvider | null = null;
+    if (trimmed.startsWith('gsk_')) {
+      detected = 'groq';
+    } else if (trimmed.startsWith('AIza')) {
+      detected = 'gemini';
+    } else if (trimmed.startsWith('sk-or-')) {
+      detected = 'openai_compatible';
+      if (!newKeyBaseUrl.trim()) {
+        setNewKeyBaseUrl('https://openrouter.ai/api/v1');
+      }
+    } else if (trimmed.startsWith('sk-')) {
+      detected = 'openai_compatible';
+    }
+
+    if (detected && detected !== newKeyProvider) {
+      setNewKeyProvider(detected);
+      if (!modelManuallyEdited) {
+        setNewKeyModel(getDefaultModelForProvider(detected));
+      }
+    }
+  };
+
+  const handleFetchModels = async (provider: AIProvider, apiKey?: string, baseUrl?: string) => {
+    setFetchingModels(true);
+    try {
+      const res = await apiFetchProviderModels({
+        provider,
+        apiKey: apiKey?.trim() || undefined,
+        baseUrl: baseUrl?.trim() || undefined,
+      });
+      setFetchedModelsByProvider((prev) => ({ ...prev, [provider]: res.models }));
+      if (res.source === 'live' && res.models.length > 0) {
+        setNotice({
+          type: 'info',
+          text: `Loaded ${res.models.length} live models from ${provider.toUpperCase()} API.`,
+        });
+      } else if (res.error) {
+        setNotice({
+          type: 'info',
+          text: `${res.error} Showing preset suggestions.`,
+        });
+      }
+    } catch (err) {
+      setNotice({
+        type: 'error',
+        text: err instanceof Error ? err.message : 'Unable to fetch models.',
+      });
+    } finally {
+      setFetchingModels(false);
+    }
+  };
+
+  const handleChangeRotationScope = async (rotationScope: RotationScope) => {
+    try {
+      const res = await apiUpdateRotationStrategy({ rotationScope });
+      setAgentStatus((prev) =>
+        prev
+          ? {
+              ...prev,
+              keyRotation: res.keyRotation,
+              ...(res.firestoreSync ? { firestoreSync: res.firestoreSync } : {}),
+            }
+          : prev
+      );
       setNotice({
         type: 'info',
-        text: `Active AI set to ${res.keyRotation.provider.toUpperCase()} (${res.keyRotation.model}).`,
+        text:
+          rotationScope === 'unified'
+            ? 'Unified Cross-Provider Rotation enabled across all active keys.'
+            : 'Single-provider isolation enabled.',
       });
     } catch (err) {
       setNotice({
         type: 'error',
-        text: err instanceof Error ? err.message : 'Failed to update AI provider & model.',
+        text: err instanceof Error ? err.message : 'Failed to update pool mode.',
       });
-    } finally {
-      setSavingAiConfig(false);
     }
   };
 
   const handleChangeStrategy = async (strategy: 'round_robin' | 'least_used' | 'failover') => {
     try {
       const res = await apiUpdateRotationStrategy({ strategy });
-      setAgentStatus((prev) => (prev ? { ...prev, keyRotation: res.keyRotation } : prev));
+      setAgentStatus((prev) =>
+        prev
+          ? {
+              ...prev,
+              keyRotation: res.keyRotation,
+              ...(res.firestoreSync ? { firestoreSync: res.firestoreSync } : {}),
+            }
+          : prev
+      );
       setSettings((prev) => ({ ...prev, rotationStrategy: strategy }));
       setNotice({ type: 'info', text: `Rotation strategy set to ${strategy.replace('_', ' ')}.` });
     } catch (err) {
@@ -416,7 +450,15 @@ export const SuperAdminPanel: React.FC<SuperAdminPanelProps> = ({ user, onSignOu
         toggleSlotId: slotId,
         enabled: !currentlyEnabled,
       });
-      setAgentStatus((prev) => (prev ? { ...prev, keyRotation: res.keyRotation } : prev));
+      setAgentStatus((prev) =>
+        prev
+          ? {
+              ...prev,
+              keyRotation: res.keyRotation,
+              ...(res.firestoreSync ? { firestoreSync: res.firestoreSync } : {}),
+            }
+          : prev
+      );
     } catch (err) {
       setNotice({ type: 'error', text: err instanceof Error ? err.message : 'Failed to toggle key slot.' });
     }
@@ -425,7 +467,15 @@ export const SuperAdminPanel: React.FC<SuperAdminPanelProps> = ({ user, onSignOu
   const handleResetCooldowns = async () => {
     try {
       const res = await apiUpdateRotationStrategy({ resetCooldowns: true });
-      setAgentStatus((prev) => (prev ? { ...prev, keyRotation: res.keyRotation } : prev));
+      setAgentStatus((prev) =>
+        prev
+          ? {
+              ...prev,
+              keyRotation: res.keyRotation,
+              ...(res.firestoreSync ? { firestoreSync: res.firestoreSync } : {}),
+            }
+          : prev
+      );
       setNotice({ type: 'info', text: 'All key cooldowns reset.' });
     } catch (err) {
       setNotice({ type: 'error', text: err instanceof Error ? err.message : 'Failed to clear cooldowns.' });
@@ -464,9 +514,6 @@ export const SuperAdminPanel: React.FC<SuperAdminPanelProps> = ({ user, onSignOu
       });
       await apiUpdateRotationStrategy({
         strategy: settings.rotationStrategy,
-        provider: settings.aiProvider,
-        model: settings.aiModel.trim(),
-        customBaseUrl: settings.aiBaseUrl.trim(),
       });
       setNotice({ type: 'info', text: 'Platform policies saved.' });
     } catch (err) {
@@ -482,19 +529,36 @@ export const SuperAdminPanel: React.FC<SuperAdminPanelProps> = ({ user, onSignOu
       setNotice({ type: 'error', text: 'Paste an API key first.' });
       return;
     }
+    const chosenModel = newKeyModel.trim() || getDefaultModelForProvider(newKeyProvider);
     setAddingKey(true);
     try {
       const res = await apiAddRuntimeApiKey({
         provider: newKeyProvider,
         apiKey: newKeyValue.trim(),
         label: newKeyLabel.trim() || undefined,
+        model: chosenModel,
+        baseUrl:
+          newKeyProvider === 'openai_compatible'
+            ? newKeyBaseUrl.trim() || undefined
+            : undefined,
       });
-      setAgentStatus((prev) => (prev ? { ...prev, keyRotation: res.keyRotation } : prev));
+      setAgentStatus((prev) =>
+        prev
+          ? {
+              ...prev,
+              keyRotation: res.keyRotation,
+              ...(res.firestoreSync ? { firestoreSync: res.firestoreSync } : {}),
+            }
+          : prev
+      );
       setNewKeyValue('');
       setNewKeyLabel('');
+      setModelManuallyEdited(false);
       setNotice({
         type: 'info',
-        text: `Added ${res.slot.provider.toUpperCase()} key (${res.slot.keyHint}).`,
+        text: `Added ${res.slot.provider.toUpperCase()} key (${res.slot.model}) to the Unified Pool${
+          res.firestoreSync?.synced ? ' & saved permanently in Firebase.' : '.'
+        }`,
       });
     } catch (err) {
       setNotice({
@@ -506,11 +570,54 @@ export const SuperAdminPanel: React.FC<SuperAdminPanelProps> = ({ user, onSignOu
     }
   };
 
+  const handleSaveSlotEdit = async (slotId: string) => {
+    if (!editSlotDraft) return;
+    setSavingSlotId(slotId);
+    try {
+      const res = await apiUpdateRuntimeApiKey(slotId, {
+        label: editSlotDraft.label.trim() || undefined,
+        model: editSlotDraft.model.trim() || undefined,
+        baseUrl: editSlotDraft.baseUrl.trim(),
+      });
+      setAgentStatus((prev) =>
+        prev
+          ? {
+              ...prev,
+              keyRotation: res.keyRotation,
+              ...(res.firestoreSync ? { firestoreSync: res.firestoreSync } : {}),
+            }
+          : prev
+      );
+      setEditingSlotId(null);
+      setEditSlotDraft(null);
+      setNotice({ type: 'info', text: `Updated key settings (${res.slot.model}).` });
+    } catch (err) {
+      setNotice({
+        type: 'error',
+        text: err instanceof Error ? err.message : 'Failed to update API key.',
+      });
+    } finally {
+      setSavingSlotId(null);
+    }
+  };
+
   const handleDeleteRuntimeKey = async (slotId: string) => {
     try {
       const res = await apiDeleteRuntimeApiKey(slotId);
-      setAgentStatus((prev) => (prev ? { ...prev, keyRotation: res.keyRotation } : prev));
-      setNotice({ type: 'info', text: 'Removed API key.' });
+      setAgentStatus((prev) =>
+        prev
+          ? {
+              ...prev,
+              keyRotation: res.keyRotation,
+              ...(res.firestoreSync ? { firestoreSync: res.firestoreSync } : {}),
+            }
+          : prev
+      );
+      if (editingSlotId === slotId) {
+        setEditingSlotId(null);
+        setEditSlotDraft(null);
+      }
+      setNotice({ type: 'info', text: 'Removed API key from pool & Firebase.' });
     } catch (err) {
       setNotice({
         type: 'error',
@@ -550,6 +657,7 @@ export const SuperAdminPanel: React.FC<SuperAdminPanelProps> = ({ user, onSignOu
               emailProvider: res.emailProvider,
               emailProviderLabel: res.emailProviderLabel,
               smtpHost: res.smtpHost,
+              ...(res.firestoreSync ? { firestoreSync: res.firestoreSync } : {}),
             }
           : prev
       );
@@ -583,6 +691,7 @@ export const SuperAdminPanel: React.FC<SuperAdminPanelProps> = ({ user, onSignOu
               emailProvider: res.emailProvider,
               emailProviderLabel: res.emailProviderLabel,
               smtpHost: res.smtpHost,
+              ...(res.firestoreSync ? { firestoreSync: res.firestoreSync } : {}),
             }
           : prev
       );
@@ -818,50 +927,6 @@ export const SuperAdminPanel: React.FC<SuperAdminPanelProps> = ({ user, onSignOu
     }
   };
 
-  const handleToggleAdminGrant = async (target: UserProfile) => {
-    if (isBootstrapAdminEmail(target.email)) return;
-    setBusyUserUid(target.uid);
-    const currentlyAdmin = adminUids.has(target.uid);
-    try {
-      if (currentlyAdmin) {
-        await deleteDoc(doc(db, 'admins', target.uid));
-        await updateDoc(doc(db, 'users', target.uid), {
-          role: 'company',
-          updatedAt: serverTimestamp(),
-        }).catch(() => undefined);
-        setAdminUids((prev) => {
-          const next = new Set(prev);
-          next.delete(target.uid);
-          return next;
-        });
-        setUsersList((prev) =>
-          prev.map((u) => (u.uid === target.uid ? { ...u, role: 'company' } : u))
-        );
-        setNotice({ type: 'info', text: `Revoked admin access from ${target.email}.` });
-      } else {
-        await setDoc(doc(db, 'admins', target.uid), {
-          uid: target.uid,
-          email: target.email.slice(0, 140),
-          grantedAt: serverTimestamp(),
-        });
-        await updateDoc(doc(db, 'users', target.uid), {
-          role: 'super_admin',
-          updatedAt: serverTimestamp(),
-        }).catch(() => undefined);
-        setAdminUids((prev) => new Set(prev).add(target.uid));
-        setUsersList((prev) =>
-          prev.map((u) => (u.uid === target.uid ? { ...u, role: 'super_admin' } : u))
-        );
-        setNotice({ type: 'info', text: `Granted Super Admin access to ${target.email}.` });
-      }
-      await apiClearUserAuthCache(target.uid).catch(() => undefined);
-    } catch (err) {
-      setNotice({ type: 'error', text: err instanceof Error ? err.message : 'Unable to update admin access.' });
-    } finally {
-      setBusyUserUid(null);
-    }
-  };
-
   const handleSaveInspectedCompanyName = async () => {
     if (!inspectedUser) return;
     const clean = editCompanyName.trim().slice(0, 120);
@@ -888,16 +953,8 @@ export const SuperAdminPanel: React.FC<SuperAdminPanelProps> = ({ user, onSignOu
     setBusyUserUid(target.uid);
     try {
       await deleteDoc(doc(db, 'users', target.uid));
-      if (adminUids.has(target.uid)) {
-        await deleteDoc(doc(db, 'admins', target.uid)).catch(() => undefined);
-      }
       await apiClearUserAuthCache(target.uid).catch(() => undefined);
       setUsersList((prev) => prev.filter((u) => u.uid !== target.uid));
-      setAdminUids((prev) => {
-        const next = new Set(prev);
-        next.delete(target.uid);
-        return next;
-      });
       setConfirmRemoveUid(null);
       if (inspectedUser?.uid === target.uid) setInspectedUser(null);
       setNotice({
@@ -1097,12 +1154,7 @@ export const SuperAdminPanel: React.FC<SuperAdminPanelProps> = ({ user, onSignOu
     );
   }
 
-  const activeProviderMeta = agentStatus?.keyRotation.providers.find(
-    (p) => p.id === agentStatus.keyRotation.provider
-  );
-  const activeProviderHasNoKeys = Boolean(
-    activeProviderMeta && activeProviderMeta.configuredKeys === 0
-  );
+  const activeProviderHasNoKeys = (agentStatus?.keyRotation.activeSlots || 0) === 0;
 
   return (
     <div className="min-h-screen bg-[#FAFAFA] text-neutral-900">
@@ -1197,7 +1249,7 @@ export const SuperAdminPanel: React.FC<SuperAdminPanelProps> = ({ user, onSignOu
                 </p>
               </div>
               <div className="bg-white p-4 sm:p-5">
-                <p className="text-xs font-medium text-neutral-500">API Keys Ready</p>
+                <p className="text-xs font-medium text-neutral-500">Unified AI Key Pool</p>
                 <p
                   className={`mt-1 font-mono text-2xl font-semibold tabular-nums ${
                     activeProviderHasNoKeys ? 'text-amber-700' : 'text-emerald-700'
@@ -1206,7 +1258,10 @@ export const SuperAdminPanel: React.FC<SuperAdminPanelProps> = ({ user, onSignOu
                   {agentStatus?.keyRotation.activeSlots || 0} / {agentStatus?.keyRotation.totalConfiguredSlots || 0}
                 </p>
                 <p className="mt-1 text-[11px] font-mono text-neutral-400 truncate">
-                  {agentStatus?.keyRotation.provider.toUpperCase()} · {agentStatus?.keyRotation.model}
+                  {agentStatus?.keyRotation.rotationScope === 'unified'
+                    ? 'All Providers Rotating'
+                    : agentStatus?.keyRotation.provider.toUpperCase()}{' '}
+                  · {agentStatus?.keyRotation.strategy.replace('_', ' ')}
                 </p>
               </div>
               <div className="bg-white p-4 sm:p-5">
@@ -1307,7 +1362,6 @@ export const SuperAdminPanel: React.FC<SuperAdminPanelProps> = ({ user, onSignOu
                     const isSelf =
                       u.uid === user.uid ||
                       (u.email || '').toLowerCase() === (user.email || '').toLowerCase();
-                    const isBootstrap = isBootstrapAdminEmail(u.email);
                     const isAdminAccount = userIsAdmin(u);
                     const isSuspended = u.status === 'suspended';
                     const needsApproval = vStatus === 'pending_review' || isSuspended;
@@ -1441,20 +1495,6 @@ export const SuperAdminPanel: React.FC<SuperAdminPanelProps> = ({ user, onSignOu
                               >
                                 {isSuspended ? 'Activate' : 'Suspend'}
                               </button>
-                              {!isBootstrap && (
-                                <button
-                                  type="button"
-                                  disabled={rowBusy}
-                                  onClick={() => void handleToggleAdminGrant(u)}
-                                  className={`px-2.5 py-1.5 rounded-lg border font-medium transition-colors disabled:opacity-50 whitespace-nowrap ${
-                                    adminUids.has(u.uid)
-                                      ? 'border-blue-200 bg-blue-50 text-blue-700 hover:bg-blue-100'
-                                      : 'border-black/[0.08] text-neutral-600 hover:text-neutral-950 hover:bg-neutral-50'
-                                  }`}
-                                >
-                                  {adminUids.has(u.uid) ? 'Revoke Admin' : 'Make Admin'}
-                                </button>
-                              )}
                               {confirmingDelete ? (
                                 <span className="inline-flex items-center gap-2 pl-1">
                                   <button
@@ -1496,54 +1536,114 @@ export const SuperAdminPanel: React.FC<SuperAdminPanelProps> = ({ user, onSignOu
               </div>
             )}
 
-            {/* TAB 2: API KEYS & AI PROVIDER */}
+            {/* TAB 2: UNIFIED AI KEY POOL & EMAIL API */}
             {activeTab === 'keys' && (
               <div className="space-y-6">
                 {activeProviderHasNoKeys && (
                   <div className="rounded-xl border border-amber-200 bg-amber-50/80 px-5 py-3 text-xs text-amber-900 flex flex-wrap items-center justify-between gap-3">
                     <span>
-                      Current active provider ({agentStatus?.keyRotation.provider.toUpperCase()}) has 0 configured keys. Add a key below or switch Default Provider.
+                      No active AI API keys in the pool yet. Paste a Groq, Gemini, or OpenAI/OpenRouter key below — every AI agent across the platform will start working immediately.
                     </span>
                   </div>
                 )}
 
-                <div className="grid grid-cols-1 lg:grid-cols-12 gap-6 items-start">
-                  <div className="lg:col-span-5 space-y-6">
-                    {/* Add API Key */}
-                    <form
-                      onSubmit={handleAddRuntimeKey}
-                      className="bg-white border border-black/[0.07] rounded-xl p-6 space-y-4"
-                    >
-                      <div className="flex items-center justify-between">
-                        <div className="flex items-center gap-2">
-                          <KeyRound className="w-4 h-4 text-neutral-700" />
-                          <h2 className="font-display text-sm font-semibold text-neutral-950">
-                            Add API Key
-                          </h2>
-                        </div>
-                        <button
-                          type="button"
-                          disabled={pinging}
-                          onClick={() => void handleTestRotation()}
-                          className="text-xs font-medium text-neutral-600 hover:text-neutral-950 underline"
-                        >
-                          {pinging ? 'Testing...' : 'Test Ping'}
-                        </button>
-                      </div>
+                {/* Firebase Permanent Sync Status Bar */}
+                <div className="bg-white border border-black/[0.07] rounded-xl px-5 py-3.5 flex flex-col sm:flex-row sm:items-center justify-between gap-3 text-xs">
+                  <div className="space-y-0.5">
+                    <div className="flex items-center gap-2 font-medium text-neutral-950">
+                      <span
+                        className={`inline-block w-2 h-2 rounded-full ${
+                          agentStatus?.firestoreSync?.synced
+                            ? 'bg-emerald-600'
+                            : agentStatus?.firestoreSync?.rulesUpdateRequired
+                              ? 'bg-amber-500'
+                              : 'bg-neutral-400'
+                        }`}
+                      />
+                      <span>
+                        {agentStatus?.firestoreSync?.synced
+                          ? 'Permanent Firebase Storage Active (Saved until you delete)'
+                          : agentStatus?.firestoreSync?.rulesUpdateRequired
+                            ? 'Firestore Rules Update Needed for Permanent Firebase Sync'
+                            : 'Local Runtime Storage Active'}
+                      </span>
+                    </div>
+                    <p className="text-neutral-500">
+                      {agentStatus?.firestoreSync?.warning
+                        ? agentStatus.firestoreSync.warning
+                        : 'All keys added below stay saved permanently in Firebase Firestore and rotate across every AI agent automatically.'}
+                    </p>
+                  </div>
+                  <button
+                    type="button"
+                    disabled={pinging}
+                    onClick={() => void handleTestRotation()}
+                    className="px-3.5 py-1.5 rounded-lg border border-black/[0.1] bg-neutral-50 hover:bg-neutral-100 text-neutral-900 font-medium whitespace-nowrap shrink-0 transition-colors"
+                  >
+                    {pinging ? 'Testing Pool...' : 'Test Unified AI Ping'}
+                  </button>
+                </div>
 
+                {pingResult && (
+                  <div className="text-xs font-mono bg-neutral-950 text-white rounded-xl px-4 py-2.5 flex items-center justify-between gap-3">
+                    <span>{pingResult}</span>
+                    <button
+                      type="button"
+                      onClick={() => setPingResult('')}
+                      className="text-neutral-400 hover:text-white text-[11px]"
+                    >
+                      Clear
+                    </button>
+                  </div>
+                )}
+
+                <div className="grid grid-cols-1 lg:grid-cols-12 gap-6 items-start">
+                  {/* Left: Ultra-Simple Add Key Form */}
+                  <form
+                    onSubmit={handleAddRuntimeKey}
+                    className="lg:col-span-5 bg-white border border-black/[0.07] rounded-xl p-6 space-y-4"
+                  >
+                    <div>
+                      <div className="flex items-center gap-2">
+                        <KeyRound className="w-4 h-4 text-neutral-700" />
+                        <h2 className="font-display text-sm font-semibold text-neutral-950">
+                          Step 1 · Add LLM API Key
+                        </h2>
+                      </div>
+                      <p className="text-[11px] text-neutral-500 mt-1 leading-relaxed">
+                        Paste any Groq (<span className="font-mono">gsk_...</span>), Gemini (<span className="font-mono">AIza...</span>), or OpenRouter/OpenAI (<span className="font-mono">sk-...</span>) key. Type any model ID you want — no model restrictions.
+                      </p>
+                    </div>
+
+                    <div>
+                      <label className="block text-[11px] font-medium text-neutral-600 mb-1">
+                        API Key * (Auto-detects provider)
+                      </label>
+                      <input
+                        type="password"
+                        value={newKeyValue}
+                        onChange={(e) => handleKeyInputChange(e.target.value)}
+                        placeholder="Paste gsk_..., AIza..., or sk-..."
+                        autoComplete="off"
+                        className="saas-input text-xs font-mono"
+                      />
+                    </div>
+
+                    <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
                       <div>
-                        <label className="block text-[11px] font-medium text-neutral-600 mb-1">Provider</label>
+                        <label className="block text-[11px] font-medium text-neutral-600 mb-1">
+                          Provider
+                        </label>
                         <select
                           value={newKeyProvider}
-                          onChange={(e) => setNewKeyProvider(e.target.value as AIProvider)}
+                          onChange={(e) => handleNewKeyProviderChange(e.target.value as AIProvider)}
                           className="saas-input text-xs"
                         >
-                          <option value="groq">Groq Cloud (gsk_...)</option>
-                          <option value="gemini">Google Gemini (AIza...)</option>
-                          <option value="openai_compatible">OpenAI / Custom</option>
+                          <option value="groq">Groq Cloud (gsk_)</option>
+                          <option value="gemini">Google Gemini (AIza)</option>
+                          <option value="openai_compatible">OpenAI / OpenRouter / Custom</option>
                         </select>
                       </div>
-
                       <div>
                         <label className="block text-[11px] font-medium text-neutral-600 mb-1">
                           Label (Optional)
@@ -1552,153 +1652,130 @@ export const SuperAdminPanel: React.FC<SuperAdminPanelProps> = ({ user, onSignOu
                           type="text"
                           value={newKeyLabel}
                           onChange={(e) => setNewKeyLabel(e.target.value)}
-                          placeholder="e.g. Groq Key 2"
+                          placeholder="e.g. Groq Key 1"
                           className="saas-input text-xs"
                         />
                       </div>
+                    </div>
 
-                      <div>
-                        <label className="block text-[11px] font-medium text-neutral-600 mb-1">API Key *</label>
-                        <input
-                          type="password"
-                          value={newKeyValue}
-                          onChange={(e) => setNewKeyValue(e.target.value)}
-                          placeholder="Paste secret key..."
-                          autoComplete="off"
-                          className="saas-input text-xs font-mono"
-                        />
-                      </div>
-
-                      <button
-                        type="submit"
-                        disabled={addingKey}
-                        className="w-full inline-flex items-center justify-center gap-1.5 py-2 px-4 text-xs font-medium text-white bg-neutral-950 rounded-lg hover:bg-neutral-800 disabled:opacity-50 transition-colors"
-                      >
-                        <Plus className="w-3.5 h-3.5" />
-                        <span>{addingKey ? 'Adding...' : 'Add API Key'}</span>
-                      </button>
-
-                      {pingResult && (
-                        <p className="text-xs font-mono bg-neutral-50 border border-black/[0.06] rounded-lg px-3 py-2 text-neutral-800">
-                          {pingResult}
-                        </p>
-                      )}
-                    </form>
-
-                    {/* Global Provider & Model */}
-                    <form
-                      onSubmit={handleApplyAiProviderConfig}
-                      className="bg-white border border-black/[0.07] rounded-xl p-6 space-y-4"
-                    >
-                      <h2 className="font-display text-sm font-semibold text-neutral-950">
-                        Default AI Provider & Model
-                      </h2>
-
-                      <div className="grid grid-cols-3 gap-2">
-                        {(agentStatus?.keyRotation.providers || []).map((p) => {
-                          const selected = settings.aiProvider === p.id;
-                          return (
-                            <button
-                              key={p.id}
-                              type="button"
-                              onClick={() => handleSelectProvider(p.id)}
-                              className={`text-left px-3 py-2 rounded-lg border text-xs transition-colors ${
-                                selected
-                                  ? 'bg-neutral-950 border-neutral-950 text-white'
-                                  : 'bg-white border-black/[0.08] text-neutral-700 hover:bg-neutral-50'
-                              }`}
-                            >
-                              <div className="font-medium truncate">
-                                {p.id === 'openai_compatible' ? 'OpenAI' : p.label.split(' ')[0]}
-                              </div>
-                              <div
-                                className={`font-mono text-[10px] mt-0.5 ${
-                                  selected ? 'text-neutral-300' : 'text-neutral-400'
-                                }`}
-                              >
-                                {p.configuredKeys} key{p.configuredKeys === 1 ? '' : 's'}
-                              </div>
-                            </button>
-                          );
-                        })}
-                      </div>
-
-                      <div>
-                        <label className="block text-[11px] font-medium text-neutral-600 mb-1">
-                          Preset Model
+                    <div>
+                      <div className="flex items-center justify-between mb-1">
+                        <label className="block text-[11px] font-medium text-neutral-600">
+                          Model ID * (Type ANY model name)
                         </label>
-                        <select
-                          value={
-                            (
-                              agentStatus?.keyRotation.providers.find((p) => p.id === settings.aiProvider)
-                                ?.presetModels || []
-                            ).includes(settings.aiModel)
-                              ? settings.aiModel
-                              : '__custom__'
+                        <button
+                          type="button"
+                          disabled={fetchingModels}
+                          onClick={() =>
+                            void handleFetchModels(newKeyProvider, newKeyValue, newKeyBaseUrl)
                           }
+                          className="text-[11px] font-medium text-neutral-700 hover:text-neutral-950 underline disabled:opacity-50"
+                        >
+                          {fetchingModels ? 'Loading models...' : 'Load Live Models'}
+                        </button>
+                      </div>
+                      <input
+                        type="text"
+                        list={`model-suggestions-${newKeyProvider}`}
+                        value={newKeyModel}
+                        onChange={(e) => {
+                          setModelManuallyEdited(true);
+                          setNewKeyModel(e.target.value);
+                        }}
+                        placeholder="e.g. llama-3.3-70b-versatile or any new model ID"
+                        className="saas-input text-xs font-mono"
+                      />
+                      <datalist id={`model-suggestions-${newKeyProvider}`}>
+                        {Array.from(
+                          new Set([
+                            ...(fetchedModelsByProvider[newKeyProvider] || []),
+                            ...(agentStatus?.keyRotation.providers.find(
+                              (p) => p.id === newKeyProvider
+                            )?.presetModels || []),
+                          ])
+                        ).map((m) => (
+                          <option key={m} value={m} />
+                        ))}
+                      </datalist>
+                      {(fetchedModelsByProvider[newKeyProvider] || []).length > 0 && (
+                        <select
+                          value=""
                           onChange={(e) => {
-                            if (e.target.value !== '__custom__') {
-                              setSettings((prev) => ({ ...prev, aiModel: e.target.value }));
+                            if (e.target.value) {
+                              setModelManuallyEdited(true);
+                              setNewKeyModel(e.target.value);
                             }
                           }}
-                          className="saas-input text-xs font-mono"
+                          className="saas-input text-[11px] font-mono mt-1.5 text-neutral-600"
                         >
-                          {(
-                            agentStatus?.keyRotation.providers.find((p) => p.id === settings.aiProvider)
-                              ?.presetModels || []
-                          ).map((m) => (
+                          <option value="">
+                            Pick from {(fetchedModelsByProvider[newKeyProvider] || []).length} live models...
+                          </option>
+                          {(fetchedModelsByProvider[newKeyProvider] || []).map((m) => (
                             <option key={m} value={m}>
                               {m}
                             </option>
                           ))}
-                          <option value="__custom__">Custom Model...</option>
                         </select>
-                      </div>
+                      )}
+                    </div>
 
+                    {newKeyProvider === 'openai_compatible' && (
                       <div>
                         <label className="block text-[11px] font-medium text-neutral-600 mb-1">
-                          Model ID
+                          API Base URL (OpenAI / OpenRouter / Custom)
                         </label>
                         <input
-                          type="text"
-                          value={settings.aiModel}
-                          onChange={(e) => setSettings((prev) => ({ ...prev, aiModel: e.target.value }))}
+                          type="url"
+                          value={newKeyBaseUrl}
+                          onChange={(e) => setNewKeyBaseUrl(e.target.value)}
+                          placeholder="https://openrouter.ai/api/v1"
                           className="saas-input text-xs font-mono"
                         />
                       </div>
+                    )}
 
-                      {settings.aiProvider === 'openai_compatible' && (
-                        <div>
-                          <label className="block text-[11px] font-medium text-neutral-600 mb-1">
-                            Base URL
-                          </label>
-                          <input
-                            type="url"
-                            value={settings.aiBaseUrl}
-                            onChange={(e) => setSettings((prev) => ({ ...prev, aiBaseUrl: e.target.value }))}
-                            placeholder="https://openrouter.ai/api/v1"
-                            className="saas-input text-xs font-mono"
-                          />
-                        </div>
-                      )}
+                    <button
+                      type="submit"
+                      disabled={addingKey}
+                      className="w-full inline-flex items-center justify-center gap-1.5 py-2.5 px-4 text-xs font-medium text-white bg-neutral-950 rounded-lg hover:bg-neutral-800 disabled:opacity-50 transition-colors"
+                    >
+                      <Plus className="w-3.5 h-3.5" />
+                      <span>{addingKey ? 'Saving to Firebase...' : 'Add Key to Unified Pool'}</span>
+                    </button>
+                  </form>
 
-                      <button
-                        type="submit"
-                        disabled={savingAiConfig}
-                        className="w-full py-2 px-4 text-xs font-medium text-white bg-neutral-950 rounded-lg hover:bg-neutral-800 disabled:opacity-50 transition-colors"
-                      >
-                        {savingAiConfig ? 'Applying...' : 'Apply Provider & Model'}
-                      </button>
-                    </form>
-                  </div>
-
-                  {/* Active Key Rotation Pool */}
+                  {/* Right: Unified Key Rotation Pool */}
                   <div className="lg:col-span-7 bg-white border border-black/[0.07] rounded-xl overflow-hidden">
-                    <div className="px-6 py-4 border-b border-black/[0.06] flex flex-wrap items-center justify-between gap-3">
-                      <h2 className="font-display text-sm font-semibold text-neutral-950">
-                        Key Rotation Pool
-                      </h2>
-                      <div className="flex items-center gap-3">
+                    <div className="px-6 py-4 border-b border-black/[0.06] flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+                      <div>
+                        <h2 className="font-display text-sm font-semibold text-neutral-950">
+                          Unified Key Rotation Pool
+                        </h2>
+                        <p className="text-[11px] text-neutral-500 mt-0.5">
+                          Every enabled key below rotates automatically across all AI tasks.
+                        </p>
+                      </div>
+                      <div className="flex flex-wrap items-center gap-2">
+                        <button
+                          type="button"
+                          onClick={() =>
+                            void handleChangeRotationScope(
+                              agentStatus?.keyRotation.rotationScope === 'unified'
+                                ? 'single_provider'
+                                : 'unified'
+                            )
+                          }
+                          className={`px-2.5 py-1 text-[11px] font-medium rounded-lg border transition-colors whitespace-nowrap ${
+                            agentStatus?.keyRotation.rotationScope === 'unified'
+                              ? 'bg-emerald-50 border-emerald-200 text-emerald-800'
+                              : 'bg-neutral-50 border-black/[0.08] text-neutral-600'
+                          }`}
+                        >
+                          {agentStatus?.keyRotation.rotationScope === 'unified'
+                            ? 'Unified All-Providers: ON'
+                            : 'Single Provider Only'}
+                        </button>
                         <div className="inline-flex items-center p-0.5 bg-neutral-100 rounded-lg">
                           {(
                             [
@@ -1735,68 +1812,179 @@ export const SuperAdminPanel: React.FC<SuperAdminPanelProps> = ({ user, onSignOu
                       <table className="w-full text-left border-collapse text-xs">
                         <thead>
                           <tr className="border-b border-black/[0.06] text-neutral-400 font-medium">
-                            <th className="py-2.5 px-5">Slot</th>
-                            <th className="py-2.5 px-4">Key Hint</th>
+                            <th className="py-2.5 px-5">Key & Provider</th>
+                            <th className="py-2.5 px-4">Model ID</th>
                             <th className="py-2.5 px-4">Status</th>
                             <th className="py-2.5 px-4 text-right">Req / Err</th>
                             <th className="py-2.5 px-5 text-right">Action</th>
                           </tr>
                         </thead>
                         <tbody className="divide-y divide-black/[0.05]">
-                          {(agentStatus?.keyRotation.slots || []).map((slot) => (
-                            <tr key={slot.slotId} className="hover:bg-neutral-50/60 transition-colors">
-                                <td className="py-3 px-5 font-mono font-medium text-neutral-900">
-                                  <div>{slot.slotId}</div>
-                                  <div className="text-[11px] text-neutral-400 capitalize">{slot.provider.replace('_', ' ')}</div>
-                                </td>
-                              <td className="py-3 px-4 font-mono text-neutral-600">
-                                <div>{slot.envVarName}</div>
-                                <div className="text-[11px] text-neutral-400">{slot.keyHint}</div>
-                              </td>
-                              <td className="py-3 px-4 font-medium">
-                                <span
-                                  className={
-                                    slot.status === 'active'
-                                      ? 'text-emerald-700'
-                                      : slot.status === 'cooldown'
-                                        ? 'text-amber-700'
-                                        : 'text-neutral-400'
-                                  }
-                                >
-                                  {slot.status === 'cooldown'
-                                    ? `Cooldown (${slot.cooldownRemainingSec}s)`
-                                    : slot.status}
-                                </span>
-                              </td>
-                              <td className="py-3 px-4 text-right font-mono tabular-nums text-neutral-700">
-                                {slot.requestsHandled} / {slot.errorCount}
-                              </td>
-                              <td className="py-3 px-5 text-right whitespace-nowrap">
-                                <div className="inline-flex items-center gap-3">
-                                  <button
-                                    type="button"
-                                    onClick={() => void handleToggleSlot(slot.slotId, slot.status !== 'disabled')}
-                                    className="font-medium text-neutral-600 hover:text-neutral-950"
-                                  >
-                                    {slot.status === 'disabled' ? 'Enable' : 'Disable'}
-                                  </button>
-                                  {slot.source === 'admin' && (
-                                    <button
-                                      type="button"
-                                      onClick={() => void handleDeleteRuntimeKey(slot.slotId)}
-                                      className="font-medium text-neutral-400 hover:text-red-600"
+                          {(agentStatus?.keyRotation.slots || []).map((slot) => {
+                            const isEditingSlot = editingSlotId === slot.slotId && editSlotDraft;
+                            return (
+                              <React.Fragment key={slot.slotId}>
+                                <tr className="hover:bg-neutral-50/60 transition-colors">
+                                  <td className="py-3 px-5 font-mono text-neutral-900">
+                                    <div className="font-medium">{slot.envVarName}</div>
+                                    <div className="text-[11px] text-neutral-400">
+                                      {slot.provider.replace('_', ' ')} · {slot.keyHint}
+                                    </div>
+                                  </td>
+                                  <td className="py-3 px-4 font-mono text-neutral-700">
+                                    <div className="max-w-[200px] truncate" title={slot.model}>
+                                      {slot.model}
+                                    </div>
+                                    {slot.baseUrl && (
+                                      <div className="text-[10px] text-neutral-400 max-w-[200px] truncate">
+                                        {slot.baseUrl}
+                                      </div>
+                                    )}
+                                  </td>
+                                  <td className="py-3 px-4 font-medium">
+                                    <span
+                                      className={
+                                        slot.status === 'active'
+                                          ? 'text-emerald-700'
+                                          : slot.status === 'cooldown'
+                                            ? 'text-amber-700'
+                                            : 'text-neutral-400'
+                                      }
                                     >
-                                      Delete
-                                    </button>
-                                  )}
-                                </div>
-                              </td>
-                            </tr>
-                          ))}
+                                      {slot.status === 'cooldown'
+                                        ? `Cooldown (${slot.cooldownRemainingSec}s)`
+                                        : slot.status}
+                                    </span>
+                                  </td>
+                                  <td className="py-3 px-4 text-right font-mono tabular-nums text-neutral-700">
+                                    {slot.requestsHandled} / {slot.errorCount}
+                                  </td>
+                                  <td className="py-3 px-5 text-right whitespace-nowrap">
+                                    <div className="inline-flex items-center gap-3">
+                                      {slot.source === 'admin' && (
+                                        <button
+                                          type="button"
+                                          onClick={() => {
+                                            if (editingSlotId === slot.slotId) {
+                                              setEditingSlotId(null);
+                                              setEditSlotDraft(null);
+                                            } else {
+                                              setEditingSlotId(slot.slotId);
+                                              setEditSlotDraft({
+                                                label: slot.envVarName,
+                                                model: slot.model,
+                                                baseUrl: slot.baseUrl || '',
+                                              });
+                                            }
+                                          }}
+                                          className="font-medium text-neutral-700 hover:text-neutral-950"
+                                        >
+                                          {isEditingSlot ? 'Cancel' : 'Edit'}
+                                        </button>
+                                      )}
+                                      <button
+                                        type="button"
+                                        onClick={() =>
+                                          void handleToggleSlot(slot.slotId, slot.status !== 'disabled')
+                                        }
+                                        className="font-medium text-neutral-600 hover:text-neutral-950"
+                                      >
+                                        {slot.status === 'disabled' ? 'Enable' : 'Disable'}
+                                      </button>
+                                      {slot.source === 'admin' && (
+                                        <button
+                                          type="button"
+                                          onClick={() => void handleDeleteRuntimeKey(slot.slotId)}
+                                          className="font-medium text-neutral-400 hover:text-red-600"
+                                        >
+                                          Delete
+                                        </button>
+                                      )}
+                                    </div>
+                                  </td>
+                                </tr>
+                                {isEditingSlot && editSlotDraft && (
+                                  <tr className="bg-neutral-50/90">
+                                    <td colSpan={5} className="px-5 py-3">
+                                      <div className="grid grid-cols-1 sm:grid-cols-12 gap-2.5 items-end">
+                                        <div className="sm:col-span-3">
+                                          <label className="block text-[10px] font-medium text-neutral-500 mb-1">
+                                            Label
+                                          </label>
+                                          <input
+                                            type="text"
+                                            value={editSlotDraft.label}
+                                            onChange={(e) =>
+                                              setEditSlotDraft({
+                                                ...editSlotDraft,
+                                                label: e.target.value,
+                                              })
+                                            }
+                                            className="saas-input py-1.5 text-xs"
+                                          />
+                                        </div>
+                                        <div className="sm:col-span-5">
+                                          <label className="block text-[10px] font-medium text-neutral-500 mb-1">
+                                            Any Model ID
+                                          </label>
+                                          <input
+                                            type="text"
+                                            list={`model-suggestions-${slot.provider}`}
+                                            value={editSlotDraft.model}
+                                            onChange={(e) =>
+                                              setEditSlotDraft({
+                                                ...editSlotDraft,
+                                                model: e.target.value,
+                                              })
+                                            }
+                                            className="saas-input py-1.5 text-xs font-mono"
+                                          />
+                                        </div>
+                                        {slot.provider === 'openai_compatible' && (
+                                          <div className="sm:col-span-2">
+                                            <label className="block text-[10px] font-medium text-neutral-500 mb-1">
+                                              Base URL
+                                            </label>
+                                            <input
+                                              type="url"
+                                              value={editSlotDraft.baseUrl}
+                                              onChange={(e) =>
+                                                setEditSlotDraft({
+                                                  ...editSlotDraft,
+                                                  baseUrl: e.target.value,
+                                                })
+                                              }
+                                              className="saas-input py-1.5 text-xs font-mono"
+                                            />
+                                          </div>
+                                        )}
+                                        <div
+                                          className={`${
+                                            slot.provider === 'openai_compatible'
+                                              ? 'sm:col-span-2'
+                                              : 'sm:col-span-4'
+                                          } flex justify-end`}
+                                        >
+                                          <button
+                                            type="button"
+                                            disabled={savingSlotId === slot.slotId}
+                                            onClick={() => void handleSaveSlotEdit(slot.slotId)}
+                                            className="px-3.5 py-1.5 rounded-lg bg-neutral-950 text-white text-xs font-medium hover:bg-neutral-800 disabled:opacity-50"
+                                          >
+                                            {savingSlotId === slot.slotId ? 'Saving...' : 'Save Model'}
+                                          </button>
+                                        </div>
+                                      </div>
+                                    </td>
+                                  </tr>
+                                )}
+                              </React.Fragment>
+                            );
+                          })}
                           {(agentStatus?.keyRotation.slots || []).length === 0 && (
                             <tr>
                               <td colSpan={5} className="py-8 text-center text-neutral-500">
-                                No API keys configured yet. Add one on the left.
+                                No API keys configured yet. Paste your first key on the left.
                               </td>
                             </tr>
                           )}
@@ -1817,7 +2005,7 @@ export const SuperAdminPanel: React.FC<SuperAdminPanelProps> = ({ user, onSignOu
                         </h2>
                       </div>
                       <p className="text-xs text-neutral-500 mt-1">
-                        Enter a free Brevo (300/day), Resend (100/day), or Gmail App Password SMTP credential here to enable 1-click automatic emails immediately. For permanent persistence across container restarts, also set the same variables in your hosting environment.
+                        Enter a free Brevo (300/day), Resend (100/day), or Gmail App Password SMTP credential here to enable 1-click automatic emails immediately. Settings are also backed up permanently in Firebase until you clear them.
                       </p>
                     </div>
                     <span
@@ -2098,7 +2286,11 @@ export const SuperAdminPanel: React.FC<SuperAdminPanelProps> = ({ user, onSignOu
                           <p className="text-xs text-neutral-500 mt-0.5">{agent.description}</p>
                           <div className="mt-1.5 flex flex-wrap items-center gap-x-3 gap-y-1 text-[11px] font-mono text-neutral-400">
                             <span>
-                              {agent.resolvedProvider} · {agent.resolvedModel}
+                              {!agent.providerOverride &&
+                              !agent.modelOverride &&
+                              agentStatus?.keyRotation.rotationScope === 'unified'
+                                ? 'Unified Pool · Per-Key Model'
+                                : `${agent.resolvedProvider} · ${agent.resolvedModel}`}
                             </span>
                             <span>·</span>
                             <span>temp {agent.temperature.toFixed(2)}</span>
@@ -2159,10 +2351,10 @@ export const SuperAdminPanel: React.FC<SuperAdminPanelProps> = ({ user, onSignOu
 
                       {isEditing && agentDraft && (
                         <div className="rounded-lg border border-black/[0.07] bg-neutral-50/70 p-4 space-y-3">
-                          <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
+                          <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
                             <div>
                               <label className="block text-[11px] font-medium text-neutral-600 mb-1">
-                                Provider
+                                Provider Routing
                               </label>
                               <select
                                 value={agentDraft.providerOverride}
@@ -2174,53 +2366,46 @@ export const SuperAdminPanel: React.FC<SuperAdminPanelProps> = ({ user, onSignOu
                                 }
                                 className="saas-input text-xs"
                               >
-                                <option value="">Use Global ({agentStatus?.keyRotation.provider})</option>
-                                <option value="groq">Groq Cloud</option>
-                                <option value="gemini">Google Gemini</option>
-                                <option value="openai_compatible">OpenAI / Custom</option>
+                                <option value="">Use Unified Key Pool (Recommended)</option>
+                                <option value="groq">Groq Cloud Only</option>
+                                <option value="gemini">Google Gemini Only</option>
+                                <option value="openai_compatible">OpenAI / Custom Only</option>
                               </select>
                             </div>
                             <div>
-                              <label className="block text-[11px] font-medium text-neutral-600 mb-1">
-                                Model Preset
-                              </label>
-                              <select
-                                value={
-                                  !agentDraft.modelOverride
-                                    ? ''
-                                    : presetList.includes(agentDraft.modelOverride)
-                                      ? agentDraft.modelOverride
-                                      : '__custom__'
-                                }
-                                onChange={(e) => {
-                                  if (e.target.value !== '__custom__') {
-                                    setAgentDraft({ ...agentDraft, modelOverride: e.target.value });
-                                  }
-                                }}
-                                className="saas-input text-xs font-mono"
-                              >
-                                <option value="">Use Global ({agentStatus?.keyRotation.model})</option>
-                                {presetList.map((m) => (
-                                  <option key={m} value={m}>
-                                    {m}
-                                  </option>
-                                ))}
-                                <option value="__custom__">Custom Model...</option>
-                              </select>
-                            </div>
-                            <div>
-                              <label className="block text-[11px] font-medium text-neutral-600 mb-1">
-                                Custom Model ID
-                              </label>
+                              <div className="flex items-center justify-between mb-1">
+                                <label className="block text-[11px] font-medium text-neutral-600">
+                                  Model Override (Optional — any model ID)
+                                </label>
+                                <button
+                                  type="button"
+                                  disabled={fetchingModels}
+                                  onClick={() => void handleFetchModels(activeEditProvider)}
+                                  className="text-[11px] font-medium text-neutral-700 hover:text-neutral-950 underline"
+                                >
+                                  Load Live Models
+                                </button>
+                              </div>
                               <input
                                 type="text"
+                                list={`agent-models-${agent.id}`}
                                 value={agentDraft.modelOverride}
                                 onChange={(e) =>
                                   setAgentDraft({ ...agentDraft, modelOverride: e.target.value })
                                 }
-                                placeholder={`Global (${agentStatus?.keyRotation.model || 'default'})`}
+                                placeholder="Leave blank to use each key's own model"
                                 className="saas-input text-xs font-mono"
                               />
+                              <datalist id={`agent-models-${agent.id}`}>
+                                {Array.from(
+                                  new Set([
+                                    ...(fetchedModelsByProvider[activeEditProvider] || []),
+                                    ...presetList,
+                                  ])
+                                ).map((m) => (
+                                  <option key={m} value={m} />
+                                ))}
+                              </datalist>
                             </div>
                           </div>
 

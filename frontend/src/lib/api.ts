@@ -443,6 +443,7 @@ export async function apiPlanRetention(payload: {
 }
 
 export type AIProvider = 'gemini' | 'groq' | 'openai_compatible';
+export type RotationScope = 'unified' | 'single_provider';
 export type AgentId =
   | 'job_post'
   | 'cv_extract'
@@ -450,6 +451,13 @@ export type AgentId =
   | 'interview_design'
   | 'interview_followup'
   | 'interview_eval';
+
+export interface FirestoreSyncStatus {
+  synced: boolean;
+  lastSyncedAt: string | null;
+  warning: string | null;
+  rulesUpdateRequired: boolean;
+}
 
 export interface AdminProviderMeta {
   id: AIProvider;
@@ -506,6 +514,7 @@ export interface AdminAgentStatusResponse {
     provider: AIProvider;
     model: string;
     customBaseUrl: string;
+    rotationScope: RotationScope;
     providers: AdminProviderMeta[];
     strategy: 'round_robin' | 'least_used' | 'failover';
     totalConfiguredSlots: number;
@@ -517,6 +526,8 @@ export interface AdminAgentStatusResponse {
       envVarName: string;
       keyHint: string;
       source: 'env' | 'admin';
+      model: string;
+      baseUrl: string;
       status: 'active' | 'cooldown' | 'disabled';
       requestsHandled: number;
       errorCount: number;
@@ -529,6 +540,7 @@ export interface AdminAgentStatusResponse {
   emailProviderLabel?: string;
   smtpHost?: string;
   emailConfig?: EmailConfigPublicStatus;
+  firestoreSync?: FirestoreSyncStatus;
 }
 
 export async function apiGetAdminAgentStatus() {
@@ -539,6 +551,7 @@ export async function apiGetAdminAgentStatus() {
 
 export async function apiUpdateRotationStrategy(payload: {
   strategy?: 'round_robin' | 'least_used' | 'failover';
+  rotationScope?: RotationScope;
   provider?: AIProvider;
   model?: string;
   customBaseUrl?: string;
@@ -552,13 +565,18 @@ export async function apiUpdateRotationStrategy(payload: {
     headers,
     body: JSON.stringify(payload),
   });
-  return parseResponse<{ keyRotation: AdminAgentStatusResponse['keyRotation'] }>(res);
+  return parseResponse<{
+    keyRotation: AdminAgentStatusResponse['keyRotation'];
+    firestoreSync?: FirestoreSyncStatus;
+  }>(res);
 }
 
 export async function apiAddRuntimeApiKey(payload: {
   provider: AIProvider;
   apiKey: string;
   label?: string;
+  model?: string;
+  baseUrl?: string;
 }) {
   const headers = await getAuthHeaders();
   const res = await fetch(apiUrl('/api/admin/api-keys'), {
@@ -569,6 +587,42 @@ export async function apiAddRuntimeApiKey(payload: {
   return parseResponse<{
     slot: AdminAgentStatusResponse['keyRotation']['slots'][number];
     keyRotation: AdminAgentStatusResponse['keyRotation'];
+    firestoreSync?: FirestoreSyncStatus;
+  }>(res);
+}
+
+export async function apiUpdateRuntimeApiKey(
+  slotId: string,
+  payload: { label?: string; model?: string; baseUrl?: string }
+) {
+  const headers = await getAuthHeaders();
+  const res = await fetch(apiUrl(`/api/admin/api-keys/${encodeURIComponent(slotId)}`), {
+    method: 'PATCH',
+    headers,
+    body: JSON.stringify(payload),
+  });
+  return parseResponse<{
+    slot: AdminAgentStatusResponse['keyRotation']['slots'][number];
+    keyRotation: AdminAgentStatusResponse['keyRotation'];
+    firestoreSync?: FirestoreSyncStatus;
+  }>(res);
+}
+
+export async function apiFetchProviderModels(payload: {
+  provider: AIProvider;
+  apiKey?: string;
+  baseUrl?: string;
+}) {
+  const headers = await getAuthHeaders();
+  const res = await fetch(apiUrl('/api/admin/fetch-models'), {
+    method: 'POST',
+    headers,
+    body: JSON.stringify(payload),
+  });
+  return parseResponse<{
+    models: string[];
+    source: 'live' | 'preset';
+    error?: string;
   }>(res);
 }
 
@@ -578,7 +632,10 @@ export async function apiDeleteRuntimeApiKey(slotId: string) {
     method: 'DELETE',
     headers,
   });
-  return parseResponse<{ keyRotation: AdminAgentStatusResponse['keyRotation'] }>(res);
+  return parseResponse<{
+    keyRotation: AdminAgentStatusResponse['keyRotation'];
+    firestoreSync?: FirestoreSyncStatus;
+  }>(res);
 }
 
 export async function apiUpdateAgentConfig(
@@ -601,6 +658,7 @@ export async function apiUpdateAgentConfig(
   return parseResponse<{
     agentConfig: AdminAgentConfig;
     agentConfigs: AdminAgentConfig[];
+    firestoreSync?: FirestoreSyncStatus;
   }>(res);
 }
 
@@ -672,6 +730,7 @@ export async function apiSaveAdminEmailConfig(payload: {
     emailProvider: EmailDeliveryProvider;
     emailProviderLabel: string;
     smtpHost: string;
+    firestoreSync?: FirestoreSyncStatus;
   }>(res);
 }
 
@@ -687,6 +746,7 @@ export async function apiClearAdminEmailConfig() {
     emailProvider: EmailDeliveryProvider;
     emailProviderLabel: string;
     smtpHost: string;
+    firestoreSync?: FirestoreSyncStatus;
   }>(res);
 }
 

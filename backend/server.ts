@@ -11,6 +11,7 @@ import {
   AgentPausedError,
   geminiRotator,
   type AIProvider,
+  type RotationScope,
   type RotationStrategy,
 } from './geminiRotator.ts';
 import { getPythonAgentTelemetry, runPythonAgent } from './pythonBridge.ts';
@@ -27,8 +28,56 @@ import {
   renderMockNotSelectedTemplate,
 } from './emailTemplates.ts';
 import { emailConfigManager, type EmailProviderChoice } from './emailConfig.ts';
+import {
+  getFirestoreSyncStatus,
+  loadAdminSecretsFromFirestore,
+  saveAdminSecretsToFirestore,
+  type FirestoreSyncStatus,
+} from './firestoreSecretsSync.ts';
 
-const PORT = Number(process.env.PORT) || 3000;
+function resolveListenPort(): number {
+  const argv = process.argv.slice(2);
+  for (let i = 0; i < argv.length; i += 1) {
+    const arg = argv[i];
+    if (arg === '--port' && argv[i + 1]) {
+      const parsed = Number(argv[i + 1]);
+      if (Number.isInteger(parsed) && parsed > 0 && parsed <= 65535) return parsed;
+    }
+    if (arg.startsWith('--port=')) {
+      const parsed = Number(arg.slice('--port='.length));
+      if (Number.isInteger(parsed) && parsed > 0 && parsed <= 65535) return parsed;
+    }
+  }
+
+  const envPort = Number(process.env.PORT);
+  const nginxPort = Number(process.env.NGINX_PORT);
+  const defaultAppPort = Number(process.env.DEFAULT_APP_PORT) || 3000;
+  if (
+    process.env.NODE_ENV !== 'production' &&
+    Number.isInteger(nginxPort) &&
+    nginxPort > 0 &&
+    envPort === nginxPort
+  ) {
+    return defaultAppPort;
+  }
+  if (Number.isInteger(envPort) && envPort > 0 && envPort <= 65535) {
+    return envPort;
+  }
+  return defaultAppPort;
+}
+
+function resolveListenHost(): string {
+  const argv = process.argv.slice(2);
+  for (let i = 0; i < argv.length; i += 1) {
+    const arg = argv[i];
+    if (arg === '--host' && argv[i + 1]) return argv[i + 1].trim() || '0.0.0.0';
+    if (arg.startsWith('--host=')) return arg.slice('--host='.length).trim() || '0.0.0.0';
+  }
+  return (process.env.HOST || '0.0.0.0').trim() || '0.0.0.0';
+}
+
+const PORT = resolveListenPort();
+const HOST = resolveListenHost();
 const MODEL_PRIMARY = (process.env.GEMINI_MODEL || 'gemini-2.5-flash').trim();
 
 const ALLOWED_ORIGINS = (process.env.FRONTEND_ORIGIN || '')
@@ -49,7 +98,7 @@ app.use((req, res, next) => {
     res.setHeader('Access-Control-Allow-Origin', origin);
     res.setHeader('Vary', 'Origin');
     res.setHeader('Access-Control-Allow-Headers', 'Authorization, Content-Type');
-    res.setHeader('Access-Control-Allow-Methods', 'GET, POST, DELETE, OPTIONS');
+    res.setHeader('Access-Control-Allow-Methods', 'GET, POST, PATCH, DELETE, OPTIONS');
     if (req.method === 'OPTIONS') {
       res.status(204).end();
       return;
@@ -797,8 +846,8 @@ async function handleExtractCvRequest(
     const isPdf = Boolean(file && (fileName.toLowerCase().endsWith('.pdf') || mimeType.includes('pdf')));
     const useGeminiPdfMultimodal =
       isPdf &&
-      (geminiRotator.getProvider() === 'gemini' ||
-        (parsedDoc.cleanedText.length < 40 && geminiRotator.hasConfiguredKeysFor('gemini')));
+      parsedDoc.cleanedText.length < 120 &&
+      geminiRotator.hasConfiguredKeysFor('gemini');
 
     const contents = useGeminiPdfMultimodal
       ? {
@@ -835,9 +884,7 @@ async function handleExtractCvRequest(
         throw new Error('Scanned PDF requires Gemini OCR or pasted CV text.');
       }
       const geminiResult = await geminiRotator.generateForAgent('cv_extract', {
-        ...(useGeminiPdfMultimodal && geminiRotator.getProvider() !== 'gemini'
-          ? { forceProvider: 'gemini' as AIProvider }
-          : {}),
+        ...(useGeminiPdfMultimodal ? { forceProvider: 'gemini' as AIProvider } : {}),
         contents,
         config: {
           responseMimeType: 'application/json',
@@ -1899,10 +1946,52 @@ app.post('/api/agents/plan-retention', requireActiveCompanyAuth, async (req, res
 });
 
 // ---------------------------------------------------------------------------
-// 8. Super Admin — Python Agents & Free AI Key Rotation Control
+// 8. Super Admin — Python Agents & Unified Free AI Key Rotation Control
 // ---------------------------------------------------------------------------
-app.get('/api/admin/agent-status', requireSuperAdmin, async (_req, res) => {
+function extractBearerToken(req: express.Request): string {
+  const authHeader = req.headers.authorization;
+  return typeof authHeader === 'string' && authHeader.startsWith('Bearer ')
+    ? authHeader.slice(7).trim()
+    : '';
+}
+
+async function persistSecretsToFirestore(req: express.Request): Promise<FirestoreSyncStatus> {
+  const token = extractBearerToken(req);
+  if (!token) return getFirestoreSyncStatus();
+  return saveAdminSecretsToFirestore(token, {
+    aiPool: geminiRotator.exportPersistentSnapshot(),
+    emailConfig: emailConfigManager.exportPersistentSnapshot(),
+  });
+}
+
+async function hydrateSecretsFromFirestore(req: express.Request): Promise<FirestoreSyncStatus> {
+  const token = extractBearerToken(req);
+  if (!token) return getFirestoreSyncStatus();
+
+  const loaded = await loadAdminSecretsFromFirestore(token);
+  if (loaded.ok && loaded.found && loaded.data) {
+    const needAi = !geminiRotator.hasAdminKeysLoaded() && (loaded.data.aiPool.customKeys?.length || 0) > 0;
+    const needEmail = !emailConfigManager.hasAdminConfig() && Boolean(loaded.data.emailConfig);
+
+    if (needAi) {
+      geminiRotator.importPersistentSnapshot(loaded.data.aiPool);
+    }
+    if (needEmail && loaded.data.emailConfig) {
+      emailConfigManager.importPersistentSnapshot(loaded.data.emailConfig);
+    }
+    return getFirestoreSyncStatus();
+  }
+
+  if (loaded.ok && !loaded.found && (geminiRotator.hasAdminKeysLoaded() || emailConfigManager.hasAdminConfig())) {
+    return persistSecretsToFirestore(req);
+  }
+
+  return getFirestoreSyncStatus();
+}
+
+app.get('/api/admin/agent-status', requireSuperAdmin, async (req, res) => {
   try {
+    const firestoreSync = await hydrateSecretsFromFirestore(req);
     const emailPublic = emailConfigManager.getPublicStatus();
     const [pythonHealth, emailHealth] = await Promise.all([
       runPythonAgent<{ ok: boolean; runtime: string; agents: string[] }>('health'),
@@ -1930,19 +2019,25 @@ app.get('/api/admin/agent-status', requireSuperAdmin, async (_req, res) => {
       emailProviderLabel: emailHealth.emailProviderLabel,
       smtpHost: emailHealth.smtpHost,
       emailConfig: emailPublic,
+      firestoreSync,
     });
   } catch (err) {
     res.status(500).json({ error: sanitizeServerError(err, 'Failed to read agent status') });
   }
 });
 
-app.post('/api/admin/rotation-strategy', requireSuperAdmin, (req, res) => {
-  const { strategy, provider, model, customBaseUrl, toggleSlotId, enabled, resetCooldowns } = req.body || {};
-  if (provider || model || customBaseUrl) {
+app.post('/api/admin/rotation-strategy', requireSuperAdmin, async (req, res) => {
+  const { strategy, rotationScope, provider, model, customBaseUrl, toggleSlotId, enabled, resetCooldowns } =
+    req.body || {};
+  if (provider || model || customBaseUrl || rotationScope) {
     geminiRotator.setProviderConfig({
       provider: provider as AIProvider | undefined,
       model: typeof model === 'string' ? model : undefined,
       customBaseUrl: typeof customBaseUrl === 'string' ? customBaseUrl : undefined,
+      rotationScope:
+        rotationScope === 'unified' || rotationScope === 'single_provider'
+          ? (rotationScope as RotationScope)
+          : undefined,
     });
   }
   if (strategy) {
@@ -1954,36 +2049,78 @@ app.post('/api/admin/rotation-strategy', requireSuperAdmin, (req, res) => {
   if (resetCooldowns) {
     geminiRotator.resetCooldowns();
   }
-  res.json({ keyRotation: geminiRotator.getPublicStatus() });
+  const firestoreSync = await persistSecretsToFirestore(req);
+  res.json({ keyRotation: geminiRotator.getPublicStatus(), firestoreSync });
 });
 
-app.post('/api/admin/api-keys', requireSuperAdmin, (req, res) => {
+app.post('/api/admin/api-keys', requireSuperAdmin, async (req, res) => {
   try {
-    const { provider, apiKey, label } = req.body || {};
+    const { provider, apiKey, label, model, baseUrl } = req.body || {};
     const slot = geminiRotator.addCustomKey({
       provider: provider as AIProvider,
       apiKey: typeof apiKey === 'string' ? apiKey : '',
       label: typeof label === 'string' ? label : undefined,
+      model: typeof model === 'string' ? model : undefined,
+      baseUrl: typeof baseUrl === 'string' ? baseUrl : undefined,
     });
+    const firestoreSync = await persistSecretsToFirestore(req);
     res.json({
       slot,
       keyRotation: geminiRotator.getPublicStatus(),
+      firestoreSync,
     });
   } catch (err) {
     res.status(400).json({ error: sanitizeServerError(err, 'Failed to register API key') });
   }
 });
 
-app.delete('/api/admin/api-keys/:slotId', requireSuperAdmin, (req, res) => {
+app.patch('/api/admin/api-keys/:slotId', requireSuperAdmin, async (req, res) => {
+  try {
+    const slotId = String(req.params.slotId || '');
+    const { label, model, baseUrl } = req.body || {};
+    const slot = geminiRotator.updateCustomKey(slotId, {
+      label: typeof label === 'string' ? label : undefined,
+      model: typeof model === 'string' ? model : undefined,
+      baseUrl: typeof baseUrl === 'string' ? baseUrl : undefined,
+    });
+    const firestoreSync = await persistSecretsToFirestore(req);
+    res.json({
+      slot,
+      keyRotation: geminiRotator.getPublicStatus(),
+      firestoreSync,
+    });
+  } catch (err) {
+    res.status(400).json({ error: sanitizeServerError(err, 'Failed to update API key settings') });
+  }
+});
+
+app.delete('/api/admin/api-keys/:slotId', requireSuperAdmin, async (req, res) => {
   const removed = geminiRotator.removeCustomKey(String(req.params.slotId || ''));
   if (!removed) {
     res.status(404).json({ error: 'Only runtime-added API keys can be deleted from the console.' });
     return;
   }
-  res.json({ keyRotation: geminiRotator.getPublicStatus() });
+  const firestoreSync = await persistSecretsToFirestore(req);
+  res.json({ keyRotation: geminiRotator.getPublicStatus(), firestoreSync });
 });
 
-app.post('/api/admin/agents/:agentId', requireSuperAdmin, (req, res) => {
+app.post('/api/admin/fetch-models', requireSuperAdmin, async (req, res) => {
+  try {
+    const { provider, apiKey, baseUrl } = req.body || {};
+    const chosen: AIProvider =
+      provider === 'groq' || provider === 'openai_compatible' ? provider : 'gemini';
+    const result = await geminiRotator.fetchAvailableModels({
+      provider: chosen,
+      apiKey: typeof apiKey === 'string' ? apiKey : undefined,
+      baseUrl: typeof baseUrl === 'string' ? baseUrl : undefined,
+    });
+    res.json(result);
+  } catch (err) {
+    res.status(400).json({ error: sanitizeServerError(err, 'Failed to fetch available models') });
+  }
+});
+
+app.post('/api/admin/agents/:agentId', requireSuperAdmin, async (req, res) => {
   try {
     const { enabled, providerOverride, modelOverride, temperature, customInstruction, reset } = req.body || {};
     const updated = geminiRotator.updateAgentConfig(String(req.params.agentId || ''), {
@@ -1995,9 +2132,11 @@ app.post('/api/admin/agents/:agentId', requireSuperAdmin, (req, res) => {
       customInstruction: typeof customInstruction === 'string' ? customInstruction : undefined,
       reset: Boolean(reset),
     });
+    const firestoreSync = await persistSecretsToFirestore(req);
     res.json({
       agentConfig: updated,
       agentConfigs: geminiRotator.getAgentConfigs(),
+      firestoreSync,
     });
   } catch (err) {
     res.status(400).json({ error: sanitizeServerError(err, 'Failed to update AI agent configuration') });
@@ -2057,7 +2196,6 @@ app.post('/api/admin/test-rotation', requireSuperAdmin, async (_req, res) => {
     const start = Date.now();
     const { response, usedSlotId, usedEnvVar, usedProvider, usedModel } =
       await geminiRotator.generateContent({
-        model: geminiRotator.getActiveModel(),
         contents: 'Respond with exactly the word READY.',
       });
     res.json({
@@ -2089,6 +2227,7 @@ app.post('/api/admin/email-config', requireSuperAdmin, async (req, res) => {
       smtpPass: typeof body.smtpPass === 'string' ? body.smtpPass : undefined,
       smtpFrom: typeof body.smtpFrom === 'string' ? body.smtpFrom : undefined,
     });
+    const firestoreSync = await persistSecretsToFirestore(req);
     const emailHealth = await runPythonAgent<{
       smtpConfigured: boolean;
       emailProvider: 'brevo' | 'resend' | 'python_smtp' | 'manual';
@@ -2106,14 +2245,16 @@ app.post('/api/admin/email-config', requireSuperAdmin, async (req, res) => {
       emailProvider: emailHealth.emailProvider,
       emailProviderLabel: emailHealth.emailProviderLabel,
       smtpHost: emailHealth.smtpHost,
+      firestoreSync,
     });
   } catch (err) {
     res.status(400).json({ error: sanitizeServerError(err, 'Failed to save email configuration') });
   }
 });
 
-app.delete('/api/admin/email-config', requireSuperAdmin, async (_req, res) => {
+app.delete('/api/admin/email-config', requireSuperAdmin, async (req, res) => {
   const emailConfig = emailConfigManager.clearRuntimeConfig();
+  const firestoreSync = await persistSecretsToFirestore(req);
   const emailHealth = await runPythonAgent<{
     smtpConfigured: boolean;
     emailProvider: 'brevo' | 'resend' | 'python_smtp' | 'manual';
@@ -2131,6 +2272,7 @@ app.delete('/api/admin/email-config', requireSuperAdmin, async (_req, res) => {
     emailProvider: emailHealth.emailProvider,
     emailProviderLabel: emailHealth.emailProviderLabel,
     smtpHost: emailHealth.smtpHost,
+    firestoreSync,
   });
 });
 
@@ -2280,15 +2422,48 @@ function resolveDistDir(): string | null {
 }
 
 async function startServer() {
+  let warmupVite: (() => void) | null = null;
+
   if (process.env.NODE_ENV !== 'production') {
-    const { createServer: createViteServer } = await import('vite');
-    const vite = await createViteServer({
-      server: { middlewareMode: true, allowedHosts: true as const },
-      appType: 'spa',
-    });
+    const disableHmr = process.env.DISABLE_HMR === 'true';
+    let viteInitError: Error | null = null;
+    let vitePromise: ReturnType<typeof initVite> | null = null;
+
+    async function initVite() {
+      try {
+        const { createServer: createViteServer } = await import('vite');
+        return await createViteServer({
+          server: {
+            middlewareMode: true,
+            allowedHosts: true as const,
+            ...(disableHmr ? { hmr: false, ws: false, watch: null } : {}),
+          },
+          appType: 'spa',
+        });
+      } catch (err) {
+        viteInitError = err instanceof Error ? err : new Error(String(err));
+        console.error('Failed to initialize Vite middleware:', viteInitError);
+        return null;
+      }
+    }
+
+    const getVite = () => {
+      if (!vitePromise) {
+        vitePromise = initVite();
+      }
+      return vitePromise;
+    };
+    warmupVite = () => {
+      void getVite();
+    };
 
     app.get('/apply/:jobId', async (req, res, next) => {
       try {
+        const vite = await getVite();
+        if (!vite) {
+          res.status(503).send(viteInitError?.message || 'Frontend dev server unavailable.');
+          return;
+        }
         const indexPath = resolveFrontendIndexHtml();
         const template = fs.readFileSync(indexPath, 'utf8');
         const transformed = await vite.transformIndexHtml(req.originalUrl, template);
@@ -2299,7 +2474,18 @@ async function startServer() {
       }
     });
 
-    app.use(vite.middlewares);
+    app.use(async (req, res, next) => {
+      try {
+        const vite = await getVite();
+        if (!vite) {
+          res.status(503).send(viteInitError?.message || 'Frontend dev server unavailable.');
+          return;
+        }
+        vite.middlewares(req, res, next);
+      } catch (err) {
+        next(err);
+      }
+    });
   } else {
     const distDir = resolveDistDir();
     if (distDir) {
@@ -2315,9 +2501,16 @@ async function startServer() {
     }
   }
 
-  app.listen(PORT, '0.0.0.0', () => {
-    console.log(`HireMe server running on http://0.0.0.0:${PORT}`);
+  const httpServer = app.listen(PORT, HOST, () => {
+    console.log(`HireMe server running on http://${HOST}:${PORT}`);
+    if (warmupVite) {
+      setImmediate(warmupVite);
+    }
+  });
+  httpServer.on('error', (err) => {
+    console.error(`HireMe server failed to listen on ${HOST}:${PORT}:`, err);
+    process.exitCode = 1;
   });
 }
 
-startServer();
+void startServer();
