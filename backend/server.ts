@@ -2359,8 +2359,31 @@ app.post('/api/admin/users/:uid/clear-cache', requireStaffAdmin, (req, res) => {
   res.json({ ok: true });
 });
 
-app.post('/api/admin/test-rotation', requireSuperAdmin, async (_req, res) => {
+app.post('/api/admin/test-rotation', requireSuperAdmin, async (req, res) => {
   try {
+    const testAll = Boolean(req.body?.testAll);
+    if (testAll) {
+      const results = await geminiRotator.testAllActiveSlots();
+      if (results.length === 0) {
+        res.status(400).json({ error: 'No active AI API keys found to test.' });
+        return;
+      }
+      const passed = results.filter((r) => r.ok);
+      const firstOk = passed[0] || results[0];
+      res.json({
+        ok: passed.length > 0,
+        reply: `${passed.length}/${results.length} key(s) passed`,
+        usedSlotId: firstOk.slotId,
+        usedEnvVar: firstOk.slotId,
+        usedProvider: firstOk.provider,
+        usedModel: firstOk.model,
+        latencyMs: firstOk.latencyMs,
+        results,
+        keyRotation: geminiRotator.getPublicStatus(),
+      });
+      return;
+    }
+
     const start = Date.now();
     const { response, usedSlotId, usedEnvVar, usedProvider, usedModel } =
       await geminiRotator.generateContent({

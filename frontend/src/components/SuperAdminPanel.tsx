@@ -57,6 +57,7 @@ import {
   type AdminAgentStatusResponse,
   type AgentId,
   type EmailProviderChoice,
+  type RotationScope,
 } from '../lib/api';
 import {
   SUPER_ADMIN_EMAIL,
@@ -80,6 +81,87 @@ interface SuperAdminPanelProps {
 }
 
 type AdminTab = 'users' | 'roles' | 'keys' | 'agents' | 'platform';
+type LlmPlatformChoice = 'gemini' | 'groq' | 'openrouter' | 'custom';
+
+interface FreeModelRecommendation2026 {
+  id: string;
+  tag: string;
+  note: string;
+}
+
+const LLM_PLATFORMS_2026: Array<{
+  id: LlmPlatformChoice;
+  provider: AIProvider;
+  name: string;
+  freeTier: string;
+  keyHint: string;
+  defaultBaseUrl: string;
+  models: FreeModelRecommendation2026[];
+}> = [
+  {
+    id: 'groq',
+    provider: 'groq',
+    name: 'Groq Cloud',
+    freeTier: 'Free LPU · 10 RPM / 100 RPD',
+    keyHint: 'gsk_...',
+    defaultBaseUrl: '',
+    models: [
+      { id: 'openai/gpt-oss-120b', tag: 'Best 2026 Free', note: '131K ctx · Strong JSON & reasoning' },
+      { id: 'qwen/qwen3.8-27b', tag: 'Multilingual', note: '131K ctx · Clean CV & interview JSON' },
+      { id: 'openai/gpt-oss-20b', tag: 'Ultra Fast', note: 'Low-latency 20B free tier' },
+      { id: 'llama-3.3-70b-versatile', tag: 'Legacy', note: 'Use only if enabled on your key' },
+    ],
+  },
+  {
+    id: 'gemini',
+    provider: 'gemini',
+    name: 'Google Gemini',
+    freeTier: 'AI Studio Free · No Card Needed',
+    keyHint: 'AIza...',
+    defaultBaseUrl: '',
+    models: [
+      { id: 'gemini-3.8-flash', tag: 'Best 2026 Free', note: 'Balanced speed, PDF & JSON accuracy' },
+      { id: 'gemini-4-hydrogen', tag: 'Fastest Free', note: 'Lightweight 2026 free text tier' },
+      { id: 'gemini-3.1-flash-lite', tag: 'High Quota', note: '1M ctx · High-volume CV extraction' },
+      { id: 'gemini-2.5-flash', tag: 'Compatible', note: 'Auto-routes cleanly on older keys' },
+    ],
+  },
+  {
+    id: 'openrouter',
+    provider: 'openai_compatible',
+    name: 'OpenRouter Free',
+    freeTier: '50–1,000 Free Req/Day',
+    keyHint: 'sk-or-...',
+    defaultBaseUrl: 'https://openrouter.ai/api/v1',
+    models: [
+      { id: 'openrouter/free', tag: 'Best Auto-Router', note: 'Auto-picks best active :free model' },
+      { id: 'nvidia/nemotron-3-ultra-550b-a55b:free', tag: 'Flagship Free', note: '550B MoE · Deep screening & grading' },
+      { id: 'nvidia/nemotron-3.5-lightning:free', tag: 'Ultra Fast', note: 'Rapid free text generation' },
+      { id: 'nvidia/nemotron-3.5-super-vl:free', tag: 'Free Vision', note: 'Supports scanned CVs & documents' },
+    ],
+  },
+  {
+    id: 'custom',
+    provider: 'openai_compatible',
+    name: 'Cerebras / Mistral / Custom',
+    freeTier: '1M Tokens/Day (Cerebras) or Custom',
+    keyHint: 'csk-... / sk-...',
+    defaultBaseUrl: 'https://api.cerebras.ai/v1',
+    models: [
+      { id: 'gpt-oss-120b', tag: 'Cerebras Free', note: 'Up to 1M free tokens/day' },
+      { id: 'qwen-3-32b', tag: 'Cerebras Fast', note: '2,000+ tok/s fast open model' },
+      { id: 'mistral-small-latest', tag: 'Mistral Free', note: 'Mistral API free experiment tier' },
+      { id: 'gpt-4o-mini', tag: 'OpenAI', note: 'Standard OpenAI-compatible default' },
+    ],
+  },
+];
+
+const CUSTOM_ENDPOINT_PRESETS = [
+  { label: 'Cerebras (1M/day Free)', url: 'https://api.cerebras.ai/v1', model: 'gpt-oss-120b' },
+  { label: 'Mistral (Free Tier)', url: 'https://api.mistral.ai/v1', model: 'mistral-small-latest' },
+  { label: 'DeepSeek', url: 'https://api.deepseek.com/v1', model: 'deepseek-chat' },
+  { label: 'OpenAI', url: 'https://api.openai.com/v1', model: 'gpt-4o-mini' },
+];
 
 export const SuperAdminPanel: React.FC<SuperAdminPanelProps> = ({
   user,
@@ -123,10 +205,12 @@ export const SuperAdminPanel: React.FC<SuperAdminPanelProps> = ({
     aiBaseUrl: 'https://api.openai.com/v1',
   });
 
+  const [platformChoice, setPlatformChoice] = useState<LlmPlatformChoice>('groq');
   const [newKeyProvider, setNewKeyProvider] = useState<AIProvider>('groq');
   const [newKeyValue, setNewKeyValue] = useState('');
-  const [newKeyModel, setNewKeyModel] = useState('llama-3.3-70b-versatile');
+  const [newKeyModel, setNewKeyModel] = useState('openai/gpt-oss-120b');
   const [newKeyBaseUrl, setNewKeyBaseUrl] = useState('');
+  const [autoFixedNote, setAutoFixedNote] = useState('');
   const [modelManuallyEdited, setModelManuallyEdited] = useState(false);
   const [fetchedModelsByProvider, setFetchedModelsByProvider] = useState<
     Partial<Record<AIProvider, string[]>>
@@ -164,7 +248,9 @@ export const SuperAdminPanel: React.FC<SuperAdminPanelProps> = ({
   } | null>(null);
   const [savingAgentId, setSavingAgentId] = useState<AgentId | null>(null);
   const [testingAgentId, setTestingAgentId] = useState<AgentId | null>(null);
+  const [testingAllAgents, setTestingAllAgents] = useState(false);
   const [agentTestResults, setAgentTestResults] = useState<Record<string, string>>({});
+  const [showEmailForm, setShowEmailForm] = useState(false);
 
   const [userSearch, setUserSearch] = useState('');
   const [userFilter, setUserFilter] = useState<
@@ -178,10 +264,14 @@ export const SuperAdminPanel: React.FC<SuperAdminPanelProps> = ({
   const [jobSearch, setJobSearch] = useState('');
   const [jobStatusFilter, setJobStatusFilter] = useState<'all' | JobStatus>('all');
   const [busyJobId, setBusyJobId] = useState<string | null>(null);
+  const [confirmPurgeJobId, setConfirmPurgeJobId] = useState<string | null>(null);
   const autoPurgedJobIdsRef = useRef<Set<string>>(new Set());
 
   const [loading, setLoading] = useState(true);
   const [pingResult, setPingResult] = useState<string>('');
+  const [rotationTestResults, setRotationTestResults] = useState<
+    Array<{ slotId: string; provider: AIProvider; model: string; ok: boolean; latencyMs: number; error?: string }>
+  >([]);
   const [pinging, setPinging] = useState(false);
   const [savingSettings, setSavingSettings] = useState(false);
   const [notice, setNotice] = useState<{ type: 'info' | 'error'; text: string } | null>(null);
@@ -235,8 +325,18 @@ export const SuperAdminPanel: React.FC<SuperAdminPanelProps> = ({
       if (statusData) {
         const initialProvider = statusData.keyRotation.provider;
         setNewKeyProvider(initialProvider);
+        setPlatformChoice(
+          initialProvider === 'gemini'
+            ? 'gemini'
+            : initialProvider === 'groq'
+              ? 'groq'
+              : 'openrouter'
+        );
         setModelManuallyEdited(false);
         setNewKeyModel(getDefaultModelForProvider(initialProvider, statusData));
+        if (!statusData.smtpConfigured) {
+          setShowEmailForm(true);
+        }
         if (statusData.emailConfig) {
           const ec = statusData.emailConfig;
           if (ec.primaryProvider === 'brevo' || ec.primaryProvider === 'resend') {
@@ -446,14 +546,21 @@ export const SuperAdminPanel: React.FC<SuperAdminPanelProps> = ({
   ): string => {
     const fallbackDefault =
       provider === 'groq'
-        ? 'llama-3.3-70b-versatile'
+        ? 'openai/gpt-oss-120b'
         : provider === 'gemini'
-          ? 'gemini-2.5-flash'
-          : 'gpt-4o-mini';
+          ? 'gemini-3.8-flash'
+          : 'openrouter/free';
     const candidate =
       (statusOverride ?? agentStatus)?.keyRotation.providers.find((p) => p.id === provider)
         ?.defaultModel || fallbackDefault;
     return isModelCompatibleWithProvider(candidate, provider) ? candidate : fallbackDefault;
+  };
+
+  const sanitizeKeyInput = (raw: string): string => {
+    let cleaned = (raw || '').trim();
+    cleaned = cleaned.replace(/^bearer\s+/i, '').trim();
+    cleaned = cleaned.replace(/^["'`]+|["'`]+$/g, '').trim();
+    return cleaned.replace(/\s+/g, '');
   };
 
   const handleFetchModels = useCallback(
@@ -489,7 +596,7 @@ export const SuperAdminPanel: React.FC<SuperAdminPanelProps> = ({
   // Auto-fetch live model suggestions whenever a valid-length key is pasted/typed or provider changes on Keys tab
   useEffect(() => {
     if (!isAuthorized || !isAdminUser || activeTab !== 'keys') return;
-    const trimmedKey = newKeyValue.trim();
+    const trimmedKey = sanitizeKeyInput(newKeyValue);
     const timer = window.setTimeout(() => {
       if (trimmedKey.length >= 20) {
         void handleFetchModels(newKeyProvider, trimmedKey, newKeyBaseUrl, true);
@@ -509,42 +616,73 @@ export const SuperAdminPanel: React.FC<SuperAdminPanelProps> = ({
     handleFetchModels,
   ]);
 
-  const handleNewKeyProviderChange = (nextProvider: AIProvider) => {
-    setNewKeyProvider(nextProvider);
-    if (!modelManuallyEdited || !isModelCompatibleWithProvider(newKeyModel, nextProvider)) {
-      setModelManuallyEdited(false);
-      setNewKeyModel(getDefaultModelForProvider(nextProvider));
-    }
-    if (nextProvider === 'openai_compatible' && !newKeyBaseUrl.trim()) {
-      setNewKeyBaseUrl('https://openrouter.ai/api/v1');
-    }
+  const handlePlatformChoiceChange = (choice: LlmPlatformChoice) => {
+    const preset = LLM_PLATFORMS_2026.find((p) => p.id === choice) || LLM_PLATFORMS_2026[0];
+    setPlatformChoice(choice);
+    setNewKeyProvider(preset.provider);
+    setNewKeyBaseUrl(preset.defaultBaseUrl);
+    setModelManuallyEdited(false);
+    setNewKeyModel(preset.models[0].id);
+    setAutoFixedNote('');
   };
 
   const handleKeyInputChange = (raw: string) => {
-    setNewKeyValue(raw);
-    const trimmed = raw.trim();
-    let detected: AIProvider | null = null;
-    if (trimmed.startsWith('gsk_')) {
-      detected = 'groq';
-    } else if (trimmed.startsWith('AIza')) {
-      detected = 'gemini';
-    } else if (trimmed.startsWith('sk-or-')) {
-      detected = 'openai_compatible';
-      if (!newKeyBaseUrl.trim()) {
-        setNewKeyBaseUrl('https://openrouter.ai/api/v1');
+    const cleaned = sanitizeKeyInput(raw);
+    setNewKeyValue(cleaned);
+
+    let detectedChoice: LlmPlatformChoice | null = null;
+    let detectedProvider: AIProvider | null = null;
+    let detectedBaseUrl = newKeyBaseUrl;
+    let detectedModel = '';
+
+    if (cleaned.startsWith('gsk_')) {
+      detectedChoice = 'groq';
+      detectedProvider = 'groq';
+      detectedBaseUrl = '';
+      detectedModel = 'openai/gpt-oss-120b';
+    } else if (cleaned.startsWith('AIza')) {
+      detectedChoice = 'gemini';
+      detectedProvider = 'gemini';
+      detectedBaseUrl = '';
+      detectedModel = 'gemini-3.8-flash';
+    } else if (cleaned.startsWith('sk-or-')) {
+      detectedChoice = 'openrouter';
+      detectedProvider = 'openai_compatible';
+      detectedBaseUrl = 'https://openrouter.ai/api/v1';
+      detectedModel = 'openrouter/free';
+    } else if (cleaned.startsWith('csk-')) {
+      detectedChoice = 'custom';
+      detectedProvider = 'openai_compatible';
+      detectedBaseUrl = 'https://api.cerebras.ai/v1';
+      detectedModel = 'gpt-oss-120b';
+    } else if (cleaned.startsWith('sk-')) {
+      detectedProvider = 'openai_compatible';
+      if (platformChoice === 'gemini' || platformChoice === 'groq') {
+        detectedChoice = 'custom';
+        detectedBaseUrl = 'https://api.openai.com/v1';
+        detectedModel = 'gpt-4o-mini';
       }
-    } else if (trimmed.startsWith('sk-')) {
-      detected = 'openai_compatible';
     }
 
-    if (detected) {
-      if (detected !== newKeyProvider) {
-        setNewKeyProvider(detected);
-      }
-      if (!modelManuallyEdited || !isModelCompatibleWithProvider(newKeyModel, detected)) {
+    if (detectedChoice && detectedProvider) {
+      const switchedPlatform = detectedChoice !== platformChoice || detectedProvider !== newKeyProvider;
+      if (switchedPlatform) {
+        const label = LLM_PLATFORMS_2026.find((p) => p.id === detectedChoice)?.name || detectedChoice;
+        setPlatformChoice(detectedChoice);
+        setNewKeyProvider(detectedProvider);
+        setNewKeyBaseUrl(detectedBaseUrl);
         setModelManuallyEdited(false);
-        setNewKeyModel(getDefaultModelForProvider(detected));
+        setNewKeyModel(detectedModel);
+        setAutoFixedNote(`Detected ${label} key and switched your model to ${detectedModel}.`);
+      } else if (!modelManuallyEdited || !isModelCompatibleWithProvider(newKeyModel, detectedProvider)) {
+        setModelManuallyEdited(false);
+        setNewKeyModel(detectedModel || getDefaultModelForProvider(detectedProvider));
+        setAutoFixedNote('');
+      } else {
+        setAutoFixedNote('');
       }
+    } else {
+      setAutoFixedNote('');
     }
   };
 
@@ -568,14 +706,71 @@ export const SuperAdminPanel: React.FC<SuperAdminPanelProps> = ({
     }
   };
 
+  const handleChangeStrategy = async (strategy: 'round_robin' | 'least_used' | 'failover') => {
+    try {
+      const res = await apiUpdateRotationStrategy({ strategy });
+      setAgentStatus((prev) =>
+        prev
+          ? {
+              ...prev,
+              keyRotation: res.keyRotation,
+              ...(res.firestoreSync ? { firestoreSync: res.firestoreSync } : {}),
+            }
+          : prev
+      );
+      setSettings((prev) => ({ ...prev, rotationStrategy: strategy }));
+      setNotice({ type: 'info', text: `Key rotation switched to ${strategy.replace('_', ' ')}.` });
+    } catch (err) {
+      setNotice({ type: 'error', text: err instanceof Error ? err.message : 'Failed to update rotation.' });
+    }
+  };
+
+  const handleChangeRotationScope = async (rotationScope: RotationScope) => {
+    try {
+      const res = await apiUpdateRotationStrategy({ rotationScope });
+      setAgentStatus((prev) =>
+        prev
+          ? {
+              ...prev,
+              keyRotation: res.keyRotation,
+              ...(res.firestoreSync ? { firestoreSync: res.firestoreSync } : {}),
+            }
+          : prev
+      );
+      setNotice({
+        type: 'info',
+        text:
+          rotationScope === 'unified'
+            ? 'All active keys across providers now rotate together.'
+            : 'Rotation restricted to the active provider only.',
+      });
+    } catch (err) {
+      setNotice({ type: 'error', text: err instanceof Error ? err.message : 'Failed to update rotation scope.' });
+    }
+  };
+
+  const handleResetCooldowns = async () => {
+    try {
+      const res = await apiUpdateRotationStrategy({ resetCooldowns: true });
+      setAgentStatus((prev) => (prev ? { ...prev, keyRotation: res.keyRotation } : prev));
+      setNotice({ type: 'info', text: 'Cleared temporary rate-limit cooldowns on all keys.' });
+    } catch (err) {
+      setNotice({ type: 'error', text: err instanceof Error ? err.message : 'Failed to reset cooldowns.' });
+    }
+  };
+
   const handleTestRotation = async () => {
     setPinging(true);
     setPingResult('');
+    setRotationTestResults([]);
     try {
-      const res = await apiTestRotationPing();
+      const res = await apiTestRotationPing(true);
       setAgentStatus((prev) => (prev ? { ...prev, keyRotation: res.keyRotation } : prev));
+      if (res.results && res.results.length > 0) {
+        setRotationTestResults(res.results);
+      }
       setPingResult(
-        `OK (${res.latencyMs}ms) · ${res.usedProvider} / ${res.usedModel} · ${res.usedSlotId}`
+        `${res.reply} · Primary test: ${res.usedProvider} / ${res.usedModel} (${res.latencyMs}ms)`
       );
     } catch (err) {
       setPingResult(err instanceof Error ? err.message : 'Connection test failed.');
@@ -611,7 +806,8 @@ export const SuperAdminPanel: React.FC<SuperAdminPanelProps> = ({
 
   const handleAddRuntimeKey = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (!newKeyValue.trim()) {
+    const cleanedKey = sanitizeKeyInput(newKeyValue);
+    if (!cleanedKey) {
       setNotice({ type: 'error', text: 'Paste an API key first.' });
       return;
     }
@@ -622,7 +818,7 @@ export const SuperAdminPanel: React.FC<SuperAdminPanelProps> = ({
     try {
       const res = await apiAddRuntimeApiKey({
         provider: newKeyProvider,
-        apiKey: newKeyValue.trim(),
+        apiKey: cleanedKey,
         model: chosenModel,
         baseUrl:
           newKeyProvider === 'openai_compatible'
@@ -639,11 +835,11 @@ export const SuperAdminPanel: React.FC<SuperAdminPanelProps> = ({
           : prev
       );
       setNewKeyValue('');
+      setAutoFixedNote('');
       setModelManuallyEdited(false);
-      setNewKeyModel(getDefaultModelForProvider(newKeyProvider, undefined));
       setNotice({
         type: 'info',
-        text: `Saved ${res.slot.provider.toUpperCase()} key (${res.slot.model}).`,
+        text: `Saved ${res.slot.provider.toUpperCase()} key (${res.slot.model}). Ready for rotation.`,
       });
     } catch (err) {
       setNotice({
@@ -858,6 +1054,48 @@ export const SuperAdminPanel: React.FC<SuperAdminPanelProps> = ({
     } finally {
       setTestingAgentId(null);
     }
+  };
+
+  const handleTestAllAgents = async () => {
+    const enabledAgents = (agentStatus?.agentConfigs || []).filter((a) => a.enabled);
+    if (enabledAgents.length === 0) {
+      setNotice({ type: 'error', text: 'Enable at least one AI agent before testing.' });
+      return;
+    }
+    setTestingAllAgents(true);
+    let passed = 0;
+    for (const agent of enabledAgents) {
+      setTestingAgentId(agent.id);
+      setAgentTestResults((prev) => ({ ...prev, [agent.id]: 'Testing...' }));
+      try {
+        const res = await apiTestSingleAgent(agent.id);
+        passed += 1;
+        setAgentStatus((prev) =>
+          prev
+            ? {
+                ...prev,
+                agentConfigs: res.agentConfigs,
+                keyRotation: res.keyRotation,
+              }
+            : prev
+        );
+        setAgentTestResults((prev) => ({
+          ...prev,
+          [agent.id]: `OK (${res.latencyMs}ms) · ${res.usedProvider}/${res.usedModel} · "${res.reply}"`,
+        }));
+      } catch (err) {
+        setAgentTestResults((prev) => ({
+          ...prev,
+          [agent.id]: `Failed: ${err instanceof Error ? err.message : 'Agent error'}`,
+        }));
+      }
+    }
+    setTestingAgentId(null);
+    setTestingAllAgents(false);
+    setNotice({
+      type: passed === enabledAgents.length ? 'info' : 'error',
+      text: `Tested ${enabledAgents.length} active agent(s): ${passed} passed.`,
+    });
   };
 
   const handleOpenAgentEditor = (agent: AdminAgentConfig) => {
@@ -1416,14 +1654,13 @@ export const SuperAdminPanel: React.FC<SuperAdminPanelProps> = ({
           <h1 className="font-display font-semibold text-neutral-950 truncate">
             {isAdminUser ? 'Super Admin' : 'Moderation Console'}
           </h1>
+          <span className="hidden sm:inline text-neutral-300">·</span>
           <span
-            className={`hidden sm:inline-flex items-center px-2 py-0.5 rounded-full text-[10px] font-medium ${
-              isAdminUser
-                ? 'bg-blue-50 text-blue-700 border border-blue-200/80'
-                : 'bg-neutral-100 text-neutral-700 border border-black/[0.08]'
+            className={`hidden sm:inline text-xs font-medium whitespace-nowrap ${
+              isAdminUser ? 'text-blue-700' : 'text-neutral-600'
             }`}
           >
-            {isAdminUser ? 'Admin · Full Power' : 'Moderator'}
+            {isAdminUser ? 'Full Power' : 'Moderator'}
           </span>
         </div>
 
@@ -1552,14 +1789,14 @@ export const SuperAdminPanel: React.FC<SuperAdminPanelProps> = ({
               {(
                 isAdminUser
                   ? ([
-                      ['users', `Users & Approvals (${usersList.length})`],
-                      ['roles', `Admins & Moderators (${roleInvites.length + legacyAdminsWithoutInvite.length + 1})`],
-                      ['keys', 'API Keys & Provider'],
+                      ['users', `Users (${usersList.length})`],
+                      ['roles', `Team (${roleInvites.length + legacyAdminsWithoutInvite.length + 1})`],
+                      ['keys', 'API Keys & Rotation'],
                       ['agents', `AI Agents (${agentStatus?.agentConfigs.length || 6})`],
-                      ['platform', 'Jobs, Archive & Policies'],
+                      ['platform', 'Jobs & Settings'],
                     ] as const)
                   : ([
-                      ['users', `Users & Approvals (${usersList.length})`],
+                      ['users', `Users (${usersList.length})`],
                       ['platform', 'Jobs & Archives'],
                     ] as const)
               ).map(([tabKey, label]) => (
@@ -1934,19 +2171,20 @@ export const SuperAdminPanel: React.FC<SuperAdminPanelProps> = ({
 
                   <div className="divide-y divide-black/[0.05] text-xs">
                     {/* Immutable Primary Owner */}
-                    <div className="px-6 py-3.5 flex items-center justify-between gap-4 bg-blue-50/30">
+                    <div className="px-6 py-3.5 flex items-center justify-between gap-4 bg-neutral-50/70">
                       <div className="min-w-0">
                         <div className="flex flex-wrap items-center gap-2">
                           <span className="font-medium text-neutral-950 truncate">
                             {SUPER_ADMIN_EMAIL}
                           </span>
-                          <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[10px] font-medium bg-blue-50 text-blue-700 border border-blue-200/80">
-                            <Shield className="w-2.5 h-2.5" />
+                          <span className="text-neutral-300">·</span>
+                          <span className="inline-flex items-center gap-1 text-[11px] font-medium text-blue-700">
+                            <Shield className="w-3 h-3" />
                             <span>Primary Owner · Admin</span>
                           </span>
                         </div>
                         <p className="text-[11px] text-neutral-500 mt-0.5">
-                          Highest power · Protected from demotion or removal
+                          Full platform authority · Protected account
                         </p>
                       </div>
                     </div>
@@ -1972,15 +2210,15 @@ export const SuperAdminPanel: React.FC<SuperAdminPanelProps> = ({
                               <span className="font-medium text-neutral-950 truncate">
                                 {inv.email}
                               </span>
+                              <span className="text-neutral-300">·</span>
                               <span
-                                className={`inline-flex items-center px-2 py-0.5 rounded-full text-[10px] font-medium border ${
-                                  inv.role === 'admin'
-                                    ? 'bg-blue-50 text-blue-700 border-blue-200/80'
-                                    : 'bg-neutral-100 text-neutral-700 border-black/[0.08]'
+                                className={`text-[11px] font-medium ${
+                                  inv.role === 'admin' ? 'text-blue-700' : 'text-neutral-700'
                                 }`}
                               >
                                 {inv.role === 'admin' ? 'Admin' : 'Moderator'}
                               </span>
+                              <span className="text-neutral-300">·</span>
                               <span
                                 className={`text-[11px] font-medium ${
                                   claimed ? 'text-emerald-700' : 'text-amber-700'
@@ -2043,11 +2281,10 @@ export const SuperAdminPanel: React.FC<SuperAdminPanelProps> = ({
                               <span className="font-medium text-neutral-950 truncate">
                                 {adm.email}
                               </span>
+                              <span className="text-neutral-300">·</span>
                               <span
-                                className={`inline-flex items-center px-2 py-0.5 rounded-full text-[10px] font-medium border ${
-                                  admRole === 'admin'
-                                    ? 'bg-blue-50 text-blue-700 border-blue-200/80'
-                                    : 'bg-neutral-100 text-neutral-700 border-black/[0.08]'
+                                className={`text-[11px] font-medium ${
+                                  admRole === 'admin' ? 'text-blue-700' : 'text-neutral-700'
                                 }`}
                               >
                                 {admRole === 'admin' ? 'Admin' : 'Moderator'}
@@ -2094,134 +2331,227 @@ export const SuperAdminPanel: React.FC<SuperAdminPanelProps> = ({
               </div>
             )}
 
-            {/* TAB 2: AI API KEYS & EMAIL API (ADMIN ONLY) */}
+            {/* TAB 2: AI API KEYS, 2026 FREE MODELS & ROTATION (ADMIN ONLY) */}
             {activeTab === 'keys' && isAdminUser && (
               <div className="space-y-6">
                 {activeProviderHasNoKeys && (
                   <div className="rounded-xl border border-amber-200 bg-amber-50/80 px-5 py-3 text-xs text-amber-900">
-                    No active AI API keys yet. Paste a Groq (<span className="font-mono">gsk_...</span>), Gemini (<span className="font-mono">AIza...</span>), or OpenAI/OpenRouter key below.
+                    No active AI API keys yet. Choose a free 2026 LLM platform below, pick a suggested model, and paste your key.
                   </div>
                 )}
 
                 <div className="grid grid-cols-1 lg:grid-cols-12 gap-6 items-start">
-                  {/* Left: Clean API Key + Auto-Suggested Model Form */}
+                  {/* Left: Guided 3-Step Flow (1. Choose LLM -> 2. Best 2026 Free Model -> 3. Paste Key) */}
                   <form
                     onSubmit={handleAddRuntimeKey}
-                    className="lg:col-span-5 bg-white border border-black/[0.07] rounded-xl p-6 space-y-4"
+                    className="lg:col-span-5 bg-white border border-black/[0.07] rounded-xl p-6 space-y-5"
                   >
                     <div className="flex items-center justify-between gap-2">
                       <div className="flex items-center gap-2">
                         <KeyRound className="w-4 h-4 text-neutral-700" />
                         <h2 className="font-display text-sm font-semibold text-neutral-950">
-                          Add AI API Key
+                          Add Free / Custom LLM Key
                         </h2>
                       </div>
-                      <select
-                        value={newKeyProvider}
-                        onChange={(e) => handleNewKeyProviderChange(e.target.value as AIProvider)}
-                        aria-label="AI Provider"
-                        className="rounded-lg border border-black/[0.08] bg-neutral-50 px-2.5 py-1 text-[11px] font-medium text-neutral-700"
-                      >
-                        <option value="groq">Groq</option>
-                        <option value="gemini">Gemini</option>
-                        <option value="openai_compatible">OpenAI / Custom</option>
-                      </select>
+                      <span className="text-[11px] font-mono text-neutral-400">2026 Catalog</span>
                     </div>
 
-                    <div>
-                      <label className="block text-[11px] font-medium text-neutral-600 mb-1">
-                        API Key
+                    {/* Step 1: Choose LLM Platform */}
+                    <div className="space-y-2">
+                      <p className="text-[11px] font-medium text-neutral-600">
+                        1. Choose LLM Platform
+                      </p>
+                      <div className="grid grid-cols-2 gap-2">
+                        {LLM_PLATFORMS_2026.map((platform) => {
+                          const active = platformChoice === platform.id;
+                          return (
+                            <button
+                              key={platform.id}
+                              type="button"
+                              onClick={() => handlePlatformChoiceChange(platform.id)}
+                              className={`text-left px-3 py-2.5 rounded-lg border transition-colors ${
+                                active
+                                  ? 'bg-neutral-950 border-neutral-950 text-white'
+                                  : 'bg-white border-black/[0.08] text-neutral-800 hover:bg-neutral-50'
+                              }`}
+                            >
+                              <div className="text-xs font-semibold truncate">{platform.name}</div>
+                              <div
+                                className={`text-[10px] mt-0.5 truncate ${
+                                  active ? 'text-neutral-300' : 'text-neutral-500'
+                                }`}
+                              >
+                                {platform.freeTier}
+                              </div>
+                            </button>
+                          );
+                        })}
+                      </div>
+                    </div>
+
+                    {/* Optional quick endpoint selector when Custom / Cerebras / Mistral is picked */}
+                    {platformChoice === 'custom' && (
+                      <div className="space-y-2">
+                        <p className="text-[11px] font-medium text-neutral-600">
+                          Quick Provider Endpoint
+                        </p>
+                        <div className="flex flex-wrap gap-1.5">
+                          {CUSTOM_ENDPOINT_PRESETS.map((ep) => {
+                            const selectedEp = newKeyBaseUrl.replace(/\/+$/, '') === ep.url;
+                            return (
+                              <button
+                                key={ep.url}
+                                type="button"
+                                onClick={() => {
+                                  setNewKeyBaseUrl(ep.url);
+                                  setModelManuallyEdited(false);
+                                  setNewKeyModel(ep.model);
+                                }}
+                                className={`px-2.5 py-1 rounded-md text-[11px] font-medium border transition-colors ${
+                                  selectedEp
+                                    ? 'bg-neutral-950 text-white border-neutral-950'
+                                    : 'bg-neutral-50 text-neutral-700 border-black/[0.08] hover:bg-neutral-100'
+                                }`}
+                              >
+                                {ep.label}
+                              </button>
+                            );
+                          })}
+                        </div>
+                        <input
+                          type="url"
+                          value={newKeyBaseUrl}
+                          onChange={(e) => setNewKeyBaseUrl(e.target.value)}
+                          placeholder="https://api.cerebras.ai/v1"
+                          className="saas-input text-xs font-mono"
+                        />
+                      </div>
+                    )}
+
+                    {/* Step 2: Best 2026 Free Model Suggestions */}
+                    {(() => {
+                      const activePreset =
+                        LLM_PLATFORMS_2026.find((p) => p.id === platformChoice) || LLM_PLATFORMS_2026[0];
+                      const liveFetched = (fetchedModelsByProvider[newKeyProvider] || []).filter(
+                        (m) =>
+                          isModelCompatibleWithProvider(m, newKeyProvider) &&
+                          !activePreset.models.some((pm) => pm.id === m)
+                      );
+
+                      return (
+                        <div className="space-y-2">
+                          <div className="flex items-center justify-between">
+                            <label className="block text-[11px] font-medium text-neutral-600">
+                              2. Best 2026 Free Models ({activePreset.name})
+                            </label>
+                            {fetchingModels && (
+                              <span className="text-[10px] text-neutral-400">Checking live models...</span>
+                            )}
+                          </div>
+
+                          <div className="grid grid-cols-1 gap-1.5">
+                            {activePreset.models.map((m) => {
+                              const selected = newKeyModel.trim() === m.id;
+                              return (
+                                <button
+                                  key={m.id}
+                                  type="button"
+                                  onClick={() => {
+                                    setModelManuallyEdited(true);
+                                    setNewKeyModel(m.id);
+                                  }}
+                                  className={`text-left px-3 py-2 rounded-lg border transition-colors ${
+                                    selected
+                                      ? 'bg-neutral-950 border-neutral-950 text-white'
+                                      : 'bg-neutral-50/70 border-black/[0.07] text-neutral-800 hover:bg-neutral-100'
+                                  }`}
+                                >
+                                  <div className="flex items-center justify-between gap-2">
+                                    <span className="font-mono text-[11px] font-medium truncate">
+                                      {m.id}
+                                    </span>
+                                    <span
+                                      className={`text-[10px] font-medium shrink-0 ${
+                                        selected ? 'text-emerald-300' : 'text-blue-700'
+                                      }`}
+                                    >
+                                      {m.tag}
+                                    </span>
+                                  </div>
+                                  <p
+                                    className={`text-[10px] mt-0.5 truncate ${
+                                      selected ? 'text-neutral-300' : 'text-neutral-500'
+                                    }`}
+                                  >
+                                    {m.note}
+                                  </p>
+                                </button>
+                              );
+                            })}
+                          </div>
+
+                          <input
+                            type="text"
+                            list={`model-suggestions-${newKeyProvider}`}
+                            value={newKeyModel}
+                            onChange={(e) => {
+                              setModelManuallyEdited(true);
+                              setNewKeyModel(e.target.value);
+                            }}
+                            placeholder="Or type any custom model ID"
+                            className="saas-input text-xs font-mono"
+                          />
+                          <datalist id={`model-suggestions-${newKeyProvider}`}>
+                            {[...activePreset.models.map((m) => m.id), ...liveFetched].map((m) => (
+                              <option key={m} value={m} />
+                            ))}
+                          </datalist>
+
+                          {liveFetched.length > 0 && (
+                            <div className="flex flex-wrap gap-1.5 pt-0.5">
+                              {liveFetched.slice(0, 6).map((m) => {
+                                const selected = newKeyModel.trim() === m;
+                                return (
+                                  <button
+                                    key={m}
+                                    type="button"
+                                    onClick={() => {
+                                      setModelManuallyEdited(true);
+                                      setNewKeyModel(m);
+                                    }}
+                                    className={`px-2 py-0.5 rounded text-[10px] font-mono border transition-colors ${
+                                      selected
+                                        ? 'bg-neutral-950 text-white border-neutral-950'
+                                        : 'bg-white text-neutral-600 border-black/[0.08] hover:bg-neutral-100'
+                                    }`}
+                                  >
+                                    {m}
+                                  </button>
+                                );
+                              })}
+                            </div>
+                          )}
+                        </div>
+                      );
+                    })()}
+
+                    {/* Step 3: Paste API Key */}
+                    <div className="space-y-1.5">
+                      <label className="block text-[11px] font-medium text-neutral-600">
+                        3. Paste API Key (auto-cleans spaces & detects wrong key)
                       </label>
                       <input
                         type="password"
                         value={newKeyValue}
                         onChange={(e) => handleKeyInputChange(e.target.value)}
-                        placeholder="Paste gsk_..., AIza..., or sk-..."
+                        placeholder={`Paste ${LLM_PLATFORMS_2026.find((p) => p.id === platformChoice)?.keyHint || 'API key'}`}
                         autoComplete="off"
                         className="saas-input text-xs font-mono"
                       />
+                      {autoFixedNote && (
+                        <p className="text-[11px] text-blue-700 font-medium">{autoFixedNote}</p>
+                      )}
                     </div>
-
-                    <div>
-                      <div className="flex items-center justify-between mb-1">
-                        <label className="block text-[11px] font-medium text-neutral-600">
-                          Model (Auto-suggested)
-                        </label>
-                        {fetchingModels && (
-                          <span className="text-[10px] text-neutral-400">Updating suggestions...</span>
-                        )}
-                      </div>
-                      <input
-                        type="text"
-                        list={`model-suggestions-${newKeyProvider}`}
-                        value={newKeyModel}
-                        onChange={(e) => {
-                          setModelManuallyEdited(true);
-                          setNewKeyModel(e.target.value);
-                        }}
-                        placeholder="Select or type any model ID"
-                        className="saas-input text-xs font-mono"
-                      />
-                      {(() => {
-                        const suggestions = Array.from(
-                          new Set([
-                            ...(fetchedModelsByProvider[newKeyProvider] || []),
-                            ...(agentStatus?.keyRotation.providers.find(
-                              (p) => p.id === newKeyProvider
-                            )?.presetModels || []),
-                          ])
-                        ).filter((m) => isModelCompatibleWithProvider(m, newKeyProvider));
-
-                        return (
-                          <>
-                            <datalist id={`model-suggestions-${newKeyProvider}`}>
-                              {suggestions.map((m) => (
-                                <option key={m} value={m} />
-                              ))}
-                            </datalist>
-                            {suggestions.length > 0 && (
-                              <div className="mt-2 flex flex-wrap gap-1.5">
-                                {suggestions.slice(0, 8).map((m) => {
-                                  const selected = newKeyModel.trim() === m;
-                                  return (
-                                    <button
-                                      key={m}
-                                      type="button"
-                                      onClick={() => {
-                                        setModelManuallyEdited(true);
-                                        setNewKeyModel(m);
-                                      }}
-                                      className={`px-2 py-1 rounded-md text-[11px] font-mono border transition-colors ${
-                                        selected
-                                          ? 'bg-neutral-950 text-white border-neutral-950'
-                                          : 'bg-neutral-50 text-neutral-700 border-black/[0.08] hover:bg-neutral-100'
-                                      }`}
-                                    >
-                                      {m}
-                                    </button>
-                                  );
-                                })}
-                              </div>
-                            )}
-                          </>
-                        );
-                      })()}
-                    </div>
-
-                    {newKeyProvider === 'openai_compatible' && (
-                      <div>
-                        <label className="block text-[11px] font-medium text-neutral-600 mb-1">
-                          API Base URL
-                        </label>
-                        <input
-                          type="url"
-                          value={newKeyBaseUrl}
-                          onChange={(e) => setNewKeyBaseUrl(e.target.value)}
-                          placeholder="https://openrouter.ai/api/v1"
-                          className="saas-input text-xs font-mono"
-                        />
-                      </div>
-                    )}
 
                     <button
                       type="submit"
@@ -2229,41 +2559,126 @@ export const SuperAdminPanel: React.FC<SuperAdminPanelProps> = ({
                       className="w-full inline-flex items-center justify-center gap-1.5 py-2.5 px-4 text-xs font-medium text-white bg-neutral-950 rounded-lg hover:bg-neutral-800 disabled:opacity-50 transition-colors"
                     >
                       <Plus className="w-3.5 h-3.5" />
-                      <span>{addingKey ? 'Saving...' : 'Save API Key'}</span>
+                      <span>{addingKey ? 'Saving Key...' : 'Save Key to Rotation Pool'}</span>
                     </button>
                   </form>
 
-                  {/* Right: Saved API Keys List */}
+                  {/* Right: Key Rotation Controls & Saved Keys List */}
                   <div className="lg:col-span-7 bg-white border border-black/[0.07] rounded-xl overflow-hidden">
-                    <div className="px-5 py-4 border-b border-black/[0.06] flex items-center justify-between gap-3">
+                    <div className="px-5 py-4 border-b border-black/[0.06] flex flex-wrap items-center justify-between gap-3">
                       <div>
                         <h2 className="font-display text-sm font-semibold text-neutral-950">
-                          Saved API Keys ({(agentStatus?.keyRotation.slots || []).length})
+                          Key Rotation & Saved Keys ({(agentStatus?.keyRotation.slots || []).length})
                         </h2>
                         <p className="text-[11px] text-neutral-500 mt-0.5">
-                          Active keys rotate automatically across all agents.
+                          Add 2+ keys (same or mixed providers) to automatically rotate and bypass free rate limits.
                         </p>
                       </div>
-                      <button
-                        type="button"
-                        disabled={pinging || activeProviderHasNoKeys}
-                        onClick={() => void handleTestRotation()}
-                        className="px-3 py-1.5 rounded-lg border border-black/[0.1] bg-neutral-50 hover:bg-neutral-100 text-xs font-medium text-neutral-900 disabled:opacity-45 whitespace-nowrap transition-colors"
-                      >
-                        {pinging ? 'Testing...' : 'Test AI'}
-                      </button>
+                      <div className="flex items-center gap-2 shrink-0">
+                        {(agentStatus?.keyRotation.slots || []).some((s) => s.status === 'cooldown') && (
+                          <button
+                            type="button"
+                            onClick={() => void handleResetCooldowns()}
+                            className="px-2.5 py-1.5 rounded-lg border border-amber-200 bg-amber-50 text-amber-800 text-xs font-medium hover:bg-amber-100 whitespace-nowrap transition-colors"
+                          >
+                            Clear Cooldowns
+                          </button>
+                        )}
+                        <button
+                          type="button"
+                          disabled={pinging || activeProviderHasNoKeys}
+                          onClick={() => void handleTestRotation()}
+                          className="px-3 py-1.5 rounded-lg bg-neutral-950 hover:bg-neutral-800 text-xs font-medium text-white disabled:opacity-45 whitespace-nowrap transition-colors"
+                        >
+                          {pinging ? 'Testing Keys...' : 'Test All Keys'}
+                        </button>
+                      </div>
+                    </div>
+
+                    {/* Clean Rotation Mode & Scope Bar */}
+                    <div className="px-5 py-3 bg-neutral-50/70 border-b border-black/[0.06] flex flex-col sm:flex-row sm:items-center justify-between gap-2.5 text-xs">
+                      <div className="flex flex-wrap items-center gap-1">
+                        <span className="text-[11px] font-medium text-neutral-500 mr-1.5">Rotation:</span>
+                        {(
+                          [
+                            ['round_robin', 'Round-Robin'],
+                            ['least_used', 'Least Used'],
+                            ['failover', 'Failover'],
+                          ] as const
+                        ).map(([mode, label]) => {
+                          const active = agentStatus?.keyRotation.strategy === mode;
+                          return (
+                            <button
+                              key={mode}
+                              type="button"
+                              onClick={() => void handleChangeStrategy(mode)}
+                              className={`px-2.5 py-1 rounded-md text-[11px] font-medium transition-colors whitespace-nowrap ${
+                                active
+                                  ? 'bg-white text-neutral-950 border border-black/[0.1] shadow-2xs'
+                                  : 'text-neutral-600 hover:text-neutral-950'
+                              }`}
+                            >
+                              {label}
+                            </button>
+                          );
+                        })}
+                      </div>
+
+                      <div className="flex items-center gap-1">
+                        {(
+                          [
+                            ['unified', 'All Providers'],
+                            ['single_provider', 'Single Provider'],
+                          ] as const
+                        ).map(([scope, label]) => {
+                          const active = (agentStatus?.keyRotation.rotationScope || 'unified') === scope;
+                          return (
+                            <button
+                              key={scope}
+                              type="button"
+                              onClick={() => void handleChangeRotationScope(scope)}
+                              className={`px-2.5 py-1 rounded-md text-[11px] font-medium transition-colors whitespace-nowrap ${
+                                active
+                                  ? 'bg-neutral-950 text-white'
+                                  : 'text-neutral-600 hover:text-neutral-950 border border-black/[0.08] bg-white'
+                              }`}
+                            >
+                              {label}
+                            </button>
+                          );
+                        })}
+                      </div>
                     </div>
 
                     {pingResult && (
-                      <div className="px-5 py-2.5 bg-neutral-950 text-white text-xs font-mono flex items-center justify-between gap-3">
-                        <span className="truncate">{pingResult}</span>
-                        <button
-                          type="button"
-                          onClick={() => setPingResult('')}
-                          className="text-neutral-400 hover:text-white text-[11px] shrink-0"
-                        >
-                          Clear
-                        </button>
+                      <div className="px-5 py-3 bg-neutral-950 text-white text-xs space-y-2">
+                        <div className="flex items-center justify-between gap-3 font-mono">
+                          <span className="truncate">{pingResult}</span>
+                          <button
+                            type="button"
+                            onClick={() => {
+                              setPingResult('');
+                              setRotationTestResults([]);
+                            }}
+                            className="text-neutral-400 hover:text-white text-[11px] shrink-0"
+                          >
+                            Clear
+                          </button>
+                        </div>
+                        {rotationTestResults.length > 0 && (
+                          <div className="divide-y divide-white/10 border-t border-white/10 pt-1.5 font-mono text-[11px]">
+                            {rotationTestResults.map((r) => (
+                              <div key={r.slotId} className="py-1 flex items-center justify-between gap-3">
+                                <span className="truncate">
+                                  {r.provider} · {r.model}
+                                </span>
+                                <span className={r.ok ? 'text-emerald-300 shrink-0' : 'text-red-300 shrink-0'}>
+                                  {r.ok ? `OK (${r.latencyMs}ms)` : `ERR: ${r.error || 'Failed'}`}
+                                </span>
+                              </div>
+                            ))}
+                          </div>
+                        )}
                       </div>
                     )}
 
@@ -2272,10 +2687,10 @@ export const SuperAdminPanel: React.FC<SuperAdminPanelProps> = ({
                         const isEditingSlot = editingSlotId === slot.slotId && editSlotDraft;
                         const slotSuggestions = Array.from(
                           new Set([
-                            ...(fetchedModelsByProvider[slot.provider] || []),
                             ...(agentStatus?.keyRotation.providers.find(
                               (p) => p.id === slot.provider
                             )?.presetModels || []),
+                            ...(fetchedModelsByProvider[slot.provider] || []),
                           ])
                         ).filter((m) => isModelCompatibleWithProvider(m, slot.provider));
 
@@ -2288,6 +2703,7 @@ export const SuperAdminPanel: React.FC<SuperAdminPanelProps> = ({
                                     {slot.provider === 'openai_compatible' ? 'Custom' : slot.provider}
                                   </span>
                                   <span className="font-mono text-neutral-500">{slot.keyHint}</span>
+                                  <span className="text-neutral-300">·</span>
                                   <span
                                     className={`text-[11px] font-medium ${
                                       slot.status === 'active'
@@ -2305,7 +2721,7 @@ export const SuperAdminPanel: React.FC<SuperAdminPanelProps> = ({
                                 <div className="mt-1 flex flex-wrap items-center gap-x-2 gap-y-0.5 text-[11px] font-mono text-neutral-600">
                                   <span>{slot.model}</span>
                                   <span className="text-neutral-300">·</span>
-                                  <span className="text-neutral-400">
+                                  <span className="text-neutral-400 tabular-nums">
                                     {slot.requestsHandled} req / {slot.errorCount} err
                                   </span>
                                 </div>
@@ -2406,7 +2822,7 @@ export const SuperAdminPanel: React.FC<SuperAdminPanelProps> = ({
                       })}
                       {(agentStatus?.keyRotation.slots || []).length === 0 && (
                         <p className="py-8 px-5 text-center text-xs text-neutral-500">
-                          No API keys saved yet. Paste your first key on the left.
+                          No API keys saved yet. Choose a platform on the left and paste your key.
                         </p>
                       )}
                     </div>
@@ -2415,29 +2831,35 @@ export const SuperAdminPanel: React.FC<SuperAdminPanelProps> = ({
 
                 {/* Free Email Delivery API Configuration (Brevo / Resend / SMTP) */}
                 <div className="bg-white border border-black/[0.07] rounded-xl p-6 space-y-5">
-                  <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 border-b border-black/[0.06] pb-4">
+                  <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
                     <div>
                       <div className="flex items-center gap-2">
                         <Mail className="w-4 h-4 text-neutral-700" />
                         <h2 className="font-display text-sm font-semibold text-neutral-950">
-                          Automatic Email Delivery API (Brevo / Resend / SMTP)
+                          Automatic Email Delivery API
                         </h2>
+                        <span className="text-neutral-300">·</span>
+                        <span
+                          className={`text-xs font-medium whitespace-nowrap ${
+                            agentStatus?.smtpConfigured ? 'text-emerald-700' : 'text-amber-700'
+                          }`}
+                        >
+                          {agentStatus?.smtpConfigured
+                            ? `Active (${agentStatus.emailConfig?.providerLabel || agentStatus.emailProviderLabel || 'Email API'})`
+                            : 'Browser Dispatch Only'}
+                        </span>
                       </div>
                       <p className="text-xs text-neutral-500 mt-1">
-                        Enter a free Brevo (300/day), Resend (100/day), or Gmail App Password SMTP credential here to enable 1-click automatic emails immediately. Settings are also backed up permanently in Firebase until you clear them.
+                        Configure free Brevo (300/day), Resend (100/day), or Gmail App Password SMTP for 1-click candidate emails.
                       </p>
                     </div>
-                    <span
-                      className={`inline-flex items-center px-2.5 py-1 rounded-full text-[11px] font-medium whitespace-nowrap shrink-0 ${
-                        agentStatus?.smtpConfigured
-                          ? 'bg-emerald-50 text-emerald-700 border border-emerald-200/80'
-                          : 'bg-amber-50 text-amber-800 border border-amber-200/80'
-                      }`}
+                    <button
+                      type="button"
+                      onClick={() => setShowEmailForm((prev) => !prev)}
+                      className="px-3 py-1.5 rounded-lg border border-black/[0.08] bg-neutral-50 hover:bg-neutral-100 text-xs font-medium text-neutral-800 whitespace-nowrap shrink-0 transition-colors"
                     >
-                      {agentStatus?.smtpConfigured
-                        ? `Active · ${agentStatus.emailConfig?.providerLabel || agentStatus.emailProviderLabel || 'Email API'}`
-                        : 'Free Browser Dispatch Only'}
-                    </span>
+                      {showEmailForm ? 'Hide Email Setup' : 'Configure / Test Email'}
+                    </button>
                   </div>
 
                   {agentStatus?.emailConfig?.configured && (
@@ -2464,7 +2886,8 @@ export const SuperAdminPanel: React.FC<SuperAdminPanelProps> = ({
                     </div>
                   )}
 
-                  <div className="grid grid-cols-1 lg:grid-cols-12 gap-6 items-start">
+                  {showEmailForm && (
+                  <div className="grid grid-cols-1 lg:grid-cols-12 gap-6 items-start border-t border-black/[0.06] pt-5">
                     <form onSubmit={handleSaveEmailConfig} className="lg:col-span-7 space-y-4">
                       <div className="grid grid-cols-3 gap-2">
                         {(
@@ -2667,6 +3090,7 @@ export const SuperAdminPanel: React.FC<SuperAdminPanelProps> = ({
                       )}
                     </div>
                   </div>
+                  )}
                 </div>
               </div>
             )}
@@ -2674,6 +3098,24 @@ export const SuperAdminPanel: React.FC<SuperAdminPanelProps> = ({
             {/* TAB 3: AI AGENTS MODIFICATION (ADMIN ONLY) */}
             {activeTab === 'agents' && isAdminUser && (
               <div className="bg-white border border-black/[0.07] rounded-xl overflow-hidden divide-y divide-black/[0.06]">
+                <div className="px-6 py-4 flex flex-wrap items-center justify-between gap-3 bg-neutral-50/50">
+                  <div>
+                    <h2 className="font-display text-sm font-semibold text-neutral-950">
+                      AI Pipeline Agents
+                    </h2>
+                    <p className="text-[11px] text-neutral-500 mt-0.5">
+                      Each agent uses your rotating API key pool by default, or you can lock a specific model per agent.
+                    </p>
+                  </div>
+                  <button
+                    type="button"
+                    disabled={testingAllAgents || activeProviderHasNoKeys}
+                    onClick={() => void handleTestAllAgents()}
+                    className="px-3.5 py-1.5 rounded-lg bg-neutral-950 hover:bg-neutral-800 text-xs font-medium text-white disabled:opacity-45 whitespace-nowrap transition-colors"
+                  >
+                    {testingAllAgents ? 'Testing All Agents...' : 'Test All Active Agents'}
+                  </button>
+                </div>
                 {(agentStatus?.agentConfigs || []).map((agent) => {
                   const isEditing = editingAgentId === agent.id && agentDraft !== null;
                   const busy = savingAgentId === agent.id;
@@ -2977,15 +3419,38 @@ export const SuperAdminPanel: React.FC<SuperAdminPanelProps> = ({
                               )}
                               {isAdminUser && (
                                 job.status !== 'purged' ? (
-                                  <button
-                                    type="button"
-                                    disabled={busy}
-                                    onClick={() => void handleAdminPurgeJob(job)}
-                                    className="inline-flex items-center gap-1 font-medium text-neutral-500 hover:text-red-600 disabled:opacity-50"
-                                  >
-                                    <Trash2 className="w-3.5 h-3.5" />
-                                    <span>Force Purge</span>
-                                  </button>
+                                  confirmPurgeJobId === job.id ? (
+                                    <span className="inline-flex items-center gap-2">
+                                      <button
+                                        type="button"
+                                        disabled={busy}
+                                        onClick={() => {
+                                          setConfirmPurgeJobId(null);
+                                          void handleAdminPurgeJob(job);
+                                        }}
+                                        className="font-medium text-red-600 hover:text-red-800 whitespace-nowrap"
+                                      >
+                                        Confirm Purge
+                                      </button>
+                                      <button
+                                        type="button"
+                                        onClick={() => setConfirmPurgeJobId(null)}
+                                        className="font-medium text-neutral-400 hover:text-neutral-700 whitespace-nowrap"
+                                      >
+                                        Cancel
+                                      </button>
+                                    </span>
+                                  ) : (
+                                    <button
+                                      type="button"
+                                      disabled={busy}
+                                      onClick={() => setConfirmPurgeJobId(job.id)}
+                                      className="inline-flex items-center gap-1 font-medium text-neutral-500 hover:text-red-600 disabled:opacity-50"
+                                    >
+                                      <Trash2 className="w-3.5 h-3.5" />
+                                      <span>Force Purge</span>
+                                    </button>
+                                  )
                                 ) : (
                                   <button
                                     type="button"

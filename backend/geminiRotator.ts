@@ -148,27 +148,40 @@ export const PROVIDER_CATALOG: Record<
 > = {
   gemini: {
     label: 'Google Gemini',
-    defaultModel: 'gemini-2.5-flash',
-    presetModels: ['gemini-2.5-flash', 'gemini-2.5-pro', 'gemini-2.5-flash-lite'],
+    defaultModel: 'gemini-3.8-flash',
+    presetModels: [
+      'gemini-3.8-flash',
+      'gemini-4-hydrogen',
+      'gemini-3.1-flash-lite',
+      'gemini-2.5-flash',
+      'gemini-2.5-flash-lite',
+    ],
     envHint: 'GEMINI_API_KEY .. GEMINI_API_KEY_5',
   },
   groq: {
     label: 'Groq Cloud (Fast LPU)',
-    defaultModel: 'llama-3.3-70b-versatile',
+    defaultModel: 'openai/gpt-oss-120b',
     presetModels: [
+      'openai/gpt-oss-120b',
+      'qwen/qwen3.8-27b',
+      'openai/gpt-oss-20b',
       'llama-3.3-70b-versatile',
       'llama-3.1-8b-instant',
-      'meta-llama/llama-4-scout-17b-16e-instruct',
-      'qwen/qwen3-32b',
-      'openai/gpt-oss-120b',
-      'openai/gpt-oss-20b',
     ],
     envHint: 'GROQ_API_KEY .. GROQ_API_KEY_5',
   },
   openai_compatible: {
-    label: 'OpenAI / OpenRouter / Custom',
-    defaultModel: 'gpt-4o-mini',
-    presetModels: ['gpt-4o-mini', 'gpt-4o', 'deepseek-chat'],
+    label: 'OpenRouter / Cerebras / Custom',
+    defaultModel: 'openrouter/free',
+    presetModels: [
+      'openrouter/free',
+      'nvidia/nemotron-3-ultra-550b-a55b:free',
+      'nvidia/nemotron-3.5-lightning:free',
+      'nvidia/nemotron-3.5-super-vl:free',
+      'gpt-oss-120b',
+      'mistral-small-latest',
+      'gpt-4o-mini',
+    ],
     envHint: 'OPENAI_API_KEY / CUSTOM_AI_API_KEY + OPENAI_BASE_URL',
   },
 };
@@ -273,13 +286,34 @@ function isValidAgentId(id: unknown): id is AgentId {
   return typeof id === 'string' && id in AGENT_CATALOG;
 }
 
+function normalizePastedApiKey(raw: string): string {
+  let clean = (raw || '').trim();
+  clean = clean.replace(/^bearer\s+/i, '').trim();
+  clean = clean.replace(/^["'`]+|["'`]+$/g, '').trim();
+  return clean;
+}
+
+export function detectProviderFromApiKey(apiKey: string): AIProvider | null {
+  const clean = normalizePastedApiKey(apiKey);
+  if (clean.startsWith('gsk_')) return 'groq';
+  if (clean.startsWith('AIza')) return 'gemini';
+  if (clean.startsWith('sk-or-') || clean.startsWith('csk-') || clean.startsWith('sk-')) {
+    return 'openai_compatible';
+  }
+  return null;
+}
+
 function inferDefaultBaseUrl(provider: AIProvider, apiKey: string, explicitBaseUrl?: string): string {
   const clean = (explicitBaseUrl || '').trim().replace(/\/+$/, '');
-  if (clean && /^https?:\/\//i.test(clean)) return clean.slice(0, 240);
   if (provider === 'openai_compatible') {
-    if (apiKey.trim().startsWith('sk-or-')) {
-      return 'https://openrouter.ai/api/v1';
+    const cleanKey = normalizePastedApiKey(apiKey);
+    if (cleanKey.startsWith('sk-or-')) {
+      return clean && clean.includes('openrouter.ai') ? clean.slice(0, 240) : 'https://openrouter.ai/api/v1';
     }
+    if (cleanKey.startsWith('csk-')) {
+      return clean && clean.includes('cerebras.ai') ? clean.slice(0, 240) : 'https://api.cerebras.ai/v1';
+    }
+    if (clean && /^https?:\/\//i.test(clean)) return clean.slice(0, 240);
     return '';
   }
   return '';
@@ -668,7 +702,7 @@ class MultiProviderAIRouter {
     if (!isValidProvider(opts.provider)) {
       throw new Error('Invalid AI provider specified.');
     }
-    const cleanKey = (opts.apiKey || '').trim();
+    const cleanKey = normalizePastedApiKey(opts.apiKey);
     if (cleanKey.length < 10 || cleanKey.length > 300) {
       throw new Error('Please enter a valid API key.');
     }
@@ -676,25 +710,42 @@ class MultiProviderAIRouter {
       throw new Error('API key must not contain spaces or newlines.');
     }
 
-    const dup = this.slots.find((s) => s.provider === opts.provider && s.apiKey === cleanKey);
+    // Protect against accidental provider mismatch when pasting keys
+    const detectedProvider = detectProviderFromApiKey(cleanKey);
+    const effectiveProvider: AIProvider =
+      detectedProvider && (detectedProvider === 'groq' || detectedProvider === 'gemini' || cleanKey.startsWith('sk-or-') || cleanKey.startsWith('csk-'))
+        ? detectedProvider
+        : isValidProvider(opts.provider)
+          ? opts.provider
+          : 'openai_compatible';
+
+    const dup = this.slots.find((s) => s.provider === effectiveProvider && s.apiKey === cleanKey);
     if (dup) {
       throw new Error('This API key is already registered in the pool.');
     }
 
-    const slotId = `${opts.provider}-admin-${Date.now().toString(36)}`;
-    const cleanLabel = (opts.label || '').trim().slice(0, 48) || `${opts.provider.toUpperCase()} Key`;
-    const safeModel = sanitizeModelForProvider(opts.model, opts.provider);
-    const cleanBaseUrl = inferDefaultBaseUrl(opts.provider, cleanKey, opts.baseUrl);
+    const slotId = `${effectiveProvider}-admin-${Date.now().toString(36)}`;
+    const cleanLabel = (opts.label || '').trim().slice(0, 48) || `${effectiveProvider.toUpperCase()} Key`;
+    let fallbackDefaultForKey = opts.model;
+    if (!fallbackDefaultForKey && effectiveProvider === 'openai_compatible') {
+      fallbackDefaultForKey = cleanKey.startsWith('csk-')
+        ? 'gpt-oss-120b'
+        : cleanKey.startsWith('sk-or-')
+          ? 'openrouter/free'
+          : 'gpt-4o-mini';
+    }
+    const safeModel = sanitizeModelForProvider(fallbackDefaultForKey, effectiveProvider);
+    const cleanBaseUrl = inferDefaultBaseUrl(effectiveProvider, cleanKey, opts.baseUrl);
 
-    this.providerModels[opts.provider] = safeModel;
+    this.providerModels[effectiveProvider] = safeModel;
     if (!this.slots.some((s) => s.provider === this.provider)) {
-      this.provider = opts.provider;
+      this.provider = effectiveProvider;
       this.model = safeModel;
     }
 
     this.customKeys.push({
       slotId,
-      provider: opts.provider,
+      provider: effectiveProvider,
       label: cleanLabel,
       apiKey: cleanKey,
       model: safeModel,
@@ -1463,6 +1514,92 @@ class MultiProviderAIRouter {
         ? lastError.message
         : 'All AI API keys in the rotation pool failed or are temporarily rate-limited.';
     throw new Error(redactSecrets(rawMsg));
+  }
+
+  public async testAllActiveSlots(): Promise<
+    Array<{
+      slotId: string;
+      provider: AIProvider;
+      model: string;
+      ok: boolean;
+      latencyMs: number;
+      reply?: string;
+      error?: string;
+    }>
+  > {
+    if (this.slots.length === 0) {
+      this.reloadFromEnv();
+    }
+    const enabledSlots = this.slots.filter((s) =>
+      this.rotationScope === 'unified' ? s.enabled : s.enabled && s.provider === this.provider
+    );
+    const results: Array<{
+      slotId: string;
+      provider: AIProvider;
+      model: string;
+      ok: boolean;
+      latencyMs: number;
+      reply?: string;
+      error?: string;
+    }> = [];
+
+    for (const slot of enabledSlots.slice(0, 8)) {
+      const start = Date.now();
+      const activeModel = sanitizeModelForProvider(
+        slot.model || this.getDefaultModelForProvider(slot.provider),
+        slot.provider
+      );
+      try {
+        let response: GenerateContentResponse;
+        if (slot.provider === 'gemini') {
+          const ai = new GoogleGenAI({
+            apiKey: slot.apiKey,
+            httpOptions: {
+              headers: { 'User-Agent': 'aistudio-build' },
+            },
+          });
+          response = await ai.models.generateContent({
+            model: activeModel,
+            contents: 'Reply with OK.',
+          });
+        } else {
+          response = await this.callOpenAICompatible(
+            slot.provider,
+            slot.apiKey,
+            activeModel,
+            slot.baseUrl,
+            {
+              model: activeModel,
+              contents: 'Reply with OK.',
+            } as GenerateContentParameters
+          );
+        }
+        slot.cooldownUntil = 0;
+        slot.requestsHandled += 1;
+        slot.lastUsedAt = new Date().toISOString();
+        results.push({
+          slotId: slot.slotId,
+          provider: slot.provider,
+          model: activeModel,
+          ok: true,
+          latencyMs: Date.now() - start,
+          reply: (response.text || 'OK').trim().slice(0, 40),
+        });
+      } catch (err) {
+        slot.errorCount += 1;
+        const msg = redactSecrets(err instanceof Error ? err.message : String(err));
+        results.push({
+          slotId: slot.slotId,
+          provider: slot.provider,
+          model: activeModel,
+          ok: false,
+          latencyMs: Date.now() - start,
+          error: msg.slice(0, 140),
+        });
+      }
+    }
+
+    return results;
   }
 }
 

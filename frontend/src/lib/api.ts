@@ -691,11 +691,12 @@ export async function apiClearUserAuthCache(uid: string) {
   return parseResponse<{ ok: boolean }>(res);
 }
 
-export async function apiTestRotationPing() {
+export async function apiTestRotationPing(testAll = false) {
   const headers = await getAuthHeaders();
   const res = await fetch(apiUrl('/api/admin/test-rotation'), {
     method: 'POST',
     headers,
+    body: JSON.stringify({ testAll }),
   });
   return parseResponse<{
     ok: boolean;
@@ -705,6 +706,15 @@ export async function apiTestRotationPing() {
     usedProvider: AIProvider;
     usedModel: string;
     latencyMs: number;
+    results?: Array<{
+      slotId: string;
+      provider: AIProvider;
+      model: string;
+      ok: boolean;
+      latencyMs: number;
+      reply?: string;
+      error?: string;
+    }>;
     keyRotation: AdminAgentStatusResponse['keyRotation'];
   }>(res);
 }
