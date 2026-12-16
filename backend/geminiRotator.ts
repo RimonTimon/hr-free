@@ -293,6 +293,20 @@ function normalizePastedApiKey(raw: string): string {
   return clean;
 }
 
+function isKnownDummyTestKey(slotId: string, apiKey: string): boolean {
+  const s = (slotId || '').trim().toLowerCase();
+  const k = normalizePastedApiKey(apiKey);
+  if (s === 'groq-t1' || s === 'groq-t2') return true;
+  if (k === 'gsk_test1234567890' || k === 'gsk_test2345678901') return true;
+  if (/^(gsk_test\d+|AIzaSyTest\w*|sk-test\d+|csk-test\d+|sk-or-v1-test\d+)$/i.test(k)) {
+    return true;
+  }
+  if (/^(my_gemini_api_key|your_api_key|paste_api_key|replace_with_your_key)$/i.test(k)) {
+    return true;
+  }
+  return false;
+}
+
 export function detectProviderFromApiKey(apiKey: string): AIProvider | null {
   const clean = normalizePastedApiKey(apiKey);
   if (clean.startsWith('gsk_')) return 'groq';
@@ -481,34 +495,37 @@ class MultiProviderAIRouter {
   private applySnapshot(
     saved: Partial<AIRouterPersistentSnapshot>,
     opts: { persist: boolean }
-  ): void {
+  ): boolean {
     let healed = false;
 
     if (Array.isArray(saved.customKeys)) {
-      this.customKeys = saved.customKeys
-        .filter(
-          (k) =>
-            k &&
-            typeof k.slotId === 'string' &&
-            isValidProvider(k.provider) &&
-            typeof k.apiKey === 'string' &&
-            k.apiKey.trim().length >= 8
-        )
-        .map((k) => {
-          const rawModel = typeof k.model === 'string' ? k.model.trim().slice(0, 120) : '';
-          const safeModel = rawModel ? sanitizeModelForProvider(rawModel, k.provider) : '';
-          if (rawModel && safeModel !== rawModel) {
-            healed = true;
-          }
-          return {
-            slotId: k.slotId.trim().slice(0, 96),
-            provider: k.provider,
-            label: (k.label || `${k.provider.toUpperCase()} Key`).trim().slice(0, 48),
-            apiKey: k.apiKey.trim(),
-            model: safeModel,
-            baseUrl: typeof k.baseUrl === 'string' ? k.baseUrl.trim().slice(0, 240) : '',
-          };
-        });
+      const validCustomKeys = saved.customKeys.filter(
+        (k) =>
+          k &&
+          typeof k.slotId === 'string' &&
+          isValidProvider(k.provider) &&
+          typeof k.apiKey === 'string' &&
+          k.apiKey.trim().length >= 8 &&
+          !isKnownDummyTestKey(k.slotId, k.apiKey)
+      );
+      if (validCustomKeys.length < saved.customKeys.length) {
+        healed = true;
+      }
+      this.customKeys = validCustomKeys.map((k) => {
+        const rawModel = typeof k.model === 'string' ? k.model.trim().slice(0, 120) : '';
+        const safeModel = rawModel ? sanitizeModelForProvider(rawModel, k.provider) : '';
+        if (rawModel && safeModel !== rawModel) {
+          healed = true;
+        }
+        return {
+          slotId: k.slotId.trim().slice(0, 96),
+          provider: k.provider,
+          label: (k.label || `${k.provider.toUpperCase()} Key`).trim().slice(0, 48),
+          apiKey: k.apiKey.trim(),
+          model: safeModel,
+          baseUrl: typeof k.baseUrl === 'string' ? k.baseUrl.trim().slice(0, 240) : '',
+        };
+      });
     }
     if (Array.isArray(saved.disabledSlotIds)) {
       this.disabledSlotIds = new Set(
@@ -581,6 +598,7 @@ class MultiProviderAIRouter {
     if (opts.persist || healed) {
       this.persistRuntimeConfig();
     }
+    return healed;
   }
 
   public exportPersistentSnapshot(): AIRouterPersistentSnapshot {
@@ -597,9 +615,9 @@ class MultiProviderAIRouter {
     };
   }
 
-  public importPersistentSnapshot(saved: Partial<AIRouterPersistentSnapshot>): void {
-    if (!saved || typeof saved !== 'object') return;
-    this.applySnapshot(saved, { persist: true });
+  public importPersistentSnapshot(saved: Partial<AIRouterPersistentSnapshot>): boolean {
+    if (!saved || typeof saved !== 'object') return false;
+    return this.applySnapshot(saved, { persist: true });
   }
 
   public hasAdminKeysLoaded(): boolean {
@@ -709,6 +727,9 @@ class MultiProviderAIRouter {
     if (/[\r\n\s]/.test(cleanKey)) {
       throw new Error('API key must not contain spaces or newlines.');
     }
+    if (isKnownDummyTestKey('', cleanKey)) {
+      throw new Error('Please paste a real API key, not a placeholder.');
+    }
 
     // Protect against accidental provider mismatch when pasting keys
     const detectedProvider = detectProviderFromApiKey(cleanKey);
@@ -769,6 +790,157 @@ class MultiProviderAIRouter {
       cooldownRemainingSec: 0,
       lastUsedAt: created.lastUsedAt,
     };
+  }
+
+  public async verifyKeyBeforeAdd(opts: {
+    provider: AIProvider;
+    apiKey: string;
+    model?: string;
+    baseUrl?: string;
+  }): Promise<{
+    effectiveProvider: AIProvider;
+    effectiveModel: string;
+    cleanBaseUrl: string;
+    warning?: string;
+  }> {
+    if (!isValidProvider(opts.provider)) {
+      throw new Error('Invalid AI provider specified.');
+    }
+    const cleanKey = normalizePastedApiKey(opts.apiKey);
+    if (cleanKey.length < 10 || cleanKey.length > 300) {
+      throw new Error('Please enter a valid API key.');
+    }
+    if (/[\r\n\s]/.test(cleanKey)) {
+      throw new Error('API key must not contain spaces or newlines.');
+    }
+    if (isKnownDummyTestKey('', cleanKey)) {
+      throw new Error('Please paste a real API key, not a placeholder.');
+    }
+
+    const detectedProvider = detectProviderFromApiKey(cleanKey);
+    const effectiveProvider: AIProvider =
+      detectedProvider &&
+      (detectedProvider === 'groq' ||
+        detectedProvider === 'gemini' ||
+        cleanKey.startsWith('sk-or-') ||
+        cleanKey.startsWith('csk-'))
+        ? detectedProvider
+        : opts.provider;
+
+    let fallbackDefaultForKey = opts.model;
+    if (!fallbackDefaultForKey && effectiveProvider === 'openai_compatible') {
+      fallbackDefaultForKey = cleanKey.startsWith('csk-')
+        ? 'gpt-oss-120b'
+        : cleanKey.startsWith('sk-or-')
+          ? 'openrouter/free'
+          : 'gpt-4o-mini';
+    }
+    const effectiveModel = sanitizeModelForProvider(fallbackDefaultForKey, effectiveProvider);
+    const cleanBaseUrl = inferDefaultBaseUrl(effectiveProvider, cleanKey, opts.baseUrl);
+    const providerLabel = PROVIDER_CATALOG[effectiveProvider].label;
+
+    const controller = new AbortController();
+    const timer = setTimeout(() => controller.abort(), 8000);
+    try {
+      if (effectiveProvider === 'gemini') {
+        const modelsRes = await fetch(
+          `https://generativelanguage.googleapis.com/v1beta/models?key=${encodeURIComponent(cleanKey)}`,
+          { signal: controller.signal }
+        );
+        if (!modelsRes.ok) {
+          const errText = await modelsRes.text().catch(() => '');
+          if (
+            modelsRes.status === 401 ||
+            modelsRes.status === 403 ||
+            (modelsRes.status === 400 && /api[_ ]?key/i.test(errText))
+          ) {
+            throw new Error(
+              `Invalid ${providerLabel} API key (HTTP ${modelsRes.status}). Double-check your key in Google AI Studio and paste it again.`
+            );
+          }
+          if (modelsRes.status === 429) {
+            return {
+              effectiveProvider,
+              effectiveModel,
+              cleanBaseUrl,
+              warning: 'Key temporarily rate-limited (429), saved for rotation.',
+            };
+          }
+        }
+        return { effectiveProvider, effectiveModel, cleanBaseUrl };
+      }
+
+      const resolvedBase =
+        effectiveProvider === 'groq'
+          ? 'https://api.groq.com/openai/v1'
+          : cleanBaseUrl || this.customBaseUrl || 'https://api.openai.com/v1';
+
+      const modelsRes = await fetch(`${resolvedBase.replace(/\/+$/, '')}/models`, {
+        headers: { Authorization: `Bearer ${cleanKey}` },
+        signal: controller.signal,
+      });
+
+      if (modelsRes.status === 401 || modelsRes.status === 403) {
+        throw new Error(
+          `Invalid ${providerLabel} API key (HTTP ${modelsRes.status}). Check your key in the provider dashboard and paste a fresh key.`
+        );
+      }
+      if (modelsRes.status === 429) {
+        return {
+          effectiveProvider,
+          effectiveModel,
+          cleanBaseUrl,
+          warning: 'Key temporarily rate-limited (429), saved for rotation.',
+        };
+      }
+      if (modelsRes.ok) {
+        return { effectiveProvider, effectiveModel, cleanBaseUrl };
+      }
+
+      // Some OpenAI-compatible gateways do not implement GET /models (e.g. 404/405).
+      // Fall back to a minimal completion ping to catch 401/403 invalid keys.
+      const pingRes = await fetch(`${resolvedBase.replace(/\/+$/, '')}/chat/completions`, {
+        method: 'POST',
+        headers: {
+          Authorization: `Bearer ${cleanKey}`,
+          'Content-Type': 'application/json',
+        },
+        body: JSON.stringify({
+          model: effectiveModel,
+          messages: [{ role: 'user', content: 'OK' }],
+          max_tokens: 4,
+          temperature: 0,
+        }),
+        signal: controller.signal,
+      });
+      if (pingRes.status === 401 || pingRes.status === 403) {
+        throw new Error(
+          `Invalid ${providerLabel} API key (HTTP ${pingRes.status}). Check your key in the provider dashboard and paste a fresh key.`
+        );
+      }
+      if (pingRes.status === 429) {
+        return {
+          effectiveProvider,
+          effectiveModel,
+          cleanBaseUrl,
+          warning: 'Key temporarily rate-limited (429), saved for rotation.',
+        };
+      }
+      return { effectiveProvider, effectiveModel, cleanBaseUrl };
+    } catch (err) {
+      if (err instanceof Error && err.message.startsWith('Invalid ')) {
+        throw err;
+      }
+      // Transient network timeouts / offline dev sandboxes shouldn't lock out valid keys.
+      return {
+        effectiveProvider,
+        effectiveModel,
+        cleanBaseUrl,
+        warning: 'Saved key (live network check timed out — click Test All Keys to verify).',
+      };
+    } finally {
+      clearTimeout(timer);
+    }
   }
 
   public updateCustomKey(

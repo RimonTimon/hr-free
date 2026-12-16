@@ -2141,11 +2141,15 @@ async function hydrateSecretsFromFirestore(req: express.Request): Promise<Firest
     const needAi = !geminiRotator.hasAdminKeysLoaded() && (loaded.data.aiPool.customKeys?.length || 0) > 0;
     const needEmail = !emailConfigManager.hasAdminConfig() && Boolean(loaded.data.emailConfig);
 
+    let aiHealed = false;
     if (needAi) {
-      geminiRotator.importPersistentSnapshot(loaded.data.aiPool);
+      aiHealed = geminiRotator.importPersistentSnapshot(loaded.data.aiPool);
     }
     if (needEmail && loaded.data.emailConfig) {
       emailConfigManager.importPersistentSnapshot(loaded.data.emailConfig);
+    }
+    if (aiHealed) {
+      return persistSecretsToFirestore(req);
     }
     return getFirestoreSyncStatus();
   }
@@ -2224,16 +2228,23 @@ app.post('/api/admin/rotation-strategy', requireSuperAdmin, async (req, res) => 
 app.post('/api/admin/api-keys', requireSuperAdmin, async (req, res) => {
   try {
     const { provider, apiKey, label, model, baseUrl } = req.body || {};
-    const slot = geminiRotator.addCustomKey({
+    const check = await geminiRotator.verifyKeyBeforeAdd({
       provider: provider as AIProvider,
       apiKey: typeof apiKey === 'string' ? apiKey : '',
-      label: typeof label === 'string' ? label : undefined,
       model: typeof model === 'string' ? model : undefined,
       baseUrl: typeof baseUrl === 'string' ? baseUrl : undefined,
+    });
+    const slot = geminiRotator.addCustomKey({
+      provider: check.effectiveProvider,
+      apiKey: typeof apiKey === 'string' ? apiKey : '',
+      label: typeof label === 'string' ? label : undefined,
+      model: check.effectiveModel,
+      baseUrl: check.cleanBaseUrl || (typeof baseUrl === 'string' ? baseUrl : undefined),
     });
     const firestoreSync = await persistSecretsToFirestore(req);
     res.json({
       slot,
+      warning: check.warning,
       keyRotation: geminiRotator.getPublicStatus(),
       firestoreSync,
     });

@@ -11,3 +11,4 @@ bun.lock
 *.log
 __pycache__
 backend/python_agents/__pycache__
+.hireme-runtime

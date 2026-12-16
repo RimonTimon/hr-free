@@ -588,6 +588,7 @@ export async function apiAddRuntimeApiKey(payload: {
   });
   return parseResponse<{
     slot: AdminAgentStatusResponse['keyRotation']['slots'][number];
+    warning?: string;
     keyRotation: AdminAgentStatusResponse['keyRotation'];
     firestoreSync?: FirestoreSyncStatus;
   }>(res);

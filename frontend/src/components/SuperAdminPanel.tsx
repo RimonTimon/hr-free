@@ -839,7 +839,9 @@ export const SuperAdminPanel: React.FC<SuperAdminPanelProps> = ({
       setModelManuallyEdited(false);
       setNotice({
         type: 'info',
-        text: `Saved ${res.slot.provider.toUpperCase()} key (${res.slot.model}). Ready for rotation.`,
+        text:
+          res.warning ||
+          `Verified & saved ${res.slot.provider.toUpperCase()} key (${res.slot.model}). Ready for rotation.`,
       });
     } catch (err) {
       setNotice({
@@ -2559,7 +2561,7 @@ export const SuperAdminPanel: React.FC<SuperAdminPanelProps> = ({
                       className="w-full inline-flex items-center justify-center gap-1.5 py-2.5 px-4 text-xs font-medium text-white bg-neutral-950 rounded-lg hover:bg-neutral-800 disabled:opacity-50 transition-colors"
                     >
                       <Plus className="w-3.5 h-3.5" />
-                      <span>{addingKey ? 'Saving Key...' : 'Save Key to Rotation Pool'}</span>
+                      <span>{addingKey ? 'Verifying & Saving Key...' : 'Save Key to Rotation Pool'}</span>
                     </button>
                   </form>
 
@@ -2667,16 +2669,30 @@ export const SuperAdminPanel: React.FC<SuperAdminPanelProps> = ({
                         </div>
                         {rotationTestResults.length > 0 && (
                           <div className="divide-y divide-white/10 border-t border-white/10 pt-1.5 font-mono text-[11px]">
-                            {rotationTestResults.map((r) => (
-                              <div key={r.slotId} className="py-1 flex items-center justify-between gap-3">
-                                <span className="truncate">
-                                  {r.provider} · {r.model}
-                                </span>
-                                <span className={r.ok ? 'text-emerald-300 shrink-0' : 'text-red-300 shrink-0'}>
-                                  {r.ok ? `OK (${r.latencyMs}ms)` : `ERR: ${r.error || 'Failed'}`}
-                                </span>
-                              </div>
-                            ))}
+                            {rotationTestResults.map((r) => {
+                              const isInvalidKey =
+                                !r.ok &&
+                                /401|403|invalid_api_key|api_key_invalid|invalid api key/i.test(
+                                  r.error || ''
+                                );
+                              return (
+                                <div key={r.slotId} className="py-1.5 space-y-0.5">
+                                  <div className="flex items-center justify-between gap-3">
+                                    <span className="truncate">
+                                      {r.provider} · {r.model}
+                                    </span>
+                                    <span className={r.ok ? 'text-emerald-300 shrink-0' : 'text-red-300 shrink-0'}>
+                                      {r.ok ? `OK (${r.latencyMs}ms)` : `ERR: ${r.error || 'Failed'}`}
+                                    </span>
+                                  </div>
+                                  {isInvalidKey && (
+                                    <p className="font-sans text-[11px] text-amber-300">
+                                      Tip: Invalid or expired key — click Delete on this row below and paste a fresh API key.
+                                    </p>
+                                  )}
+                                </div>
+                              );
+                            })}
                           </div>
                         )}
                       </div>
