@@ -832,6 +832,7 @@ app.post('/api/agents/generate-job', requireActiveCompanyAuth, async (req, res) 
     let parsed: Record<string, unknown> = {};
     let usedSlotId = 'python-fallback';
     let usedModel = 'python-fallback';
+    let fallbackUsed = false;
 
     try {
       const geminiRes = await geminiRotator.generateForAgent('job_post', {
@@ -863,33 +864,14 @@ app.post('/api/agents/generate-job', requireActiveCompanyAuth, async (req, res) 
         res.status(503).json({ error: geminiErr.message });
         return;
       }
+      fallbackUsed = true;
       console.warn(
-        '[generate-job] AI provider unavailable, using deterministic template:',
+        '[generate-job] AI provider unavailable, using domain-aware Python fallback:',
         geminiErr instanceof Error ? geminiErr.message : String(geminiErr)
       );
       usedSlotId = 'python-fallback';
       usedModel = 'python-fallback';
-      const companyName = String(body.companyName || 'Our Company').trim();
-      const roleTitle = String(body.roleTitle || 'Specialist').trim();
-      const location = String(body.location || 'Remote / Hybrid').trim();
-      const salary = String(body.salaryRange || 'Competitive').trim();
-      const skills = prepared.normalizedSkills.length > 0 ? prepared.normalizedSkills : [roleTitle];
-      parsed = {
-        summary: `${companyName} is looking for a motivated ${roleTitle} (${String(body.experienceLevel || 'Mid-Level')}) in ${location}. You will work closely with the team using ${skills.slice(0, 4).join(', ')} to deliver reliable outcomes.`,
-        responsibilities: [
-          `Design, build, and maintain core deliverables for the ${roleTitle} role using ${skills.slice(0, 3).join(', ')}.`,
-          'Collaborate across engineering and product teams to ship features on schedule.',
-          'Write clean, testable, and well-documented solutions with strong attention to reliability.',
-          'Participate in code/work reviews and continuously improve team workflows.',
-        ],
-        requiredSkills: skills,
-        qualifications: [
-          `Hands-on experience relevant to ${roleTitle} (${String(body.experienceLevel || 'Mid-Level')}).`,
-          `Proficiency with ${skills.slice(0, 3).join(', ')}.`,
-          'Strong problem-solving skills and clear written communication.',
-        ],
-        facebookPost: `We're Hiring: ${roleTitle} at ${companyName}!\n\nLocation: ${location} | Compensation: ${salary}\nKey Skills: ${skills.slice(0, 5).join(', ')}\n\nDrop your CV in 30 seconds (no sign-up needed):\n{{APPLY_LINK}}\n\n#Hiring #${roleTitle.replace(/[^a-zA-Z0-9]+/g, '')} #Careers #HireMe`,
-      };
+      parsed = await runPythonAgent<Record<string, unknown>>('build_fallback_job_post', body);
     }
 
     const finalized = await runPythonAgent<Record<string, unknown>>('finalize_job_post', {
@@ -903,6 +885,7 @@ app.post('/api/agents/generate-job', requireActiveCompanyAuth, async (req, res) 
       meta: {
         model: usedModel,
         rotatedSlot: usedSlotId,
+        fallbackUsed,
       },
     });
   } catch (err) {
@@ -1144,7 +1127,7 @@ app.post('/api/agents/extract-cv', upload.single('cvFile'), (req, res) =>
 // 3. Two-Stage Token-Saving AI CV Screening & Ranking (Company Authenticated)
 //    Stage 1 (0 AI tokens): Python pre-filters ALL CVs by skills, additional
 //    role-relevant keywords, and experience/education alignment.
-//    Stage 2: Only Top-K finalists (default 20, max 30) are sent to the LLM.
+//    Stage 2: Company chooses exact Top-K count (1..200 or All) sent to LLM.
 // ---------------------------------------------------------------------------
 app.post('/api/agents/screen-candidates', requireActiveCompanyAuth, async (req, res) => {
   try {
@@ -1158,6 +1141,7 @@ app.post('/api/agents/screen-candidates', requireActiveCompanyAuth, async (req, 
       candidates,
       shortlistThreshold = 70,
       aiTopLimit = 15,
+      screenAll = false,
       additionalSkills = [],
       strictPassGate = true,
     } = req.body || {};
@@ -1167,7 +1151,11 @@ app.post('/api/agents/screen-candidates', requireActiveCompanyAuth, async (req, 
     }
 
     const allCandidates = candidates.slice(0, 500) as Array<Record<string, unknown>>;
-    const clampedAiLimit = Math.max(5, Math.min(30, Number(aiTopLimit) || 15));
+    const useScreenAll = Boolean(screenAll);
+    const clampedAiLimit = useScreenAll
+      ? Math.max(1, Math.min(200, allCandidates.length))
+      : Math.max(1, Math.min(200, Math.round(Number(aiTopLimit) || 15)));
+    const clampedThreshold = Math.max(30, Math.min(95, Math.round(Number(shortlistThreshold) || 70)));
     const useStrictGate = strictPassGate !== false;
     const cleanExtraSkills = Array.isArray(additionalSkills)
       ? additionalSkills.map((s) => String(s || '').trim()).filter(Boolean).slice(0, 20)
@@ -1186,6 +1174,7 @@ app.post('/api/agents/screen-candidates', requireActiveCompanyAuth, async (req, 
       candidates: allCandidates,
       additionalSkills: cleanExtraSkills,
       aiTopLimit: clampedAiLimit,
+      screenAll: useScreenAll,
       strictPassGate: useStrictGate,
     });
 
@@ -1269,7 +1258,7 @@ app.post('/api/agents/screen-candidates', requireActiveCompanyAuth, async (req, 
       {
         baselines: baseline.baselines,
         aiEvaluations,
-        shortlistThreshold,
+        shortlistThreshold: clampedThreshold,
         strictPassGate: useStrictGate,
         minSkillGate: 35,
       }
@@ -1292,6 +1281,9 @@ app.post('/api/agents/screen-candidates', requireActiveCompanyAuth, async (req, 
         stage1PassedCount,
         borderlineRescuedCount,
         aiEvaluatedCount,
+        aiTopLimit: clampedAiLimit,
+        shortlistThreshold: clampedThreshold,
+        screenAll: useScreenAll,
         preFilteredSkippedCount,
         tokensSavedPct,
         indexTimeMs,

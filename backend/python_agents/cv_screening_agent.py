@@ -474,7 +474,12 @@ def compute_baseline_match(payload: dict[str, Any]) -> dict[str, Any]:
     job = payload.get("job", {}) or {}
     candidates = payload.get("candidates", []) or []
     explicit_extra_skills = _dedupe_skills(payload.get("additionalSkills", []) or [], limit_count=20)
-    ai_top_limit = max(1, min(50, int(payload.get("aiTopLimit", 15) or 15)))
+    raw_limit = payload.get("aiTopLimit", 15)
+    screen_all = bool(payload.get("screenAll", False))
+    if screen_all:
+        ai_top_limit = max(1, min(200, len(candidates) or 1))
+    else:
+        ai_top_limit = max(1, min(200, int(raw_limit or 15)))
     strict_pass_gate = bool(payload.get("strictPassGate", True))
 
     required_skills = _dedupe_skills(job.get("requiredSkills", []) or [], limit_count=15)

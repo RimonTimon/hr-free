@@ -72,6 +72,15 @@ export async function apiGenerateJobPost(payload: {
   keySkills: string[];
   notes: string;
   language: 'en' | 'bn';
+  tone?: 'professional' | 'startup' | 'executive';
+  refineInstruction?: string;
+  existingDraft?: {
+    summary: string;
+    responsibilities: string[];
+    requiredSkills: string[];
+    qualifications: string[];
+    facebookPost: string;
+  };
   applyUrl?: string;
 }) {
   const headers = await getAuthHeaders();
@@ -87,7 +96,7 @@ export async function apiGenerateJobPost(payload: {
     qualifications: string[];
     semanticAliases?: string[];
     facebookPost: string;
-    meta: { model: string; rotatedSlot: string };
+    meta: { model: string; rotatedSlot: string; fallbackUsed?: boolean };
   }>(res);
 }
 
@@ -151,6 +160,7 @@ export async function apiScreenCandidates(payload: {
   }>;
   shortlistThreshold?: number;
   aiTopLimit?: number;
+  screenAll?: boolean;
   additionalSkills?: string[];
   strictPassGate?: boolean;
 }) {
@@ -181,6 +191,9 @@ export async function apiScreenCandidates(payload: {
       stage1PassedCount?: number;
       borderlineRescuedCount?: number;
       aiEvaluatedCount?: number;
+      aiTopLimit?: number;
+      shortlistThreshold?: number;
+      screenAll?: boolean;
       preFilteredSkippedCount?: number;
       tokensSavedPct?: number;
       indexTimeMs?: number;

@@ -42,6 +42,9 @@ import {
   Lock,
   ArrowRight,
   CheckCircle2,
+  Sparkles,
+  ChevronDown,
+  ChevronUp,
 } from 'lucide-react';
 import { db, generateSafeId, getEffectiveUserEmail, isUserEmailEffectivelyVerified } from '../lib/firebase';
 import {
@@ -227,16 +230,22 @@ export const CompanyDashboard: React.FC<CompanyDashboardProps> = ({
     profile?.companyName || `${user.displayName || 'My'} Company`
   );
 
-  // Job studio form
+  // Job studio form (neutral defaults — never force tech/React onto non-tech companies)
   const [roleTitle, setRoleTitle] = useState('');
-  const [department, setDepartment] = useState('Engineering');
-  const [location, setLocation] = useState('Dhaka / Remote');
+  const [department, setDepartment] = useState('');
+  const [location, setLocation] = useState('');
   const [employmentType, setEmploymentType] = useState('Full-time');
   const [experienceLevel, setExperienceLevel] = useState('Mid-Level (2-4 years)');
-  const [salaryRange, setSalaryRange] = useState('BDT 70,000 - 110,000 / month');
-  const [skillsInput, setSkillsInput] = useState('React, TypeScript, Python, Firebase, REST API');
+  const [salaryRange, setSalaryRange] = useState('');
+  const [skillsInput, setSkillsInput] = useState('');
   const [jobNotes, setJobNotes] = useState('');
   const [jobLang, setJobLang] = useState<LanguageCode>('en');
+  const [jobTone, setJobTone] = useState<'professional' | 'startup' | 'executive'>('professional');
+  const [refineInstruction, setRefineInstruction] = useState('');
+  const [refiningJob, setRefiningJob] = useState(false);
+  const [jobPreviewMode, setJobPreviewMode] = useState<'edit' | 'candidate'>('edit');
+  const [showAliasesEditor, setShowAliasesEditor] = useState(false);
+  const [lastPublishedJobId, setLastPublishedJobId] = useState('');
   const [generatedDraft, setGeneratedDraft] = useState<{
     summary: string;
     responsibilities: string[];
@@ -245,6 +254,7 @@ export const CompanyDashboard: React.FC<CompanyDashboardProps> = ({
     semanticAliases?: string[];
     facebookPost: string;
     rotatedSlot?: string;
+    fallbackUsed?: boolean;
   } | null>(null);
   const [generatingJob, setGeneratingJob] = useState(false);
   const [publishingJob, setPublishingJob] = useState(false);
@@ -252,12 +262,16 @@ export const CompanyDashboard: React.FC<CompanyDashboardProps> = ({
   const [confirmDeleteJobId, setConfirmDeleteJobId] = useState('');
   const [busyJobId, setBusyJobId] = useState('');
 
-  // Candidate filtering, two-stage token-saving pre-filter & inspector drawer
+  // Candidate filtering, independent AI screening controls, multi-select & inspector drawer
   const [searchQuery, setSearchQuery] = useState('');
   const [statusFilter, setStatusFilter] = useState<'all' | CandidateApplication['status']>('all');
-  const [aiTopLimit, setAiTopLimit] = useState<10 | 15 | 20>(15);
+  const [aiTopLimit, setAiTopLimit] = useState<number>(5);
+  const [screenAllCvs, setScreenAllCvs] = useState<boolean>(false);
+  const [shortlistThreshold, setShortlistThreshold] = useState<number>(70);
   const [strictPassGate, setStrictPassGate] = useState(true);
   const [extraFilterSkills, setExtraFilterSkills] = useState('');
+  const [selectedAppIds, setSelectedAppIds] = useState<string[]>([]);
+  const [bulkAppActionBusy, setBulkAppActionBusy] = useState(false);
   const [lastScreeningMeta, setLastScreeningMeta] = useState<{
     totalCandidates: number;
     stage1PassedCount: number;
@@ -273,16 +287,18 @@ export const CompanyDashboard: React.FC<CompanyDashboardProps> = ({
   const [confirmDeleteAppId, setConfirmDeleteAppId] = useState('');
   const [busyAppId, setBusyAppId] = useState('');
 
-  // Mock interview generation, Top-N cap, scheduling & evaluation drawer
+  // Mock interview generation, flexible batch count, scheduling & evaluation drawer
   const [creatingInterviewFor, setCreatingInterviewFor] = useState<string>('');
   const [bulkCreatingMocks, setBulkCreatingMocks] = useState(false);
-  const [mockCap, setMockCap] = useState<10 | 15 | 20>(15);
+  const [mockCap, setMockCap] = useState<number>(5);
+  const [mockSendAll, setMockSendAll] = useState<boolean>(false);
   const [mockScheduleMode, setMockScheduleMode] = useState<'now' | '2h' | 'custom'>('now');
   const [mockCustomTime, setMockCustomTime] = useState('');
   const [mockInviteResults, setMockInviteResults] = useState<EmailDispatchItemResult[]>([]);
   const [resendingMockEmailId, setResendingMockEmailId] = useState('');
   const [bulkResendingMockEmails, setBulkResendingMockEmails] = useState(false);
   const [evaluatingInterviewId, setEvaluatingInterviewId] = useState<string>('');
+  const [bulkEvaluatingMocks, setBulkEvaluatingMocks] = useState(false);
   const [selectedInterviewReport, setSelectedInterviewReport] = useState<MockInterviewSession | null>(null);
   const [previewInterviewQuestions, setPreviewInterviewQuestions] = useState<MockInterviewSession | null>(null);
   const [confirmResetInterviewId, setConfirmResetInterviewId] = useState('');
@@ -290,6 +306,8 @@ export const CompanyDashboard: React.FC<CompanyDashboardProps> = ({
 
   // Final Interview Mailer, Post-Mock Not-Selected Notice & Reusable Templates
   const [topN, setTopN] = useState(5);
+  const [mailerSortBy, setMailerSortBy] = useState<'combined' | 'mock' | 'cv'>('combined');
+  const [autoCompleteOnFinalInvite, setAutoCompleteOnFinalInvite] = useState(true);
   const [excludedMailerIds, setExcludedMailerIds] = useState<string[]>([]);
   const [interviewDate, setInterviewDate] = useState(() =>
     new Date(Date.now() + 86_400_000).toISOString().slice(0, 10)
@@ -326,6 +344,7 @@ export const CompanyDashboard: React.FC<CompanyDashboardProps> = ({
   useEffect(() => {
     setExcludedMailerIds([]);
     setExcludedNotSelectedIds([]);
+    setSelectedAppIds([]);
     setConfirmDeleteAppId('');
     setLastScreeningMeta(null);
   }, [selectedJobId]);
@@ -575,6 +594,17 @@ export const CompanyDashboard: React.FC<CompanyDashboardProps> = ({
 
     return pool
       .sort((a, b) => {
+        if (mailerSortBy === 'cv') {
+          if (b.aiScore !== a.aiScore) return b.aiScore - a.aiScore;
+          return b.mockScore - a.mockScore;
+        }
+        if (mailerSortBy === 'mock') {
+          const hasMockA = a.mockScore > 0;
+          const hasMockB = b.mockScore > 0;
+          if (hasMockA !== hasMockB) return hasMockA ? -1 : 1;
+          if (b.mockScore !== a.mockScore) return b.mockScore - a.mockScore;
+          return b.aiScore - a.aiScore;
+        }
         const hasMockA = a.mockScore > 0;
         const hasMockB = b.mockScore > 0;
         if (hasMockA !== hasMockB) {
@@ -587,7 +617,7 @@ export const CompanyDashboard: React.FC<CompanyDashboardProps> = ({
         return b.aiScore - a.aiScore;
       })
       .slice(0, Math.max(1, topN));
-  }, [applications, topN]);
+  }, [applications, topN, mailerSortBy]);
 
   const activeMailerRecipients = useMemo(
     () => rankedForMailer.filter((c) => !excludedMailerIds.includes(c.id)),
@@ -635,17 +665,31 @@ export const CompanyDashboard: React.FC<CompanyDashboardProps> = ({
   }, [applications]);
 
   const shortlistedPendingMock = useMemo(() => {
-    return [...applications]
-      .filter(
-        (a) => !a.interviewId && (a.status === 'shortlisted' || (a.status === 'submitted' && a.aiScore >= 70))
-      )
-      .sort((a, b) => {
+    const sortByRank = (list: CandidateApplication[]) =>
+      [...list].sort((a, b) => {
         const rankA = a.aiRank > 0 ? a.aiRank : 9999;
         const rankB = b.aiRank > 0 ? b.aiRank : 9999;
         if (rankA !== rankB) return rankA - rankB;
         return b.aiScore - a.aiScore;
       });
-  }, [applications]);
+    const explicitlyShortlisted = applications.filter((a) => !a.interviewId && a.status === 'shortlisted');
+    if (explicitlyShortlisted.length > 0) {
+      return sortByRank(explicitlyShortlisted);
+    }
+    // If company hasn't shortlisted any candidate yet, fall back to un-rejected submitted applicants above threshold or ranked
+    const fallbackSubmitted = applications.filter(
+      (a) => !a.interviewId && a.status === 'submitted' && a.aiScore >= shortlistThreshold
+    );
+    return sortByRank(fallbackSubmitted);
+  }, [applications, shortlistThreshold]);
+
+  const selectedPendingMockApps = useMemo(() => {
+    if (selectedAppIds.length === 0) return [];
+    const selectedSet = new Set(selectedAppIds);
+    return applications.filter(
+      (a) => selectedSet.has(a.id) && !a.interviewId && a.status !== 'rejected'
+    );
+  }, [applications, selectedAppIds]);
 
   const getApplyUrl = (jobId: string) => `${window.location.origin}/apply/${jobId}`;
   const getInterviewUrl = (interviewId: string) => `${window.location.origin}/interview/${interviewId}`;
@@ -850,7 +894,98 @@ export const CompanyDashboard: React.FC<CompanyDashboardProps> = ({
     }
   };
 
-  // Generate AI Job Post via Python + Gemini
+  const applyRoleTemplate = (preset: 'tech' | 'marketing' | 'sales' | 'finance' | 'hr' | 'clear') => {
+    if (preset === 'clear') {
+      setRoleTitle('');
+      setDepartment('');
+      setLocation('');
+      setEmploymentType('Full-time');
+      setExperienceLevel('Mid-Level (2-4 years)');
+      setSalaryRange('');
+      setSkillsInput('');
+      setJobNotes('');
+      return;
+    }
+    const templates: Record<
+      Exclude<typeof preset, 'clear'>,
+      { title: string; dept: string; loc: string; exp: string; skills: string; notes: string }
+    > = {
+      tech: {
+        title: 'Full-Stack Software Engineer',
+        dept: 'Engineering',
+        loc: 'Dhaka / Hybrid',
+        exp: 'Mid-Level (2-4 years)',
+        skills: 'TypeScript, React, Node.js, REST API, SQL',
+        notes: 'Own feature delivery end-to-end with clean tests and reliable production deployments.',
+      },
+      marketing: {
+        title: 'Digital Marketing Executive',
+        dept: 'Marketing & Growth',
+        loc: 'Dhaka / Hybrid',
+        exp: 'Mid-Level (1-3 years)',
+        skills: 'Meta Ads, Google Ads, SEO, Content Strategy, Analytics',
+        notes: 'Drive qualified customer leads, manage monthly ad budgets, and optimize landing conversions.',
+      },
+      sales: {
+        title: 'Business Development Executive',
+        dept: 'Sales & Partnerships',
+        loc: 'Dhaka / On-site',
+        exp: 'Mid-Level (2-4 years)',
+        skills: 'B2B Sales, Client Negotiation, CRM, Lead Generation, Pipeline Management',
+        notes: 'Close new corporate accounts, run discovery meetings, and achieve quarterly revenue targets.',
+      },
+      finance: {
+        title: 'Accounts & Finance Executive',
+        dept: 'Finance & Compliance',
+        loc: 'Dhaka / On-site',
+        exp: 'Mid-Level (2-5 years)',
+        skills: 'Financial Reporting, Reconciliation, Excel, Tax & VAT, Budgeting',
+        notes: 'Handle monthly closing, vendor payments, statutory compliance, and cash-flow reporting.',
+      },
+      hr: {
+        title: 'HR & Talent Coordinator',
+        dept: 'People & Operations',
+        loc: 'Dhaka / Hybrid',
+        exp: 'Junior to Mid-Level (1-3 years)',
+        skills: 'Talent Acquisition, Candidate Screening, Onboarding, Employee Relations, HR Policies',
+        notes: 'Coordinate hiring pipelines, manage employee onboarding, and support workplace operations.',
+      },
+    };
+    const tpl = templates[preset];
+    setRoleTitle(tpl.title);
+    setDepartment(tpl.dept);
+    setLocation(tpl.loc);
+    setExperienceLevel(tpl.exp);
+    setSkillsInput(tpl.skills);
+    setJobNotes(tpl.notes);
+  };
+
+  const handleStartManualDraft = () => {
+    const cleanTitle = roleTitle.trim() || 'Open Position';
+    if (!roleTitle.trim()) setRoleTitle(cleanTitle);
+    const parsedSkills = skillsInput
+      .split(',')
+      .map((s) => s.trim())
+      .filter(Boolean);
+    setGeneratedDraft({
+      summary: `${companyNameInput.trim() || 'Our Company'} is looking for a ${cleanTitle} (${experienceLevel}) in ${location.trim() || 'Flexible / Remote'}.`,
+      responsibilities: [
+        `Deliver core ${department.trim() || cleanTitle} responsibilities reliably with clear ownership.`,
+        'Collaborate closely with cross-functional team members to hit monthly goals.',
+        'Maintain clear documentation and report progress transparently.',
+      ],
+      requiredSkills: parsedSkills.length > 0 ? parsedSkills : [cleanTitle],
+      qualifications: [
+        `Relevant experience in ${cleanTitle} (${experienceLevel}).`,
+        'Strong communication and problem-solving skills.',
+      ],
+      semanticAliases: [],
+      facebookPost: `We're Hiring: ${cleanTitle} at ${companyNameInput.trim() || 'Our Company'}\n\nLocation: ${location.trim() || 'Flexible / Remote'} · Compensation: ${salaryRange.trim() || 'Competitive'}\n\nApply directly with your CV:\n{{APPLY_LINK}}\n\n#Hiring #Careers #HireMe`,
+    });
+    setJobPreviewMode('edit');
+  };
+
+  // Generate AI Job Post via Python + Active AI Key Pool
   const handleGenerateJob = async (e: React.FormEvent) => {
     e.preventDefault();
     if (isPendingReview) {
@@ -863,6 +998,7 @@ export const CompanyDashboard: React.FC<CompanyDashboardProps> = ({
     }
     setGeneratingJob(true);
     setBannerMsg(null);
+    setLastPublishedJobId('');
     try {
       const skills = skillsInput
         .split(',')
@@ -871,14 +1007,15 @@ export const CompanyDashboard: React.FC<CompanyDashboardProps> = ({
       const data = await apiGenerateJobPost({
         companyName: companyNameInput.trim() || 'HireMe Partner',
         roleTitle: roleTitle.trim(),
-        department,
-        location,
+        department: department.trim() || 'General',
+        location: location.trim() || 'Flexible / Remote',
         employmentType,
         experienceLevel,
-        salaryRange,
+        salaryRange: salaryRange.trim() || 'Competitive / Negotiable',
         keySkills: skills,
         notes: jobNotes,
         language: jobLang,
+        tone: jobTone,
         applyUrl: `${window.location.origin}/apply/{{JOB_ID}}`,
       });
       setGeneratedDraft({
@@ -889,12 +1026,73 @@ export const CompanyDashboard: React.FC<CompanyDashboardProps> = ({
         semanticAliases: data.semanticAliases || [],
         facebookPost: data.facebookPost,
         rotatedSlot: data.meta?.rotatedSlot,
+        fallbackUsed: data.meta?.fallbackUsed,
       });
-      showBanner(`AI job post drafted using Python Job Agent (API Pool ${data.meta?.rotatedSlot || 'slot-1'}).`);
+      setJobPreviewMode('edit');
+      showBanner(
+        data.meta?.fallbackUsed
+          ? 'Drafted using HireMe structured role template (configure an AI key in Super Admin for custom LLM copy).'
+          : `Professional job post drafted with AI (${data.meta?.model || data.meta?.rotatedSlot || 'active model'}).`
+      );
     } catch (err) {
       showBanner(err instanceof Error ? err.message : 'Failed to generate job post.', 'error');
     } finally {
       setGeneratingJob(false);
+    }
+  };
+
+  const handleRefineJobDraft = async (instructionOverride?: string) => {
+    if (!generatedDraft || isPendingReview) return;
+    const instruction = (instructionOverride || refineInstruction).trim();
+    if (!instruction) {
+      showBanner('Enter a short instruction to refine this draft (e.g. "Make it more concise").', 'error');
+      return;
+    }
+    setRefiningJob(true);
+    setBannerMsg(null);
+    try {
+      const data = await apiGenerateJobPost({
+        companyName: companyNameInput.trim() || 'HireMe Partner',
+        roleTitle: roleTitle.trim() || 'Specialist',
+        department: department.trim() || 'General',
+        location: location.trim() || 'Flexible / Remote',
+        employmentType,
+        experienceLevel,
+        salaryRange: salaryRange.trim() || 'Competitive / Negotiable',
+        keySkills: generatedDraft.requiredSkills,
+        notes: jobNotes,
+        language: jobLang,
+        tone: jobTone,
+        refineInstruction: instruction,
+        existingDraft: {
+          summary: generatedDraft.summary,
+          responsibilities: generatedDraft.responsibilities,
+          requiredSkills: generatedDraft.requiredSkills,
+          qualifications: generatedDraft.qualifications,
+          facebookPost: generatedDraft.facebookPost,
+        },
+        applyUrl: `${window.location.origin}/apply/{{JOB_ID}}`,
+      });
+      setGeneratedDraft({
+        summary: data.summary,
+        responsibilities: data.responsibilities,
+        requiredSkills: data.requiredSkills,
+        qualifications: data.qualifications,
+        semanticAliases: data.semanticAliases || generatedDraft.semanticAliases || [],
+        facebookPost: data.facebookPost,
+        rotatedSlot: data.meta?.rotatedSlot,
+        fallbackUsed: data.meta?.fallbackUsed,
+      });
+      if (!instructionOverride) setRefineInstruction('');
+      showBanner(
+        data.meta?.fallbackUsed
+          ? 'Draft refreshed from structured template (add an active AI key in Super Admin for custom AI rewrites).'
+          : `Refined job draft using AI (${data.meta?.model || 'active model'}).`
+      );
+    } catch (err) {
+      showBanner(err instanceof Error ? err.message : 'Unable to refine job draft.', 'error');
+    } finally {
+      setRefiningJob(false);
     }
   };
 
@@ -932,10 +1130,10 @@ export const CompanyDashboard: React.FC<CompanyDashboardProps> = ({
       companyName: (companyNameInput.trim() || 'HireMe Partner').slice(0, 120),
       title: roleTitle.trim().slice(0, 140),
       department: (department.trim() || 'General').slice(0, 80),
-      location: (location.trim() || 'Remote').slice(0, 120),
+      location: (location.trim() || 'Flexible / Remote').slice(0, 120),
       employmentType: (employmentType.trim() || 'Full-time').slice(0, 40),
       experienceLevel: (experienceLevel.trim() || 'Mid-Level').slice(0, 60),
-      salaryRange: (salaryRange.trim() || 'Competitive').slice(0, 80),
+      salaryRange: (salaryRange.trim() || 'Competitive / Negotiable').slice(0, 80),
       summary: (generatedDraft.summary.trim() || `${roleTitle.trim()} role`).slice(0, 1500),
       responsibilities:
         safeResponsibilities.length > 0 ? safeResponsibilities : [`Lead core ${roleTitle.trim()} deliverables.`],
@@ -981,19 +1179,18 @@ export const CompanyDashboard: React.FC<CompanyDashboardProps> = ({
       setEditingJobId(null);
       setRoleTitle('');
       setJobNotes('');
+      setRefineInstruction('');
       await loadWorkspaceData();
       setSelectedJobId(jobId);
-      if (targetStatus === 'published') {
-        setActiveTab('overview');
-      }
+      setLastPublishedJobId(targetStatus === 'published' ? jobId : '');
       showBanner(
         targetStatus === 'draft'
           ? wasEditing
             ? 'Job draft updated.'
             : 'Job saved as draft.'
           : wasEditing
-            ? 'Job updated and live.'
-            : 'Job published! Share it directly on Facebook or copy the public CV drop link.'
+            ? 'Job updated and live — share links ready below.'
+            : 'Job published! Share your CV drop link or preview the candidate page below.'
       );
     } catch (err) {
       console.error('Failed to save/publish job:', err);
@@ -1005,6 +1202,7 @@ export const CompanyDashboard: React.FC<CompanyDashboardProps> = ({
 
   const handleStartEditJob = (job: JobPost) => {
     setEditingJobId(job.id);
+    setLastPublishedJobId('');
     setRoleTitle(job.title);
     setDepartment(job.department);
     setLocation(job.location);
@@ -1014,6 +1212,7 @@ export const CompanyDashboard: React.FC<CompanyDashboardProps> = ({
     setSkillsInput(job.requiredSkills.join(', '));
     setJobLang(job.language || 'en');
     setJobNotes('');
+    setJobPreviewMode('edit');
     const mergedAliases = job.semanticAliases?.length ? job.semanticAliases : loadLocalJobAliases(job.id);
     setGeneratedDraft({
       summary: job.summary,
@@ -1032,6 +1231,7 @@ export const CompanyDashboard: React.FC<CompanyDashboardProps> = ({
     setGeneratedDraft(null);
     setRoleTitle('');
     setJobNotes('');
+    setRefineInstruction('');
   };
 
   const handleToggleJobPublish = async (job: JobPost) => {
@@ -1164,7 +1364,7 @@ export const CompanyDashboard: React.FC<CompanyDashboardProps> = ({
 
   // Two-Stage Token-Saving AI Screening:
   // Stage 1 (0 AI tokens): Python pre-filters ALL CVs by skills, additional role skills, and experience
-  // Stage 2: Only Top-K finalists (10 / 15 / 20) use LLM semantic evaluation
+  // Stage 2: Company independently picks exact Top-K count (1..200 or All) + custom pass threshold
   const handleRunAiScreening = async () => {
     if (!selectedJob || applications.length === 0) return;
     if (!canRunScreening(selectedJob.status)) {
@@ -1193,6 +1393,11 @@ export const CompanyDashboard: React.FC<CompanyDashboardProps> = ({
         .filter(Boolean)
         .slice(0, 20);
 
+      const safeLimit = screenAllCvs
+        ? applications.length
+        : Math.max(1, Math.min(200, Math.round(aiTopLimit || 5)));
+      const safeThreshold = Math.max(30, Math.min(95, Math.round(shortlistThreshold || 70)));
+
       const result = await apiScreenCandidates({
         job: {
           title: selectedJob.title,
@@ -1215,8 +1420,9 @@ export const CompanyDashboard: React.FC<CompanyDashboardProps> = ({
           summary: a.summary,
           cvText: a.cvText,
         })),
-        shortlistThreshold: 70,
-        aiTopLimit,
+        shortlistThreshold: safeThreshold,
+        aiTopLimit: safeLimit,
+        screenAll: screenAllCvs,
         additionalSkills,
         strictPassGate,
       });
@@ -1226,8 +1432,9 @@ export const CompanyDashboard: React.FC<CompanyDashboardProps> = ({
       for (const item of result.rankedCandidates) {
         const existingApp = appById.get(item.candidateId);
         if (!existingApp) continue;
+        // Re-running screening should update submitted/shortlisted statuses cleanly without touching already-interviewed/rejected records
         const nextStatus =
-          existingApp.status === 'submitted'
+          existingApp.status === 'submitted' || existingApp.status === 'shortlisted'
             ? item.recommendedShortlist
               ? 'shortlisted'
               : 'submitted'
@@ -1296,16 +1503,16 @@ export const CompanyDashboard: React.FC<CompanyDashboardProps> = ({
       const intakeNote = closedIntakeNow ? 'CV intake closed · ' : '';
       if (usedStrict && stage1PassedCount === 0 && borderlineRescuedCount === 0) {
         showBanner(
-          `${intakeNote}0 of ${total} CVs met 100% of all 5 strict Stage-1 criteria (${indexTimeMs}ms indexed) — 0 AI tokens spent. Switch to Flexible Top-K if needed.`
+          `${intakeNote}0 of ${total} CVs met 100% of all 5 strict Stage-1 criteria (${indexTimeMs}ms indexed) — 0 AI tokens spent. Switch to Flexible Top-K or select candidates manually.`
         );
       } else if (aiCount > 0) {
         const rescueNote = borderlineRescuedCount > 0 ? ` (+${borderlineRescuedCount} semantic borderline)` : '';
         showBanner(
-          `${intakeNote}Stage-1 PASS: ${stage1PassedCount}/${total} CVs${rescueNote} → AI ranked Top ${aiCount} finalists (${savedPct}% AI tokens saved, ${indexTimeMs}ms indexed).`
+          `${intakeNote}Stage-1 PASS: ${stage1PassedCount}/${total} CVs${rescueNote} → AI ranked Top ${aiCount} finalists at ${safeThreshold}% threshold (${savedPct}% AI tokens saved, ${indexTimeMs}ms indexed).`
         );
       } else {
         showBanner(
-          `${intakeNote}Stage-1 PASS: ${stage1PassedCount} of ${total} CVs ranked deterministically (${result.meta?.rotatedSlot || 'python-fallback'}).`
+          `${intakeNote}Stage-1 PASS: ${stage1PassedCount} of ${total} CVs ranked deterministically at ${safeThreshold}% threshold (${result.meta?.rotatedSlot || 'python-fallback'}).`
         );
       }
     } catch (err) {
@@ -1329,6 +1536,32 @@ export const CompanyDashboard: React.FC<CompanyDashboardProps> = ({
     } catch (err) {
       console.error('Failed to update candidate status:', err);
       showBanner(err instanceof Error ? err.message : 'Unable to update candidate status.', 'error');
+    }
+  };
+
+  const handleBulkUpdateAppStatus = async (status: 'shortlisted' | 'rejected' | 'submitted') => {
+    if (!selectedJob || selectedAppIds.length === 0) return;
+    setBulkAppActionBusy(true);
+    try {
+      const targetIds = [...selectedAppIds];
+      for (let i = 0; i < targetIds.length; i += 400) {
+        const chunk = targetIds.slice(i, i + 400);
+        const batch = writeBatch(db);
+        for (const id of chunk) {
+          batch.update(doc(db, 'jobs', selectedJob.id, 'applications', id), {
+            status,
+            updatedAt: serverTimestamp(),
+          });
+        }
+        await batch.commit();
+      }
+      setSelectedAppIds([]);
+      await loadApplicationsForJob(selectedJob.id, true);
+      showBanner(`Updated ${targetIds.length} candidate(s) to "${status.replace('_', ' ')}".`);
+    } catch (err) {
+      showBanner(err instanceof Error ? err.message : 'Unable to update selected candidates.', 'error');
+    } finally {
+      setBulkAppActionBusy(false);
     }
   };
 
@@ -1598,9 +1831,12 @@ export const CompanyDashboard: React.FC<CompanyDashboardProps> = ({
     }
   };
 
-  // 1-Click Bulk Mock Interview Creator + Email Dispatch (Atomic CV-Lock Batch)
-  const handleBulkCreateMockInterviews = async () => {
-    if (!selectedJob || shortlistedPendingMock.length === 0) return;
+  // 1-Click Bulk Mock Interview Creator + Email Dispatch (Supports Selected Rows OR Custom Batch Count / All)
+  const handleBulkCreateMockInterviews = async (explicitSelection?: CandidateApplication[]) => {
+    const sourcePool = explicitSelection && explicitSelection.length > 0
+      ? explicitSelection
+      : shortlistedPendingMock;
+    if (!selectedJob || sourcePool.length === 0) return;
     if (!canCreateMockInterviews(selectedJob.status)) {
       showBanner(
         selectedJob.status === 'published'
@@ -1640,13 +1876,25 @@ export const CompanyDashboard: React.FC<CompanyDashboardProps> = ({
           .filter((a) => Boolean(a.interviewId) && a.email)
           .map((a) => a.email.trim().toLowerCase())
       );
+      const effectiveCap = explicitSelection && explicitSelection.length > 0
+        ? explicitSelection.length
+        : mockSendAll
+          ? sourcePool.length
+          : Math.max(1, Math.min(100, Math.round(mockCap || 5)));
+
       const targetBatch: CandidateApplication[] = [];
-      for (const app of shortlistedPendingMock) {
+      for (const app of sourcePool) {
         const normEmail = (app.email || '').trim().toLowerCase();
         if (normEmail && seenEmails.has(normEmail)) continue;
         if (normEmail) seenEmails.add(normEmail);
         targetBatch.push(app);
-        if (targetBatch.length >= mockCap) break;
+        if (targetBatch.length >= effectiveCap) break;
+      }
+
+      if (targetBatch.length === 0) {
+        showBanner('Selected candidates already have active mock interview links.', 'error');
+        setBulkCreatingMocks(false);
+        return;
       }
 
       for (const app of targetBatch) {
@@ -1709,6 +1957,7 @@ export const CompanyDashboard: React.FC<CompanyDashboardProps> = ({
         recipients,
       });
       setMockInviteResults(inviteRes.results);
+      setSelectedAppIds([]);
 
       await Promise.all([loadWorkspaceData(), loadApplicationsForJob(selectedJob.id)]);
       setActiveTab('interviews');
@@ -1758,6 +2007,53 @@ export const CompanyDashboard: React.FC<CompanyDashboardProps> = ({
       showBanner(err instanceof Error ? err.message : 'Unable to evaluate interview.', 'error');
     } finally {
       setEvaluatingInterviewId('');
+    }
+  };
+
+  // Batch-evaluate all submitted mock interviews waiting for grading
+  const handleBulkEvaluateSubmittedInterviews = async () => {
+    const submitted = jobInterviews.filter((i) => i.status === 'submitted');
+    if (submitted.length === 0) return;
+    setBulkEvaluatingMocks(true);
+    setBannerMsg(null);
+    let graded = 0;
+    try {
+      for (const session of submitted) {
+        const { report } = await apiEvaluateInterview({
+          jobId: session.jobId,
+          jobTitle: session.jobTitle,
+          questions: session.questions as unknown as Array<Record<string, unknown>>,
+          answers: session.answers as unknown as Array<Record<string, unknown>>,
+          securityTelemetry: session.securityTelemetry as unknown as Record<string, unknown>,
+          requiredSkills: session.securityTelemetry?.requiredSkills || selectedJob?.requiredSkills || [],
+          responsibilities: session.securityTelemetry?.responsibilities || selectedJob?.responsibilities || [],
+        });
+        await updateDoc(doc(db, 'interviews', session.id), {
+          aiReport: report,
+          status: 'evaluated',
+          updatedAt: serverTimestamp(),
+        });
+        await updateDoc(doc(db, 'jobs', session.jobId, 'applications', session.applicationId), {
+          mockScore: report.overallScore,
+          integrityScore: report.integrityScore,
+          updatedAt: serverTimestamp(),
+        });
+        graded += 1;
+      }
+      await Promise.all([
+        loadWorkspaceData(),
+        selectedJob ? loadApplicationsForJob(selectedJob.id, true) : Promise.resolve(),
+      ]);
+      showBanner(`Graded ${graded} submitted mock interview(s). Ready to advance to Final Interview Mailer.`);
+    } catch (err) {
+      showBanner(
+        err instanceof Error
+          ? `Graded ${graded} of ${submitted.length} exams before error: ${err.message}`
+          : 'Bulk evaluation interrupted.',
+        'error'
+      );
+    } finally {
+      setBulkEvaluatingMocks(false);
     }
   };
 
@@ -1893,8 +2189,8 @@ export const CompanyDashboard: React.FC<CompanyDashboardProps> = ({
 
       await Promise.all([loadWorkspaceData(), loadApplicationsForJob(selectedJob.id)]);
 
-      // Sending Final Interview invites automatically completes the hiring cycle & starts 24h cleanup
-      if (res.dispatchedCount > 0 && canCompleteHiring(nextJobStatus)) {
+      // Optionally auto-complete hiring cycle & start 24h cleanup (controlled by company preference)
+      if (autoCompleteOnFinalInvite && res.dispatchedCount > 0 && canCompleteHiring(nextJobStatus)) {
         await handleCompleteHiringProcess(
           { ...selectedJob, status: nextJobStatus },
           { silentTabSwitch: true }
@@ -2259,11 +2555,11 @@ export const CompanyDashboard: React.FC<CompanyDashboardProps> = ({
                 value={selectedJobId}
                 onChange={(e) => setSelectedJobId(e.target.value)}
                 aria-label="Select active job pipeline"
-                className="max-w-[160px] sm:max-w-[240px] rounded-lg border border-black/[0.1] bg-white px-2.5 py-1.5 text-xs font-medium text-neutral-800 focus:outline-none focus:border-neutral-900 truncate"
+                className="max-w-[180px] sm:max-w-[260px] rounded-lg border border-black/[0.1] bg-white px-2.5 py-1.5 text-xs font-medium text-neutral-800 focus:outline-none focus:border-neutral-900 truncate"
               >
                 {jobs.map((j) => (
                   <option key={j.id} value={j.id}>
-                    {j.title} ({j.status})
+                    {j.title} · {getJobStageMeta(j.status).shortLabel}
                   </option>
                 ))}
               </select>
@@ -2637,164 +2933,179 @@ export const CompanyDashboard: React.FC<CompanyDashboardProps> = ({
                             </tr>
                           </thead>
                           <tbody className="divide-y divide-black/[0.05] text-sm">
-                            {jobs.map((job) => (
-                              <tr key={job.id} className="group hover:bg-neutral-50/70 transition-colors">
-                                <td className="py-3 px-5">
-                                  <p className="font-medium text-neutral-950 text-[13px]">{job.title}</p>
-                                  <p className="text-xs text-neutral-500 mt-0.5">
-                                    {job.department} · {job.location} · {job.salaryRange}
-                                  </p>
-                                  {job.status === 'published' && (
-                                    <p className="text-[11px] font-mono text-neutral-400 mt-0.5 truncate max-w-[260px]">
-                                      /apply/{job.id}
+                            {jobs.map((job) => {
+                              const jobIntCount = interviews.filter((i) => i.jobId === job.id).length;
+                              const nextTargetTab: TabKey =
+                                job.status === 'mock_interview'
+                                  ? 'interviews'
+                                  : job.status === 'final_interview' || job.status === 'completed'
+                                    ? 'mailer'
+                                    : 'candidates';
+                              const nextActionLabel =
+                                job.status === 'mock_interview'
+                                  ? `Mock Exams (${jobIntCount}) →`
+                                  : job.status === 'final_interview' || job.status === 'completed'
+                                    ? 'Final Mailer →'
+                                    : 'Manage CVs →';
+                              return (
+                                <tr key={job.id} className="group hover:bg-neutral-50/70 transition-colors">
+                                  <td className="py-3 px-5">
+                                    <p className="font-medium text-neutral-950 text-[13px]">{job.title}</p>
+                                    <p className="text-xs text-neutral-500 mt-0.5">
+                                      {job.department} · {job.location} · {job.salaryRange}
                                     </p>
-                                  )}
-                                </td>
-                                <td className="py-3 px-4 whitespace-nowrap">
-                                  {(() => {
-                                    const meta = getJobStageMeta(job.status);
-                                    return (
-                                      <span className={`text-xs font-medium ${meta.toneClass}`}>
-                                        {meta.shortLabel}
-                                      </span>
-                                    );
-                                  })()}
-                                </td>
-                                <td className="py-3 px-4">
-                                  {job.status === 'published' ? (
-                                    <div className="flex flex-wrap items-center gap-3 text-xs text-neutral-500">
-                                      <a
-                                        href={getFacebookShareHref(job)}
-                                        target="_blank"
-                                        rel="noopener noreferrer"
-                                        className="inline-flex items-center gap-1 hover:text-neutral-950 transition-colors whitespace-nowrap"
-                                      >
-                                        <Share2 className="w-3 h-3" />
-                                        <span>Facebook</span>
-                                      </a>
-                                      <a
-                                        href={getLinkedInShareHref(job)}
-                                        target="_blank"
-                                        rel="noopener noreferrer"
-                                        className="hover:text-neutral-950 transition-colors whitespace-nowrap"
-                                      >
-                                        LinkedIn
-                                      </a>
-                                      <a
-                                        href={getXShareHref(job)}
-                                        target="_blank"
-                                        rel="noopener noreferrer"
-                                        className="hover:text-neutral-950 transition-colors whitespace-nowrap"
-                                      >
-                                        X
-                                      </a>
-                                      <button
-                                        type="button"
-                                        onClick={() =>
-                                          void copyToClipboard(
-                                            job.facebookPost || `${job.title} at ${job.companyName}\n${getApplyUrl(job.id)}`,
-                                            `post-${job.id}`
-                                          )
-                                        }
-                                        className="inline-flex items-center gap-1 hover:text-neutral-950 transition-colors whitespace-nowrap"
-                                      >
-                                        {copiedId === `post-${job.id}` ? (
-                                          <Check className="w-3 h-3 text-emerald-600" />
-                                        ) : (
-                                          <Copy className="w-3 h-3" />
-                                        )}
-                                        <span>{copiedId === `post-${job.id}` ? 'Post Copied' : 'Copy Post'}</span>
-                                      </button>
-                                      <button
-                                        type="button"
-                                        onClick={() => void copyToClipboard(getApplyUrl(job.id), `url-${job.id}`)}
-                                        className="inline-flex items-center gap-1 hover:text-neutral-950 transition-colors whitespace-nowrap"
-                                      >
-                                        {copiedId === `url-${job.id}` ? (
-                                          <Check className="w-3 h-3 text-emerald-600" />
-                                        ) : (
-                                          <Copy className="w-3 h-3" />
-                                        )}
-                                        <span>{copiedId === `url-${job.id}` ? 'Copied' : t(lang, 'copyApplyLink')}</span>
-                                      </button>
-                                      <button
-                                        type="button"
-                                        onClick={() => onNavigate(`/apply/${job.id}`)}
-                                        className="inline-flex items-center gap-1 hover:text-neutral-950 transition-colors whitespace-nowrap"
-                                      >
-                                        <ExternalLink className="w-3 h-3" />
-                                        <span>{t(lang, 'previewPortal')}</span>
-                                      </button>
-                                    </div>
-                                  ) : (
-                                    <span className="text-xs text-neutral-400">Portal closed</span>
-                                  )}
-                                </td>
-                                <td className="py-3 px-5 text-right whitespace-nowrap">
-                                  <div className="inline-flex items-center justify-end gap-2.5 text-xs text-neutral-500">
-                                    {isJobEditable(job.status) && (
-                                      <>
-                                        <button
-                                          type="button"
-                                          disabled={busyJobId === job.id}
-                                          onClick={() => handleStartEditJob(job)}
-                                          className="inline-flex items-center gap-1 hover:text-neutral-950 transition-colors"
-                                        >
-                                          <Pencil className="w-3 h-3" />
-                                          <span>Edit</span>
-                                        </button>
-                                        <button
-                                          type="button"
-                                          disabled={busyJobId === job.id}
-                                          onClick={() => void handleToggleJobPublish(job)}
-                                          className="hover:text-neutral-950 transition-colors"
-                                        >
-                                          {job.status === 'published' ? 'Unpublish' : 'Publish'}
-                                        </button>
-                                      </>
+                                    {job.status === 'published' && (
+                                      <p className="text-[11px] font-mono text-neutral-400 mt-0.5 truncate max-w-[260px]">
+                                        /apply/{job.id}
+                                      </p>
                                     )}
-                                    {canDeleteJob(job.status) &&
-                                      (confirmDeleteJobId === job.id ? (
-                                        <span className="inline-flex items-center gap-1.5">
+                                  </td>
+                                  <td className="py-3 px-4 whitespace-nowrap">
+                                    {(() => {
+                                      const meta = getJobStageMeta(job.status);
+                                      return (
+                                        <span className={`text-xs font-medium ${meta.toneClass}`}>
+                                          {meta.shortLabel}
+                                        </span>
+                                      );
+                                    })()}
+                                  </td>
+                                  <td className="py-3 px-4">
+                                    {job.status === 'published' ? (
+                                      <div className="flex flex-wrap items-center gap-3 text-xs text-neutral-500">
+                                        <a
+                                          href={getFacebookShareHref(job)}
+                                          target="_blank"
+                                          rel="noopener noreferrer"
+                                          className="inline-flex items-center gap-1 hover:text-neutral-950 transition-colors whitespace-nowrap"
+                                        >
+                                          <Share2 className="w-3 h-3" />
+                                          <span>Facebook</span>
+                                        </a>
+                                        <a
+                                          href={getLinkedInShareHref(job)}
+                                          target="_blank"
+                                          rel="noopener noreferrer"
+                                          className="hover:text-neutral-950 transition-colors whitespace-nowrap"
+                                        >
+                                          LinkedIn
+                                        </a>
+                                        <a
+                                          href={getXShareHref(job)}
+                                          target="_blank"
+                                          rel="noopener noreferrer"
+                                          className="hover:text-neutral-950 transition-colors whitespace-nowrap"
+                                        >
+                                          X
+                                        </a>
+                                        <button
+                                          type="button"
+                                          onClick={() =>
+                                            void copyToClipboard(
+                                              job.facebookPost || `${job.title} at ${job.companyName}\n${getApplyUrl(job.id)}`,
+                                              `post-${job.id}`
+                                            )
+                                          }
+                                          className="inline-flex items-center gap-1 hover:text-neutral-950 transition-colors whitespace-nowrap"
+                                        >
+                                          {copiedId === `post-${job.id}` ? (
+                                            <Check className="w-3 h-3 text-emerald-600" />
+                                          ) : (
+                                            <Copy className="w-3 h-3" />
+                                          )}
+                                          <span>{copiedId === `post-${job.id}` ? 'Post Copied' : 'Copy Post'}</span>
+                                        </button>
+                                        <button
+                                          type="button"
+                                          onClick={() => void copyToClipboard(getApplyUrl(job.id), `url-${job.id}`)}
+                                          className="inline-flex items-center gap-1 hover:text-neutral-950 transition-colors whitespace-nowrap"
+                                        >
+                                          {copiedId === `url-${job.id}` ? (
+                                            <Check className="w-3 h-3 text-emerald-600" />
+                                          ) : (
+                                            <Copy className="w-3 h-3" />
+                                          )}
+                                          <span>{copiedId === `url-${job.id}` ? 'Copied' : t(lang, 'copyApplyLink')}</span>
+                                        </button>
+                                        <button
+                                          type="button"
+                                          onClick={() => onNavigate(`/apply/${job.id}`)}
+                                          className="inline-flex items-center gap-1 hover:text-neutral-950 transition-colors whitespace-nowrap"
+                                        >
+                                          <ExternalLink className="w-3 h-3" />
+                                          <span>{t(lang, 'previewPortal')}</span>
+                                        </button>
+                                      </div>
+                                    ) : (
+                                      <span className="text-xs text-neutral-400">Portal closed</span>
+                                    )}
+                                  </td>
+                                  <td className="py-3 px-5 text-right whitespace-nowrap">
+                                    <div className="inline-flex items-center justify-end gap-2.5 text-xs text-neutral-500">
+                                      {isJobEditable(job.status) && (
+                                        <>
                                           <button
                                             type="button"
                                             disabled={busyJobId === job.id}
-                                            onClick={() => void handleDeleteJob(job)}
-                                            className="font-medium text-red-700 hover:underline"
+                                            onClick={() => handleStartEditJob(job)}
+                                            className="inline-flex items-center gap-1 hover:text-neutral-950 transition-colors"
                                           >
-                                            Confirm?
+                                            <Pencil className="w-3 h-3" />
+                                            <span>Edit</span>
                                           </button>
                                           <button
                                             type="button"
-                                            onClick={() => setConfirmDeleteJobId('')}
-                                            className="text-neutral-400 hover:text-neutral-700"
+                                            disabled={busyJobId === job.id}
+                                            onClick={() => void handleToggleJobPublish(job)}
+                                            className="hover:text-neutral-950 transition-colors"
                                           >
-                                            Cancel
+                                            {job.status === 'published' ? 'Unpublish' : 'Publish'}
                                           </button>
-                                        </span>
-                                      ) : (
-                                        <button
-                                          type="button"
-                                          onClick={() => setConfirmDeleteJobId(job.id)}
-                                          className="text-red-600 hover:underline"
-                                        >
-                                          Delete
-                                        </button>
-                                      ))}
-                                    <button
-                                      type="button"
-                                      onClick={() => {
-                                        setSelectedJobId(job.id);
-                                        setActiveTab('candidates');
-                                      }}
-                                      className="font-medium text-neutral-700 group-hover:text-neutral-950 hover:underline transition-colors"
-                                    >
-                                      Manage CVs →
-                                    </button>
-                                  </div>
-                                </td>
-                              </tr>
-                            ))}
+                                        </>
+                                      )}
+                                      {canDeleteJob(job.status) &&
+                                        (confirmDeleteJobId === job.id ? (
+                                          <span className="inline-flex items-center gap-1.5">
+                                            <button
+                                              type="button"
+                                              disabled={busyJobId === job.id}
+                                              onClick={() => void handleDeleteJob(job)}
+                                              className="font-medium text-red-700 hover:underline"
+                                            >
+                                              Confirm?
+                                            </button>
+                                            <button
+                                              type="button"
+                                              onClick={() => setConfirmDeleteJobId('')}
+                                              className="text-neutral-400 hover:text-neutral-700"
+                                            >
+                                              Cancel
+                                            </button>
+                                          </span>
+                                        ) : (
+                                          <button
+                                            type="button"
+                                            onClick={() => setConfirmDeleteJobId(job.id)}
+                                            className="text-red-600 hover:underline"
+                                          >
+                                            Delete
+                                          </button>
+                                        ))}
+                                      <button
+                                        type="button"
+                                        onClick={() => {
+                                          setSelectedJobId(job.id);
+                                          setActiveTab(nextTargetTab);
+                                        }}
+                                        className="font-medium text-neutral-700 group-hover:text-neutral-950 hover:underline transition-colors"
+                                      >
+                                        {nextActionLabel}
+                                      </button>
+                                    </div>
+                                  </td>
+                                </tr>
+                              );
+                            })}
                           </tbody>
                         </table>
                       </div>
@@ -2826,10 +3137,46 @@ export const CompanyDashboard: React.FC<CompanyDashboardProps> = ({
                       onSubmit={handleGenerateJob}
                       className="lg:col-span-5 saas-surface rounded-xl p-6 space-y-4"
                     >
+                      <div className="flex items-start justify-between gap-3">
+                        <div>
+                          <h2 className="font-display text-base font-semibold text-neutral-950">
+                            {t(lang, 'jobStudio')}
+                          </h2>
+                          <p className="text-[11px] text-neutral-500 mt-0.5">
+                            Fill a quick brief for AI drafting or pick a role starter below.
+                          </p>
+                        </div>
+                      </div>
+
                       <div>
-                        <h2 className="font-display text-base font-semibold text-neutral-950">
-                          {t(lang, 'jobStudio')}
-                        </h2>
+                        <p className="text-[11px] font-medium text-neutral-500 mb-1.5">
+                          Quick Role Starters
+                        </p>
+                        <div className="flex flex-wrap items-center gap-1.5">
+                          {(
+                            [
+                              ['tech', 'Engineering'],
+                              ['marketing', 'Marketing'],
+                              ['sales', 'Sales & BD'],
+                              ['finance', 'Finance'],
+                              ['hr', 'HR & Ops'],
+                              ['clear', 'Clear'],
+                            ] as const
+                          ).map(([key, label]) => (
+                            <button
+                              key={key}
+                              type="button"
+                              onClick={() => applyRoleTemplate(key)}
+                              className={`px-2.5 py-1 text-[11px] font-medium rounded-md border transition-colors ${
+                                key === 'clear'
+                                  ? 'border-black/[0.06] text-neutral-500 hover:text-neutral-950 bg-neutral-50'
+                                  : 'border-black/[0.09] text-neutral-700 hover:bg-neutral-100 bg-white'
+                              }`}
+                            >
+                              {label}
+                            </button>
+                          ))}
+                        </div>
                       </div>
 
                       <div>
@@ -2840,7 +3187,7 @@ export const CompanyDashboard: React.FC<CompanyDashboardProps> = ({
                           maxLength={140}
                           value={roleTitle}
                           onChange={(e) => setRoleTitle(e.target.value)}
-                          placeholder="e.g. Senior React & Python Engineer"
+                          placeholder="e.g. Business Development Executive or Backend Engineer"
                           className="saas-input"
                         />
                       </div>
@@ -2850,8 +3197,10 @@ export const CompanyDashboard: React.FC<CompanyDashboardProps> = ({
                           <label className="block text-xs font-medium text-neutral-600 mb-1">Department</label>
                           <input
                             type="text"
+                            maxLength={80}
                             value={department}
                             onChange={(e) => setDepartment(e.target.value)}
+                            placeholder="e.g. Sales, Finance, Engineering"
                             className="saas-input"
                           />
                         </div>
@@ -2875,8 +3224,10 @@ export const CompanyDashboard: React.FC<CompanyDashboardProps> = ({
                           <label className="block text-xs font-medium text-neutral-600 mb-1">Location</label>
                           <input
                             type="text"
+                            maxLength={120}
                             value={location}
                             onChange={(e) => setLocation(e.target.value)}
+                            placeholder="e.g. Dhaka / Hybrid / Remote"
                             className="saas-input"
                           />
                         </div>
@@ -2884,31 +3235,53 @@ export const CompanyDashboard: React.FC<CompanyDashboardProps> = ({
                           <label className="block text-xs font-medium text-neutral-600 mb-1">Experience</label>
                           <input
                             type="text"
+                            maxLength={60}
                             value={experienceLevel}
                             onChange={(e) => setExperienceLevel(e.target.value)}
+                            placeholder="e.g. Mid-Level (2-4 years)"
                             className="saas-input"
                           />
                         </div>
                       </div>
 
-                      <div>
-                        <label className="block text-xs font-medium text-neutral-600 mb-1">Salary Range</label>
-                        <input
-                          type="text"
-                          value={salaryRange}
-                          onChange={(e) => setSalaryRange(e.target.value)}
-                          className="saas-input"
-                        />
+                      <div className="grid grid-cols-2 gap-3">
+                        <div>
+                          <label className="block text-xs font-medium text-neutral-600 mb-1">Salary Range</label>
+                          <input
+                            type="text"
+                            maxLength={80}
+                            value={salaryRange}
+                            onChange={(e) => setSalaryRange(e.target.value)}
+                            placeholder="e.g. Competitive / Negotiable"
+                            className="saas-input"
+                          />
+                        </div>
+                        <div>
+                          <label className="block text-xs font-medium text-neutral-600 mb-1">Writing Tone</label>
+                          <select
+                            value={jobTone}
+                            onChange={(e) =>
+                              setJobTone(e.target.value as 'professional' | 'startup' | 'executive')
+                            }
+                            aria-label="Job post writing tone"
+                            className="saas-input"
+                          >
+                            <option value="professional">Professional</option>
+                            <option value="startup">Dynamic / Growth</option>
+                            <option value="executive">Executive / Senior</option>
+                          </select>
+                        </div>
                       </div>
 
                       <div>
                         <label className="block text-xs font-medium text-neutral-600 mb-1">
-                          Core Skills (comma separated)
+                          Core Skills (optional — AI infers from role if blank)
                         </label>
                         <input
                           type="text"
                           value={skillsInput}
                           onChange={(e) => setSkillsInput(e.target.value)}
+                          placeholder="e.g. B2B Sales, CRM, Excel (or leave blank for AI)"
                           className="saas-input"
                         />
                       </div>
@@ -2945,44 +3318,174 @@ export const CompanyDashboard: React.FC<CompanyDashboardProps> = ({
                           rows={3}
                           value={jobNotes}
                           onChange={(e) => setJobNotes(e.target.value)}
-                          placeholder="Mention team size, perks, or key projects..."
+                          placeholder="Mention team goals, targets, shift timings, or benefits..."
                           className="saas-input"
                         />
                       </div>
 
-                      <button
-                        type="submit"
-                        disabled={generatingJob || isPendingReview}
-                        className="w-full py-2.5 px-4 text-xs font-medium text-white bg-neutral-950 rounded-lg hover:bg-neutral-800 transition-colors disabled:opacity-50"
-                      >
-                        {generatingJob ? 'Generating...' : t(lang, 'generateJobBtn')}
-                      </button>
+                      <div className="flex flex-col sm:flex-row gap-2 pt-1">
+                        <button
+                          type="submit"
+                          disabled={generatingJob || isPendingReview}
+                          className="flex-1 inline-flex items-center justify-center gap-1.5 py-2.5 px-4 text-xs font-medium text-white bg-neutral-950 rounded-lg hover:bg-neutral-800 transition-colors disabled:opacity-50"
+                        >
+                          <Sparkles className="w-3.5 h-3.5" />
+                          <span>{generatingJob ? 'Drafting Job Post...' : t(lang, 'generateJobBtn')}</span>
+                        </button>
+                        <button
+                          type="button"
+                          disabled={isPendingReview}
+                          onClick={handleStartManualDraft}
+                          className="py-2.5 px-3.5 text-xs font-medium text-neutral-800 bg-neutral-100 hover:bg-neutral-200 rounded-lg transition-colors disabled:opacity-50 whitespace-nowrap"
+                        >
+                          Write Manually
+                        </button>
+                      </div>
                     </form>
 
                     {/* Preview & Publish Panel */}
                     <div className="lg:col-span-7 saas-surface rounded-xl p-6">
                       {!generatedDraft ? (
-                        <div className="py-20 text-center max-w-sm mx-auto">
-                          <Briefcase className="w-7 h-7 text-neutral-300 mx-auto mb-3" />
-                          <h3 className="font-display text-sm font-semibold text-neutral-900">
-                            Job Draft Preview
-                          </h3>
-                          <p className="mt-1 text-xs text-neutral-500">
-                            Enter a role brief and generate to preview, save a draft, or publish.
-                          </p>
-                        </div>
+                        (() => {
+                          const publishedJob = lastPublishedJobId ? jobById.get(lastPublishedJobId) : null;
+                          if (publishedJob) {
+                            return (
+                              <div className="space-y-5">
+                                <div className="flex items-start justify-between gap-3 pb-4 border-b border-black/[0.06]">
+                                  <div>
+                                    <div className="flex items-center gap-2 text-emerald-700 text-xs font-semibold">
+                                      <CheckCircle2 className="w-4 h-4" />
+                                      <span>Published &amp; Accepting CVs</span>
+                                    </div>
+                                    <h3 className="font-display text-base font-semibold text-neutral-950 mt-1">
+                                      {publishedJob.title}
+                                    </h3>
+                                    <p className="text-xs text-neutral-500 mt-0.5">
+                                      {publishedJob.department} · {publishedJob.location} · {publishedJob.salaryRange}
+                                    </p>
+                                  </div>
+                                  <button
+                                    type="button"
+                                    onClick={() => {
+                                      setSelectedJobId(publishedJob.id);
+                                      setActiveTab('candidates');
+                                    }}
+                                    className="inline-flex items-center gap-1.5 px-3.5 py-2 text-xs font-medium text-white bg-neutral-950 rounded-lg hover:bg-neutral-800 whitespace-nowrap shrink-0"
+                                  >
+                                    <span>Open CVs &amp; Screening</span>
+                                    <ArrowRight className="w-3.5 h-3.5" />
+                                  </button>
+                                </div>
+
+                                <div className="rounded-lg border border-black/[0.07] bg-neutral-50/70 p-4 space-y-2.5">
+                                  <p className="text-[11px] font-medium text-neutral-500">
+                                    Public Candidate CV Drop Link
+                                  </p>
+                                  <div className="flex flex-wrap items-center gap-2">
+                                    <code className="flex-1 min-w-[180px] text-xs font-mono text-neutral-800 bg-white border border-black/[0.08] rounded-md px-3 py-1.5 truncate">
+                                      {getApplyUrl(publishedJob.id)}
+                                    </code>
+                                    <button
+                                      type="button"
+                                      onClick={() => void copyToClipboard(getApplyUrl(publishedJob.id), `pub-url-${publishedJob.id}`)}
+                                      className="inline-flex items-center gap-1 px-3 py-1.5 text-xs font-medium text-neutral-800 bg-white border border-black/[0.1] rounded-md hover:bg-neutral-100"
+                                    >
+                                      {copiedId === `pub-url-${publishedJob.id}` ? <Check className="w-3.5 h-3.5 text-emerald-600" /> : <Copy className="w-3.5 h-3.5" />}
+                                      <span>{copiedId === `pub-url-${publishedJob.id}` ? 'Copied Link' : 'Copy Link'}</span>
+                                    </button>
+                                    <button
+                                      type="button"
+                                      onClick={() => onNavigate(`/apply/${publishedJob.id}`)}
+                                      className="inline-flex items-center gap-1 px-3 py-1.5 text-xs font-medium text-neutral-800 bg-white border border-black/[0.1] rounded-md hover:bg-neutral-100"
+                                    >
+                                      <ExternalLink className="w-3.5 h-3.5" />
+                                      <span>Open Apply Page</span>
+                                    </button>
+                                  </div>
+                                </div>
+
+                                <div className="flex flex-wrap items-center gap-2 text-xs">
+                                  <button
+                                    type="button"
+                                    onClick={() => void copyToClipboard(publishedJob.facebookPost, `pub-post-${publishedJob.id}`)}
+                                    className="inline-flex items-center gap-1.5 px-3 py-1.5 font-medium text-neutral-800 bg-neutral-100 hover:bg-neutral-200 rounded-lg"
+                                  >
+                                    {copiedId === `pub-post-${publishedJob.id}` ? <Check className="w-3.5 h-3.5 text-emerald-600" /> : <Copy className="w-3.5 h-3.5" />}
+                                    <span>{copiedId === `pub-post-${publishedJob.id}` ? 'Social Post Copied' : 'Copy Social Post'}</span>
+                                  </button>
+                                  <a
+                                    href={getFacebookShareHref(publishedJob)}
+                                    target="_blank"
+                                    rel="noopener noreferrer"
+                                    className="inline-flex items-center gap-1.5 px-3 py-1.5 font-medium text-neutral-700 bg-white border border-black/[0.1] hover:bg-neutral-50 rounded-lg"
+                                  >
+                                    <Share2 className="w-3.5 h-3.5" />
+                                    <span>Share on Facebook</span>
+                                  </a>
+                                  <a
+                                    href={getLinkedInShareHref(publishedJob)}
+                                    target="_blank"
+                                    rel="noopener noreferrer"
+                                    className="px-3 py-1.5 font-medium text-neutral-700 bg-white border border-black/[0.1] hover:bg-neutral-50 rounded-lg"
+                                  >
+                                    LinkedIn
+                                  </a>
+                                  <button
+                                    type="button"
+                                    onClick={() => handleStartEditJob(publishedJob)}
+                                    className="inline-flex items-center gap-1 px-3 py-1.5 font-medium text-neutral-600 hover:text-neutral-950"
+                                  >
+                                    <Pencil className="w-3.5 h-3.5" />
+                                    <span>Edit Post</span>
+                                  </button>
+                                </div>
+                              </div>
+                            );
+                          }
+                          return (
+                            <div className="py-20 text-center max-w-sm mx-auto">
+                              <Briefcase className="w-7 h-7 text-neutral-300 mx-auto mb-3" />
+                              <h3 className="font-display text-sm font-semibold text-neutral-900">
+                                Job Draft Preview
+                              </h3>
+                              <p className="mt-1 text-xs text-neutral-500">
+                                Pick a quick starter or enter any role title, then click Generate with AI or Write Manually to edit, preview, and publish.
+                              </p>
+                            </div>
+                          );
+                        })()
                       ) : (
                         <div className="space-y-4">
                           <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 pb-4 border-b border-black/[0.06]">
                             <div className="min-w-0">
                               <h3 className="font-display text-base font-semibold text-neutral-950 truncate">
-                                {roleTitle}
+                                {roleTitle || 'Untitled Role'}
                               </h3>
                               <p className="text-xs text-neutral-500 mt-0.5">
-                                {companyNameInput} · {location} · {salaryRange}
+                                {companyNameInput || 'Company'} · {department.trim() || 'General'} · {location.trim() || 'Flexible / Remote'} · {salaryRange.trim() || 'Competitive'}
                               </p>
                             </div>
                             <div className="flex flex-wrap items-center gap-2 shrink-0">
+                              <div className="flex items-center p-0.5 bg-neutral-100 rounded-lg text-xs">
+                                <button
+                                  type="button"
+                                  onClick={() => setJobPreviewMode('edit')}
+                                  className={`px-2.5 py-1 rounded-md font-medium transition-colors ${
+                                    jobPreviewMode === 'edit' ? 'bg-white text-neutral-950 shadow-2xs' : 'text-neutral-600'
+                                  }`}
+                                >
+                                  Edit Draft
+                                </button>
+                                <button
+                                  type="button"
+                                  onClick={() => setJobPreviewMode('candidate')}
+                                  className={`px-2.5 py-1 rounded-md font-medium transition-colors ${
+                                    jobPreviewMode === 'candidate' ? 'bg-white text-neutral-950 shadow-2xs' : 'text-neutral-600'
+                                  }`}
+                                >
+                                  Candidate View
+                                </button>
+                              </div>
                               <button
                                 type="button"
                                 disabled={publishingJob || isPendingReview}
@@ -3006,84 +3509,220 @@ export const CompanyDashboard: React.FC<CompanyDashboardProps> = ({
                             </div>
                           </div>
 
-                          <div>
-                            <label className="block text-xs font-medium text-neutral-600 mb-1">
-                              Role Summary
-                            </label>
-                            <textarea
-                              rows={3}
-                              value={generatedDraft.summary}
-                              onChange={(e) =>
-                                setGeneratedDraft({ ...generatedDraft, summary: e.target.value })
-                              }
-                              className="saas-input"
-                            />
+                          {/* AI Draft Refinement Bar */}
+                          <div className="rounded-lg border border-black/[0.07] bg-neutral-50/80 p-3 space-y-2">
+                            <div className="flex flex-wrap items-center justify-between gap-2">
+                              <span className="text-[11px] font-medium text-neutral-600">
+                                Refine Draft with AI
+                              </span>
+                              <div className="flex flex-wrap items-center gap-1.5">
+                                {(
+                                  [
+                                    ['Make the summary and bullets sharper and more concise', 'Make Concise'],
+                                    ['Make responsibilities measurable and outcome-focused', 'Outcome-Focused'],
+                                    ['Rewrite in an executive, senior leadership tone', 'Executive Tone'],
+                                    ['Write a fresh, engaging social media hiring post', 'Refresh Social Post'],
+                                  ] as const
+                                ).map(([promptText, label]) => (
+                                  <button
+                                    key={label}
+                                    type="button"
+                                    disabled={refiningJob || isPendingReview}
+                                    onClick={() => void handleRefineJobDraft(promptText)}
+                                    className="px-2 py-1 text-[11px] font-medium text-neutral-700 bg-white border border-black/[0.08] rounded-md hover:bg-neutral-100 disabled:opacity-40"
+                                  >
+                                    {label}
+                                  </button>
+                                ))}
+                              </div>
+                            </div>
+                            <div className="flex items-center gap-2">
+                              <input
+                                type="text"
+                                value={refineInstruction}
+                                onChange={(e) => setRefineInstruction(e.target.value)}
+                                placeholder="e.g. Emphasize B2B client visits, add bachelor degree requirement..."
+                                className="flex-1 saas-input py-1.5 text-xs bg-white"
+                              />
+                              <button
+                                type="button"
+                                disabled={refiningJob || !refineInstruction.trim() || isPendingReview}
+                                onClick={() => void handleRefineJobDraft()}
+                                className="px-3 py-1.5 text-xs font-medium text-white bg-neutral-950 rounded-lg hover:bg-neutral-800 disabled:opacity-40 whitespace-nowrap"
+                              >
+                                {refiningJob ? 'Refining...' : 'Refine'}
+                              </button>
+                            </div>
                           </div>
 
-                          <div>
-                            <label className="block text-xs font-medium text-neutral-600 mb-1">
-                              Responsibilities (one per line)
-                            </label>
-                            <textarea
-                              rows={4}
-                              value={generatedDraft.responsibilities.join('\n')}
-                              onChange={(e) =>
-                                setGeneratedDraft({
-                                  ...generatedDraft,
-                                  responsibilities: e.target.value.split('\n'),
-                                })
-                              }
-                              className="saas-input text-xs leading-relaxed"
-                            />
-                          </div>
+                          {jobPreviewMode === 'candidate' ? (
+                            <div className="rounded-xl border border-black/[0.08] bg-white p-5 space-y-4">
+                              <div className="pb-3 border-b border-black/[0.06]">
+                                <p className="text-[11px] font-medium text-neutral-500">
+                                  {companyNameInput || 'HireMe Partner'} · {department.trim() || 'General'} · {employmentType}
+                                </p>
+                                <h4 className="font-display text-lg font-bold text-neutral-950 mt-0.5">
+                                  {roleTitle}
+                                </h4>
+                                <p className="text-xs text-neutral-600 mt-1">
+                                  {location.trim() || 'Flexible / Remote'} · {experienceLevel} · {salaryRange.trim() || 'Competitive / Negotiable'}
+                                </p>
+                              </div>
+                              <div>
+                                <h5 className="text-xs font-semibold text-neutral-900 mb-1">About the Role</h5>
+                                <p className="text-xs text-neutral-700 leading-relaxed whitespace-pre-line">
+                                  {generatedDraft.summary}
+                                </p>
+                              </div>
+                              <div>
+                                <h5 className="text-xs font-semibold text-neutral-900 mb-1.5">Key Responsibilities</h5>
+                                <ul className="list-disc pl-4 space-y-1 text-xs text-neutral-700">
+                                  {generatedDraft.responsibilities.filter((r) => r.trim()).map((item, idx) => (
+                                    <li key={idx}>{item}</li>
+                                  ))}
+                                </ul>
+                              </div>
+                              <div>
+                                <h5 className="text-xs font-semibold text-neutral-900 mb-1.5">Qualifications</h5>
+                                <ul className="list-disc pl-4 space-y-1 text-xs text-neutral-700">
+                                  {generatedDraft.qualifications.filter((q) => q.trim()).map((item, idx) => (
+                                    <li key={idx}>{item}</li>
+                                  ))}
+                                </ul>
+                              </div>
+                              <div>
+                                <h5 className="text-xs font-semibold text-neutral-900 mb-1.5">Core Skills Evaluated</h5>
+                                <div className="flex flex-wrap gap-1.5">
+                                  {generatedDraft.requiredSkills.filter((s) => s.trim()).map((sk, idx) => (
+                                    <span key={idx} className="px-2 py-0.5 text-[11px] font-mono bg-neutral-100 text-neutral-800 rounded border border-black/[0.06]">
+                                      {sk}
+                                    </span>
+                                  ))}
+                                </div>
+                              </div>
+                            </div>
+                          ) : (
+                            <>
+                              <div>
+                                <label className="block text-xs font-medium text-neutral-600 mb-1">
+                                  Role Summary
+                                </label>
+                                <textarea
+                                  rows={3}
+                                  value={generatedDraft.summary}
+                                  onChange={(e) =>
+                                    setGeneratedDraft({ ...generatedDraft, summary: e.target.value })
+                                  }
+                                  className="saas-input"
+                                />
+                              </div>
 
-                          <div>
-                            <label className="block text-xs font-medium text-neutral-600 mb-1">
-                              Qualifications (one per line · shown on Candidate Apply Page)
-                            </label>
-                            <textarea
-                              rows={3}
-                              value={generatedDraft.qualifications.join('\n')}
-                              onChange={(e) =>
-                                setGeneratedDraft({
-                                  ...generatedDraft,
-                                  qualifications: e.target.value.split('\n'),
-                                })
-                              }
-                              className="saas-input text-xs leading-relaxed"
-                            />
-                          </div>
+                              <div>
+                                <label className="block text-xs font-medium text-neutral-600 mb-1">
+                                  Responsibilities (one per line)
+                                </label>
+                                <textarea
+                                  rows={4}
+                                  value={generatedDraft.responsibilities.join('\n')}
+                                  onChange={(e) =>
+                                    setGeneratedDraft({
+                                      ...generatedDraft,
+                                      responsibilities: e.target.value.split('\n'),
+                                    })
+                                  }
+                                  className="saas-input text-xs leading-relaxed"
+                                />
+                              </div>
 
-                          <div>
-                            <label className="block text-xs font-medium text-neutral-600 mb-1">
-                              Required Skills (comma separated · used by AI CV Ranker)
-                            </label>
-                            <input
-                              type="text"
-                              value={generatedDraft.requiredSkills.join(', ')}
-                              onChange={(e) =>
-                                setGeneratedDraft({
-                                  ...generatedDraft,
-                                  requiredSkills: e.target.value.split(',').map((s) => s.trim()),
-                                })
-                              }
-                              className="saas-input font-mono text-xs"
-                            />
-                          </div>
+                              <div>
+                                <label className="block text-xs font-medium text-neutral-600 mb-1">
+                                  Qualifications (one per line · shown on Candidate Apply Page)
+                                </label>
+                                <textarea
+                                  rows={3}
+                                  value={generatedDraft.qualifications.join('\n')}
+                                  onChange={(e) =>
+                                    setGeneratedDraft({
+                                      ...generatedDraft,
+                                      qualifications: e.target.value.split('\n'),
+                                    })
+                                  }
+                                  className="saas-input text-xs leading-relaxed"
+                                />
+                              </div>
 
-                          <div className="pt-3 border-t border-black/[0.06]">
-                            <label className="block text-xs font-medium text-neutral-600 mb-1.5">
-                              Social Share Post Copy (CV Drop URL auto-inserted on Publish)
-                            </label>
-                            <textarea
-                              rows={5}
-                              value={generatedDraft.facebookPost}
-                              onChange={(e) =>
-                                setGeneratedDraft({ ...generatedDraft, facebookPost: e.target.value })
-                              }
-                              className="saas-input leading-relaxed"
-                            />
-                          </div>
+                              <div>
+                                <label className="block text-xs font-medium text-neutral-600 mb-1">
+                                  Required Skills (comma separated · used by AI CV Ranker)
+                                </label>
+                                <input
+                                  type="text"
+                                  value={generatedDraft.requiredSkills.join(', ')}
+                                  onChange={(e) =>
+                                    setGeneratedDraft({
+                                      ...generatedDraft,
+                                      requiredSkills: e.target.value.split(',').map((s) => s.trim()),
+                                    })
+                                  }
+                                  className="saas-input font-mono text-xs"
+                                />
+                              </div>
+
+                              <div>
+                                <button
+                                  type="button"
+                                  onClick={() => setShowAliasesEditor((prev) => !prev)}
+                                  className="inline-flex items-center gap-1.5 text-xs font-medium text-neutral-600 hover:text-neutral-950"
+                                >
+                                  {showAliasesEditor ? <ChevronUp className="w-3.5 h-3.5" /> : <ChevronDown className="w-3.5 h-3.5" />}
+                                  <span>
+                                    Semantic Matching Aliases ({(generatedDraft.semanticAliases || []).length}) — optional keywords for Stage-1 CV screening
+                                  </span>
+                                </button>
+                                {showAliasesEditor && (
+                                  <input
+                                    type="text"
+                                    value={(generatedDraft.semanticAliases || []).join(', ')}
+                                    onChange={(e) =>
+                                      setGeneratedDraft({
+                                        ...generatedDraft,
+                                        semanticAliases: e.target.value.split(',').map((s) => s.trim()).filter(Boolean),
+                                      })
+                                    }
+                                    placeholder="e.g. account management, client acquisition, territory sales"
+                                    className="saas-input font-mono text-xs mt-1.5"
+                                  />
+                                )}
+                              </div>
+
+                              <div className="pt-3 border-t border-black/[0.06]">
+                                <div className="flex items-center justify-between gap-2 mb-1.5">
+                                  <label className="text-xs font-medium text-neutral-600">
+                                    Social Share Post Copy (CV Drop URL auto-inserted on Publish)
+                                  </label>
+                                  <div className="flex items-center gap-3 text-[11px] text-neutral-500">
+                                    <span className="font-mono tabular-nums">{generatedDraft.facebookPost.length} chars</span>
+                                    <button
+                                      type="button"
+                                      onClick={() => void copyToClipboard(generatedDraft.facebookPost, 'draft-social-copy')}
+                                      className="inline-flex items-center gap-1 font-medium text-neutral-700 hover:text-neutral-950"
+                                    >
+                                      {copiedId === 'draft-social-copy' ? <Check className="w-3 h-3 text-emerald-600" /> : <Copy className="w-3 h-3" />}
+                                      <span>{copiedId === 'draft-social-copy' ? 'Copied' : 'Copy Copy'}</span>
+                                    </button>
+                                  </div>
+                                </div>
+                                <textarea
+                                  rows={5}
+                                  value={generatedDraft.facebookPost}
+                                  onChange={(e) =>
+                                    setGeneratedDraft({ ...generatedDraft, facebookPost: e.target.value })
+                                  }
+                                  className="saas-input leading-relaxed"
+                                />
+                              </div>
+                            </>
+                          )}
                         </div>
                       )}
                     </div>
@@ -3281,10 +3920,10 @@ export const CompanyDashboard: React.FC<CompanyDashboardProps> = ({
                           </div>
                         </div>
 
-                        {/* Two-Phase Gate Bar (0-Token 5-Pillar Stage-1 Gate -> AI Shortlist on Experience & Extra Skills) */}
-                        <div className="pt-4 border-t border-black/[0.06] flex flex-col lg:flex-row lg:items-end justify-between gap-3">
-                          <div className="flex-1 grid grid-cols-1 sm:grid-cols-12 gap-3">
-                            <div className="sm:col-span-6">
+                        {/* Independent Screening Controls: Any custom finalist count (1..200 or All), gate, and pass threshold */}
+                        <div className="pt-4 border-t border-black/[0.06] space-y-3">
+                          <div className="grid grid-cols-1 sm:grid-cols-12 gap-3 items-end">
+                            <div className="sm:col-span-4">
                               <label className="block text-[11px] font-medium text-neutral-500 mb-1">
                                 Additional Relevant Skills (Stage-1 &amp; AI Ranking)
                               </label>
@@ -3292,11 +3931,11 @@ export const CompanyDashboard: React.FC<CompanyDashboardProps> = ({
                                 type="text"
                                 value={extraFilterSkills}
                                 onChange={(e) => setExtraFilterSkills(e.target.value)}
-                                placeholder="e.g. Docker, Redis, GraphQL, B2B SaaS"
+                                placeholder="e.g. CRM, B2B Sales, Excel, Python..."
                                 className="saas-input py-1.5 text-xs"
                               />
                             </div>
-                            <div className="sm:col-span-3">
+                            <div className="sm:col-span-2">
                               <label className="block text-[11px] font-medium text-neutral-500 mb-1">
                                 Stage-1 Gate
                               </label>
@@ -3310,45 +3949,114 @@ export const CompanyDashboard: React.FC<CompanyDashboardProps> = ({
                                 <option value="flexible">Flexible Top-K</option>
                               </select>
                             </div>
-                            <div className="sm:col-span-3">
+                            <div className="sm:col-span-4">
                               <label className="block text-[11px] font-medium text-neutral-500 mb-1">
-                                AI Finalists Cap
+                                Candidates to AI Screen (Pick Any Count)
                               </label>
-                              <select
-                                value={aiTopLimit}
-                                onChange={(e) => setAiTopLimit(Number(e.target.value) as 10 | 15 | 20)}
-                                aria-label="AI deep-rank candidate cap"
-                                className="saas-input py-1.5 text-xs font-medium"
-                              >
-                                <option value={10}>Top 10 Candidates</option>
-                                <option value={15}>Top 15 Candidates</option>
-                                <option value={20}>Top 20 Candidates</option>
-                              </select>
+                              <div className="flex flex-wrap items-center gap-1">
+                                {[3, 4, 5, 10].map((preset) => (
+                                  <button
+                                    key={preset}
+                                    type="button"
+                                    onClick={() => {
+                                      setScreenAllCvs(false);
+                                      setAiTopLimit(preset);
+                                    }}
+                                    className={`px-2 py-1.5 text-xs font-mono tabular-nums rounded-md border transition-colors ${
+                                      !screenAllCvs && aiTopLimit === preset
+                                        ? 'bg-neutral-950 text-white border-neutral-950 font-semibold'
+                                        : 'bg-white text-neutral-700 border-black/[0.1] hover:bg-neutral-50'
+                                    }`}
+                                  >
+                                    {preset}
+                                  </button>
+                                ))}
+                                <button
+                                  type="button"
+                                  onClick={() => setScreenAllCvs(true)}
+                                  className={`px-2.5 py-1.5 text-xs font-medium rounded-md border transition-colors ${
+                                    screenAllCvs
+                                      ? 'bg-neutral-950 text-white border-neutral-950'
+                                      : 'bg-white text-neutral-700 border-black/[0.1] hover:bg-neutral-50'
+                                  }`}
+                                >
+                                  All
+                                </button>
+                                <input
+                                  type="number"
+                                  min={1}
+                                  max={200}
+                                  aria-label="Custom AI screen count"
+                                  value={screenAllCvs ? Math.max(1, applications.length) : aiTopLimit}
+                                  onChange={(e) => {
+                                    setScreenAllCvs(false);
+                                    setAiTopLimit(Math.max(1, Math.min(200, Number(e.target.value) || 1)));
+                                  }}
+                                  className="w-16 saas-input py-1.5 text-xs font-mono tabular-nums text-center"
+                                />
+                              </div>
+                            </div>
+                            <div className="sm:col-span-2">
+                              <label className="block text-[11px] font-medium text-neutral-500 mb-1">
+                                Shortlist Cutoff %
+                              </label>
+                              <div className="flex items-center gap-1">
+                                {[60, 70, 80].map((thr) => (
+                                  <button
+                                    key={thr}
+                                    type="button"
+                                    onClick={() => setShortlistThreshold(thr)}
+                                    className={`px-1.5 py-1.5 text-[11px] font-mono tabular-nums rounded-md border transition-colors ${
+                                      shortlistThreshold === thr
+                                        ? 'bg-neutral-950 text-white border-neutral-950 font-semibold'
+                                        : 'bg-white text-neutral-700 border-black/[0.1] hover:bg-neutral-50'
+                                    }`}
+                                  >
+                                    {thr}
+                                  </button>
+                                ))}
+                                <input
+                                  type="number"
+                                  min={30}
+                                  max={95}
+                                  aria-label="Shortlist cutoff percentage"
+                                  value={shortlistThreshold}
+                                  onChange={(e) =>
+                                    setShortlistThreshold(Math.max(30, Math.min(95, Number(e.target.value) || 70)))
+                                  }
+                                  className="w-14 saas-input py-1.5 text-xs font-mono tabular-nums text-center"
+                                />
+                              </div>
                             </div>
                           </div>
 
-                          <button
-                            type="button"
-                            disabled={
-                              screeningLoading ||
-                              applications.length === 0 ||
-                              !canRunScreening(selectedJob.status)
-                            }
-                            onClick={() => void handleRunAiScreening()}
-                            className="px-4 py-2 text-xs font-medium text-white bg-neutral-950 rounded-lg hover:bg-neutral-800 disabled:opacity-40 whitespace-nowrap shrink-0"
-                          >
-                            {screeningLoading
-                              ? 'Closing Intake & AI Ranking...'
-                              : !canRunScreening(selectedJob.status)
-                                ? 'Screening Locked'
-                                : selectedJob.status === 'published'
-                                  ? `Close Intake & AI Screen (${applications.length})`
-                                  : strictPassGate
-                                    ? `Stage-1 Pass (${applications.length}) → AI Top ${aiTopLimit}`
-                                    : applications.length > aiTopLimit
-                                      ? `Pre-filter ${applications.length} → AI Top ${aiTopLimit}`
-                                      : t(lang, 'rankWithAi')}
-                          </button>
+                          <div className="flex flex-wrap items-center justify-between gap-3">
+                            <p className="text-[11px] text-neutral-500">
+                              Screen exact batch size ({screenAllCvs ? `All ${applications.length}` : `Top ${aiTopLimit}`}) · Auto-shortlist at &ge;{shortlistThreshold}% match
+                            </p>
+                            <button
+                              type="button"
+                              disabled={
+                                screeningLoading ||
+                                applications.length === 0 ||
+                                !canRunScreening(selectedJob.status)
+                              }
+                              onClick={() => void handleRunAiScreening()}
+                              className="px-4 py-2 text-xs font-medium text-white bg-neutral-950 rounded-lg hover:bg-neutral-800 disabled:opacity-40 whitespace-nowrap shrink-0"
+                            >
+                              {screeningLoading
+                                ? 'Closing Intake & AI Ranking...'
+                                : !canRunScreening(selectedJob.status)
+                                  ? 'Screening Locked'
+                                  : selectedJob.status === 'published'
+                                    ? `Close Intake & AI Screen (${screenAllCvs ? `All ${applications.length}` : `Top ${Math.min(aiTopLimit, applications.length)}`})`
+                                    : screenAllCvs
+                                      ? `AI Screen All (${applications.length}) CVs`
+                                      : strictPassGate
+                                        ? `Stage-1 Pass (${applications.length}) → AI Top ${aiTopLimit}`
+                                        : `Pre-filter ${applications.length} → AI Top ${aiTopLimit}`}
+                            </button>
+                          </div>
                         </div>
 
                         {lastScreeningMeta && (
@@ -3373,32 +4081,68 @@ export const CompanyDashboard: React.FC<CompanyDashboardProps> = ({
                         )}
                       </div>
 
-                      {/* 1-Click Bulk Mock Interview Scheduler (Step 4 — Unlocks After CV Intake Closes) */}
+                      {/* Step 4 · Independent Bulk Mock Interview Scheduler (Supports Selected Rows OR Custom Count / All) */}
                       {applications.length > 0 && (
-                        <div className="saas-surface rounded-xl px-5 py-3.5 flex flex-col md:flex-row md:items-center justify-between gap-3">
+                        <div className="saas-surface rounded-xl px-5 py-3.5 flex flex-col lg:flex-row lg:items-center justify-between gap-3">
                           <div className="text-xs">
                             <p className="font-medium text-neutral-900">
-                              Step 4 · Bulk Mock Exam &amp; Invite ({Math.min(shortlistedPendingMock.length, mockCap)} of {shortlistedPendingMock.length} shortlisted)
+                              Step 4 · Mock Exam &amp; Invite (
+                              {mockSendAll
+                                ? `${shortlistedPendingMock.length} All`
+                                : `${Math.min(shortlistedPendingMock.length, mockCap)} of ${shortlistedPendingMock.length}`}{' '}
+                              ready)
                             </p>
                             <p className="text-neutral-500 mt-0.5">
                               {!canCreateMockInterviews(selectedJob.status)
                                 ? selectedJob.status === 'published'
                                   ? 'Close CV intake and run Step 3 (AI Screening) first so new CVs stop before mock interviews begin.'
                                   : `Mock interview issuance is closed in "${getJobStageMeta(selectedJob.status).shortLabel}" stage.`
-                                : 'Issuing mock interviews permanently locks CV intake and sends Template #2 (link + Do-Not rules).'}
+                                : 'Pick any batch count (e.g. 3, 4, 5, All) or select specific candidates in the table below.'}
                             </p>
                           </div>
                           <div className="flex flex-wrap items-center gap-2 shrink-0">
-                            <select
-                              value={mockCap}
-                              onChange={(e) => setMockCap(Number(e.target.value) as 10 | 15 | 20)}
-                              aria-label="Mock interview batch cap"
-                              className="rounded-lg border border-black/[0.1] bg-white px-2.5 py-1.5 text-xs font-medium text-neutral-800"
-                            >
-                              <option value={10}>Top 10 Mock Cap</option>
-                              <option value={15}>Top 15 Mock Cap</option>
-                              <option value={20}>Top 20 Mock Cap</option>
-                            </select>
+                            <div className="flex items-center gap-1">
+                              {[3, 4, 5, 10].map((preset) => (
+                                <button
+                                  key={preset}
+                                  type="button"
+                                  onClick={() => {
+                                    setMockSendAll(false);
+                                    setMockCap(preset);
+                                  }}
+                                  className={`px-2 py-1 text-xs font-mono tabular-nums rounded-md border transition-colors ${
+                                    !mockSendAll && mockCap === preset
+                                      ? 'bg-neutral-950 text-white border-neutral-950 font-semibold'
+                                      : 'bg-white text-neutral-700 border-black/[0.1] hover:bg-neutral-50'
+                                  }`}
+                                >
+                                  {preset}
+                                </button>
+                              ))}
+                              <button
+                                type="button"
+                                onClick={() => setMockSendAll(true)}
+                                className={`px-2 py-1 text-xs font-medium rounded-md border transition-colors ${
+                                  mockSendAll
+                                    ? 'bg-neutral-950 text-white border-neutral-950'
+                                    : 'bg-white text-neutral-700 border-black/[0.1] hover:bg-neutral-50'
+                                }`}
+                              >
+                                All
+                              </button>
+                              <input
+                                type="number"
+                                min={1}
+                                max={100}
+                                aria-label="Custom mock exam batch count"
+                                value={mockSendAll ? Math.max(1, shortlistedPendingMock.length) : mockCap}
+                                onChange={(e) => {
+                                  setMockSendAll(false);
+                                  setMockCap(Math.max(1, Math.min(100, Number(e.target.value) || 1)));
+                                }}
+                                className="w-14 rounded-md border border-black/[0.1] bg-white px-2 py-1 text-xs font-mono tabular-nums text-center"
+                              />
+                            </div>
                             <select
                               value={mockScheduleMode}
                               onChange={(e) => setMockScheduleMode(e.target.value as 'now' | '2h' | 'custom')}
@@ -3417,6 +4161,21 @@ export const CompanyDashboard: React.FC<CompanyDashboardProps> = ({
                                 className="rounded-lg border border-black/[0.1] px-2.5 py-1.5 text-xs"
                               />
                             )}
+                            {selectedPendingMockApps.length > 0 && (
+                              <button
+                                type="button"
+                                disabled={
+                                  bulkCreatingMocks ||
+                                  !canCreateMockInterviews(selectedJob.status)
+                                }
+                                onClick={() => void handleBulkCreateMockInterviews(selectedPendingMockApps)}
+                                className="px-3 py-1.5 text-xs font-medium text-white bg-neutral-950 hover:bg-neutral-800 rounded-lg disabled:opacity-40 whitespace-nowrap transition-colors"
+                              >
+                                {bulkCreatingMocks
+                                  ? 'Creating...'
+                                  : `Send to Selected (${selectedPendingMockApps.length})`}
+                              </button>
+                            )}
                             <button
                               type="button"
                               disabled={
@@ -3431,7 +4190,9 @@ export const CompanyDashboard: React.FC<CompanyDashboardProps> = ({
                                 ? 'Creating Exams...'
                                 : !canCreateMockInterviews(selectedJob.status)
                                   ? 'Close Intake First'
-                                  : `Send Mock Exams (${Math.min(shortlistedPendingMock.length, mockCap)})`}
+                                  : mockSendAll
+                                    ? `Send Mock Exams (${shortlistedPendingMock.length})`
+                                    : `Send Mock Exams (${Math.min(shortlistedPendingMock.length, mockCap)})`}
                             </button>
                           </div>
                         </div>
@@ -3477,6 +4238,50 @@ export const CompanyDashboard: React.FC<CompanyDashboardProps> = ({
                         </div>
                       </div>
 
+                      {/* Bulk Selection Bar */}
+                      {selectedAppIds.length > 0 && (
+                        <div className="saas-surface rounded-xl px-4 py-2.5 flex flex-wrap items-center justify-between gap-3 border-neutral-900/20 bg-neutral-50">
+                          <span className="text-xs font-medium text-neutral-900">
+                            <span className="font-mono tabular-nums">{selectedAppIds.length}</span> candidate(s) selected
+                          </span>
+                          <div className="flex flex-wrap items-center gap-2 text-xs">
+                            <button
+                              type="button"
+                              disabled={bulkAppActionBusy}
+                              onClick={() => void handleBulkUpdateAppStatus('shortlisted')}
+                              className="px-2.5 py-1 font-medium text-emerald-800 bg-emerald-50 border border-emerald-200/80 rounded-md hover:bg-emerald-100 disabled:opacity-50"
+                            >
+                              Shortlist Selected
+                            </button>
+                            <button
+                              type="button"
+                              disabled={bulkAppActionBusy}
+                              onClick={() => void handleBulkUpdateAppStatus('rejected')}
+                              className="px-2.5 py-1 font-medium text-red-700 bg-red-50 border border-red-200/80 rounded-md hover:bg-red-100 disabled:opacity-50"
+                            >
+                              Reject Selected
+                            </button>
+                            {selectedPendingMockApps.length > 0 && selectedJob && canCreateMockInterviews(selectedJob.status) && (
+                              <button
+                                type="button"
+                                disabled={bulkCreatingMocks || bulkAppActionBusy}
+                                onClick={() => void handleBulkCreateMockInterviews(selectedPendingMockApps)}
+                                className="px-2.5 py-1 font-medium text-white bg-neutral-950 rounded-md hover:bg-neutral-800 disabled:opacity-50"
+                              >
+                                Send Mock Exam ({selectedPendingMockApps.length})
+                              </button>
+                            )}
+                            <button
+                              type="button"
+                              onClick={() => setSelectedAppIds([])}
+                              className="px-2 py-1 text-neutral-500 hover:text-neutral-950"
+                            >
+                              Clear
+                            </button>
+                          </div>
+                        </div>
+                      )}
+
                       {/* High-Density Candidate Data Grid */}
                       <div className="saas-surface rounded-xl overflow-hidden">
                         {loadingApps ? (
@@ -3502,7 +4307,25 @@ export const CompanyDashboard: React.FC<CompanyDashboardProps> = ({
                             <table className="w-full text-left border-collapse">
                               <thead>
                                 <tr className="border-b border-black/[0.06] text-xs font-medium text-neutral-500">
-                                  <th className="py-2.5 px-4">Rank</th>
+                                  <th className="py-2.5 pl-4 pr-2 w-8">
+                                    <input
+                                      type="checkbox"
+                                      aria-label="Select all visible candidates"
+                                      checked={
+                                        filteredApplications.length > 0 &&
+                                        filteredApplications.every((a) => selectedAppIds.includes(a.id))
+                                      }
+                                      onChange={(e) => {
+                                        if (e.target.checked) {
+                                          setSelectedAppIds(filteredApplications.map((a) => a.id));
+                                        } else {
+                                          setSelectedAppIds([]);
+                                        }
+                                      }}
+                                      className="rounded border-neutral-300 text-neutral-950"
+                                    />
+                                  </th>
+                                  <th className="py-2.5 px-3">Rank</th>
                                   <th className="py-2.5 px-4">Candidate</th>
                                   <th className="py-2.5 px-4 text-right">AI Match</th>
                                   <th className="py-2.5 px-4 text-right">Mock / Integrity</th>
@@ -3512,8 +4335,30 @@ export const CompanyDashboard: React.FC<CompanyDashboardProps> = ({
                               </thead>
                               <tbody className="divide-y divide-black/[0.05] text-sm">
                                 {filteredApplications.map((app) => (
-                                  <tr key={app.id} className="group hover:bg-neutral-50/70 transition-colors">
-                                    <td className="py-3 px-4 font-mono text-xs font-medium text-neutral-500 tabular-nums">
+                                  <tr
+                                    key={app.id}
+                                    className={`group transition-colors ${
+                                      selectedAppIds.includes(app.id)
+                                        ? 'bg-neutral-50'
+                                        : 'hover:bg-neutral-50/70'
+                                    }`}
+                                  >
+                                    <td className="py-3 pl-4 pr-2">
+                                      <input
+                                        type="checkbox"
+                                        aria-label={`Select ${app.fullName}`}
+                                        checked={selectedAppIds.includes(app.id)}
+                                        onChange={() =>
+                                          setSelectedAppIds((prev) =>
+                                            prev.includes(app.id)
+                                              ? prev.filter((id) => id !== app.id)
+                                              : [...prev, app.id]
+                                          )
+                                        }
+                                        className="rounded border-neutral-300 text-neutral-950"
+                                      />
+                                    </td>
+                                    <td className="py-3 px-3 font-mono text-xs font-medium text-neutral-500 tabular-nums">
                                       {app.aiRank > 0 ? `#${app.aiRank}` : '—'}
                                     </td>
                                     <td className="py-3 px-4">
@@ -3700,21 +4545,50 @@ export const CompanyDashboard: React.FC<CompanyDashboardProps> = ({
                           {jobInterviews.length} sessions
                         </span>
                       </div>
-                      {pendingMockInviteSessions.length > 0 && (
-                        <button
-                          type="button"
-                          disabled={bulkResendingMockEmails}
-                          onClick={() => void handleSendAllPendingMockInvites()}
-                          className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium text-white bg-neutral-950 rounded-lg hover:bg-neutral-800 disabled:opacity-50 transition-colors whitespace-nowrap"
-                        >
-                          <Mail className="w-3.5 h-3.5" />
-                          <span>
-                            {bulkResendingMockEmails
-                              ? 'Sending Invite Emails...'
-                              : `Email Invited Candidates (${pendingMockInviteSessions.length})`}
-                          </span>
-                        </button>
-                      )}
+                      <div className="flex flex-wrap items-center gap-2">
+                        {jobInterviews.some((i) => i.status === 'submitted') && (
+                          <button
+                            type="button"
+                            disabled={bulkEvaluatingMocks}
+                            onClick={() => void handleBulkEvaluateSubmittedInterviews()}
+                            className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium text-white bg-neutral-950 rounded-lg hover:bg-neutral-800 disabled:opacity-50 transition-colors whitespace-nowrap"
+                          >
+                            <Sparkles className="w-3.5 h-3.5" />
+                            <span>
+                              {bulkEvaluatingMocks
+                                ? 'Grading Submitted...'
+                                : `Grade All Submitted (${jobInterviews.filter((i) => i.status === 'submitted').length})`}
+                            </span>
+                          </button>
+                        )}
+                        {pendingMockInviteSessions.length > 0 && (
+                          <button
+                            type="button"
+                            disabled={bulkResendingMockEmails}
+                            onClick={() => void handleSendAllPendingMockInvites()}
+                            className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium text-neutral-800 bg-neutral-100 rounded-lg hover:bg-neutral-200 disabled:opacity-50 transition-colors whitespace-nowrap"
+                          >
+                            <Mail className="w-3.5 h-3.5" />
+                            <span>
+                              {bulkResendingMockEmails
+                                ? 'Sending Invite Emails...'
+                                : `Email Invited Candidates (${pendingMockInviteSessions.length})`}
+                            </span>
+                          </button>
+                        )}
+                        {selectedJob?.status === 'mock_interview' &&
+                          jobInterviews.some((i) => i.status === 'evaluated') && (
+                            <button
+                              type="button"
+                              disabled={busyJobId === selectedJob.id}
+                              onClick={() => void handleAdvanceToFinalInterview(selectedJob)}
+                              className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium text-neutral-900 bg-white border border-black/[0.1] rounded-lg hover:bg-neutral-50 whitespace-nowrap"
+                            >
+                              <span>Advance to Final Mailer</span>
+                              <ArrowRight className="w-3.5 h-3.5" />
+                            </button>
+                          )}
+                      </div>
                     </div>
 
                     {jobInterviews.length === 0 ? (
@@ -4014,15 +4888,15 @@ export const CompanyDashboard: React.FC<CompanyDashboardProps> = ({
 
                     <div>
                       <label className="block text-xs font-medium text-neutral-600 mb-1.5">
-                        Select Top N Candidates
+                        Select Top Candidates (Pick Any Count or All)
                       </label>
-                      <div className="flex items-center gap-2">
-                        {[3, 5, 10].map((preset) => (
+                      <div className="flex flex-wrap items-center gap-1.5">
+                        {[3, 4, 5, 10].map((preset) => (
                           <button
                             key={preset}
                             type="button"
                             onClick={() => setTopN(preset)}
-                            className={`px-3 py-1.5 text-xs font-medium rounded-lg border font-mono tabular-nums transition-colors ${
+                            className={`px-2.5 py-1.5 text-xs font-medium rounded-lg border font-mono tabular-nums transition-colors ${
                               topN === preset
                                 ? 'bg-neutral-950 text-white border-neutral-950'
                                 : 'bg-white text-neutral-700 border-black/[0.1] hover:bg-neutral-50'
@@ -4031,13 +4905,25 @@ export const CompanyDashboard: React.FC<CompanyDashboardProps> = ({
                             Top {preset}
                           </button>
                         ))}
+                        <button
+                          type="button"
+                          onClick={() => setTopN(Math.max(1, applications.length))}
+                          className={`px-2.5 py-1.5 text-xs font-medium rounded-lg border transition-colors ${
+                            applications.length > 0 && topN >= applications.length
+                              ? 'bg-neutral-950 text-white border-neutral-950'
+                              : 'bg-white text-neutral-700 border-black/[0.1] hover:bg-neutral-50'
+                          }`}
+                        >
+                          All
+                        </button>
                         <input
                           type="number"
                           min={1}
-                          max={50}
+                          max={200}
+                          aria-label="Custom top candidate count"
                           value={topN}
-                          onChange={(e) => setTopN(Math.max(1, Math.min(50, Number(e.target.value) || 1)))}
-                          className="w-20 saas-input py-1.5 text-xs font-mono tabular-nums"
+                          onChange={(e) => setTopN(Math.max(1, Math.min(200, Number(e.target.value) || 1)))}
+                          className="w-16 saas-input py-1.5 text-xs font-mono tabular-nums text-center"
                         />
                       </div>
                     </div>
@@ -4091,9 +4977,17 @@ export const CompanyDashboard: React.FC<CompanyDashboardProps> = ({
                       />
                     </div>
 
-                    <p className="text-[11px] text-neutral-500 bg-neutral-50 border border-black/[0.06] rounded-lg px-3 py-2 leading-relaxed">
-                      Sending Final Interview invitations automatically completes this hiring cycle. After {platformRetentionHours}h, all job, CV, and interview records clear from the dashboard, keeping only a compact summary in Hiring History.
-                    </p>
+                    <label className="flex items-start gap-2.5 text-[11px] text-neutral-600 bg-neutral-50 border border-black/[0.06] rounded-lg px-3 py-2.5 cursor-pointer leading-relaxed">
+                      <input
+                        type="checkbox"
+                        checked={autoCompleteOnFinalInvite}
+                        onChange={(e) => setAutoCompleteOnFinalInvite(e.target.checked)}
+                        className="mt-0.5 rounded border-neutral-300 text-neutral-950"
+                      />
+                      <span>
+                        Complete hiring cycle after dispatch &amp; start {platformRetentionHours}h dashboard cleanup (compact summary preserved in Hiring History).
+                      </span>
+                    </label>
 
                     <button
                       type="submit"
@@ -4114,13 +5008,35 @@ export const CompanyDashboard: React.FC<CompanyDashboardProps> = ({
                   </form>
 
                   <div className="lg:col-span-7 space-y-6">
-                    {/* Selected Top-N Preview with Manual Include/Exclude Toggles */}
+                    {/* Selected Top-N Preview with Ranking Mode & Manual Include/Exclude Toggles */}
                     <div className="saas-surface rounded-xl overflow-hidden">
-                      <div className="px-5 py-3.5 border-b border-black/[0.06] flex items-center justify-between gap-3">
+                      <div className="px-5 py-3.5 border-b border-black/[0.06] flex flex-wrap items-center justify-between gap-3">
                         <h3 className="font-display text-sm font-semibold text-neutral-950">
                           {t(lang, 'autoSelectedTop')} ({activeMailerRecipients.length}/{rankedForMailer.length})
                         </h3>
-                        <span className="text-xs text-neutral-400">Uncheck to skip a candidate</span>
+                        <div className="flex items-center gap-2">
+                          <div className="flex items-center p-0.5 bg-neutral-100 rounded-md text-[11px]">
+                            {(
+                              [
+                                ['combined', 'Combined'],
+                                ['mock', 'Mock Score'],
+                                ['cv', 'CV Match'],
+                              ] as const
+                            ).map(([mode, label]) => (
+                              <button
+                                key={mode}
+                                type="button"
+                                onClick={() => setMailerSortBy(mode)}
+                                className={`px-2 py-0.5 rounded font-medium transition-colors ${
+                                  mailerSortBy === mode ? 'bg-white text-neutral-950 shadow-2xs' : 'text-neutral-600'
+                                }`}
+                              >
+                                {label}
+                              </button>
+                            ))}
+                          </div>
+                          <span className="text-[11px] text-neutral-400 hidden sm:inline">Uncheck to skip</span>
+                        </div>
                       </div>
                       {rankedForMailer.length === 0 ? (
                         <div className="p-8 text-center text-xs text-neutral-500">
@@ -4130,6 +5046,10 @@ export const CompanyDashboard: React.FC<CompanyDashboardProps> = ({
                         <div className="divide-y divide-black/[0.05]">
                           {rankedForMailer.map((cand, idx) => {
                             const included = !excludedMailerIds.includes(cand.id);
+                            const combinedScore =
+                              cand.mockScore > 0
+                                ? Math.round(cand.aiScore * 0.4 + cand.mockScore * 0.6)
+                                : cand.aiScore;
                             return (
                               <label
                                 key={cand.id}
@@ -4155,7 +5075,10 @@ export const CompanyDashboard: React.FC<CompanyDashboardProps> = ({
                                   </div>
                                 </div>
                                 <div className="text-right font-mono text-xs tabular-nums text-neutral-600 shrink-0">
-                                  CV {cand.aiScore}% {cand.mockScore > 0 ? `· Exam ${cand.mockScore}%` : ''}
+                                  <span className="font-semibold text-neutral-950">{combinedScore}%</span>
+                                  {' · '}CV {cand.aiScore}%
+                                  {cand.mockScore > 0 ? ` · Exam ${cand.mockScore}%` : ''}
+                                  {cand.integrityScore > 0 ? ` · Int ${cand.integrityScore}%` : ''}
                                 </div>
                               </label>
                             );
