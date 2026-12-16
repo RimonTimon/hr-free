@@ -20,12 +20,16 @@ interface CertCache {
   expiresAt: number;
 }
 
+export type StaffRole = 'admin' | 'moderator';
+
 export interface VerifiedFirebaseUser {
   uid: string;
   email: string;
   emailVerified: boolean;
   name?: string;
   isSuperAdmin: boolean;
+  isModerator: boolean;
+  staffRole: StaffRole | null;
 }
 
 declare global {
@@ -84,33 +88,70 @@ const accountStateCache = new Map<
   { exists: boolean; suspended: boolean; pendingReview: boolean; expiresAt: number }
 >();
 
-const adminDocCache = new Map<string, { isAdmin: boolean; expiresAt: number }>();
+const staffRoleCache = new Map<string, { role: StaffRole | null; expiresAt: number }>();
 
-async function hasDelegatedAdminDoc(uid: string, bearerToken: string): Promise<boolean> {
+function hashEmailInviteId(email: string): string {
+  return crypto.createHash('sha256').update(email.trim().toLowerCase()).digest('hex');
+}
+
+async function getDelegatedStaffRole(
+  uid: string,
+  email: string,
+  bearerToken: string
+): Promise<StaffRole | null> {
   const now = Date.now();
-  const cached = adminDocCache.get(uid);
+  const cached = staffRoleCache.get(uid);
   if (cached && now < cached.expiresAt) {
-    return cached.isAdmin;
+    return cached.role;
   }
-  if (adminDocCache.size > 500) {
-    for (const [k, v] of adminDocCache.entries()) {
-      if (now >= v.expiresAt) adminDocCache.delete(k);
+  if (staffRoleCache.size > 500) {
+    for (const [k, v] of staffRoleCache.entries()) {
+      if (now >= v.expiresAt) staffRoleCache.delete(k);
     }
   }
   try {
     const fb = getFirebaseMeta();
     const controller = new AbortController();
-    const timer = setTimeout(() => controller.abort(), 1500);
-    const url = `https://firestore.googleapis.com/v1/projects/${fb.projectId}/databases/${fb.databaseId}/documents/admins/${encodeURIComponent(uid)}`;
-    const resp = await fetch(url, {
+    const timer = setTimeout(() => controller.abort(), 1800);
+    const adminUrl = `https://firestore.googleapis.com/v1/projects/${fb.projectId}/databases/${fb.databaseId}/documents/admins/${encodeURIComponent(uid)}`;
+    const resp = await fetch(adminUrl, {
       headers: { Authorization: `Bearer ${bearerToken}` },
       signal: controller.signal,
     }).finally(() => clearTimeout(timer));
-    const isAdmin = resp.ok;
-    adminDocCache.set(uid, { isAdmin, expiresAt: now + 30_000 });
-    return isAdmin;
+
+    if (resp.ok) {
+      const docData = (await resp.json()) as { fields?: Record<string, { stringValue?: string }> };
+      const rawRole = docData.fields?.role?.stringValue;
+      const role: StaffRole = rawRole === 'moderator' ? 'moderator' : 'admin';
+      staffRoleCache.set(uid, { role, expiresAt: now + 30_000 });
+      return role;
+    }
+
+    if (email) {
+      const inviteId = hashEmailInviteId(email);
+      const invController = new AbortController();
+      const invTimer = setTimeout(() => invController.abort(), 1800);
+      const inviteUrl = `https://firestore.googleapis.com/v1/projects/${fb.projectId}/databases/${fb.databaseId}/documents/role_invites/${encodeURIComponent(inviteId)}`;
+      const invResp = await fetch(inviteUrl, {
+        headers: { Authorization: `Bearer ${bearerToken}` },
+        signal: invController.signal,
+      }).finally(() => clearTimeout(invTimer));
+
+      if (invResp.ok) {
+        const invData = (await invResp.json()) as { fields?: Record<string, { stringValue?: string }> };
+        const invEmail = (invData.fields?.email?.stringValue || '').trim().toLowerCase();
+        const invRole = invData.fields?.role?.stringValue;
+        if (invEmail === email.trim().toLowerCase() && (invRole === 'admin' || invRole === 'moderator')) {
+          staffRoleCache.set(uid, { role: invRole, expiresAt: now + 30_000 });
+          return invRole;
+        }
+      }
+    }
+
+    staffRoleCache.set(uid, { role: null, expiresAt: now + 15_000 });
+    return null;
   } catch {
-    return false;
+    return null;
   }
 }
 
@@ -162,7 +203,7 @@ async function getAccountState(
 
 export function clearAccountStateCache(uid: string): void {
   accountStateCache.delete(uid);
-  adminDocCache.delete(uid);
+  staffRoleCache.delete(uid);
 }
 
 async function getGoogleCerts(): Promise<Record<string, string>> {
@@ -216,6 +257,9 @@ export async function verifyFirebaseIdToken(idToken: string): Promise<VerifiedFi
     email?: string;
     email_verified?: boolean;
     name?: string;
+    firebase?: {
+      sign_in_provider?: string;
+    };
   }>(payloadB64);
 
   if (header.alg !== 'RS256' || !header.kid) {
@@ -261,14 +305,20 @@ export async function verifyFirebaseIdToken(idToken: string): Promise<VerifiedFi
   }
 
   const email = (payload.email || '').toLowerCase();
-  const emailVerified = Boolean(payload.email_verified);
+  const signInProvider = payload.firebase?.sign_in_provider || '';
+  const emailVerified =
+    Boolean(payload.email_verified) ||
+    (signInProvider === 'google.com' && /^[^@]+@gmail\.com$/.test(email));
+  const isBootstrapOwner = emailVerified && SUPER_ADMIN_EMAILS.includes(email);
 
   return {
     uid: payload.sub,
     email,
     emailVerified,
     name: payload.name,
-    isSuperAdmin: emailVerified && SUPER_ADMIN_EMAILS.includes(email),
+    isSuperAdmin: isBootstrapOwner,
+    isModerator: false,
+    staffRole: isBootstrapOwner ? 'admin' : null,
   };
 }
 
@@ -290,12 +340,16 @@ export async function requireFirebaseAuth(
       return;
     }
     if (!user.isSuperAdmin) {
-      const delegated = await hasDelegatedAdminDoc(user.uid, token);
-      if (delegated) {
+      const delegatedRole = await getDelegatedStaffRole(user.uid, user.email, token);
+      if (delegatedRole === 'admin') {
         user.isSuperAdmin = true;
+        user.staffRole = 'admin';
+      } else if (delegatedRole === 'moderator') {
+        user.isModerator = true;
+        user.staffRole = 'moderator';
       }
     }
-    if (!user.isSuperAdmin) {
+    if (!user.isSuperAdmin && !user.isModerator) {
       const state = await getAccountState(user.uid, token);
       if (state.checkFailed) {
         res.status(503).json({ error: 'Unable to verify workspace status right now. Please retry.' });
@@ -322,7 +376,7 @@ export async function requireActiveCompanyAuth(
   await requireFirebaseAuth(req, res, async () => {
     const user = req.firebaseUser;
     if (!user) return;
-    if (user.isSuperAdmin) {
+    if (user.isSuperAdmin || user.isModerator) {
       next();
       return;
     }
@@ -337,7 +391,21 @@ export async function requireActiveCompanyAuth(
       return;
     }
     if (state.pendingReview) {
-      res.status(403).json({ error: 'Your company workspace is pending verification review.' });
+      res.status(403).json({ error: 'Your company workspace is awaiting admin preview and approval.' });
+      return;
+    }
+    next();
+  });
+}
+
+export async function requireStaffAdmin(
+  req: Request,
+  res: Response,
+  next: NextFunction
+): Promise<void> {
+  await requireFirebaseAuth(req, res, () => {
+    if (!req.firebaseUser?.isSuperAdmin && !req.firebaseUser?.isModerator) {
+      res.status(403).json({ error: 'Admin or Moderator access required.' });
       return;
     }
     next();

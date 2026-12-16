@@ -47,6 +47,7 @@ export async function apiVerifyCompanyOnboarding(payload: {
     verified: boolean;
     verificationStatus: 'domain_verified' | 'website_verified' | 'pending_review';
     domainMatch: boolean;
+    websiteReachable?: boolean;
     normalized: {
       companyName: string;
       companyWebsite: string;

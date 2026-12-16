@@ -19,6 +19,7 @@ import {
   clearAccountStateCache,
   requireActiveCompanyAuth,
   requireFirebaseAuth,
+  requireStaffAdmin,
   requireSuperAdmin,
 } from './authVerify.ts';
 import {
@@ -583,43 +584,44 @@ app.post('/api/onboarding/verify-company', requireFirebaseAuth, async (req, res)
     }
 
     const rawWebsite = String(body.companyWebsite || '').trim();
-    const normalizedInputUrl = /^https?:\/\//i.test(rawWebsite) ? rawWebsite : `https://${rawWebsite}`;
-    let parsedUrl: URL;
-    try {
-      parsedUrl = new URL(normalizedInputUrl);
-    } catch {
-      res.status(400).json({ error: 'Please enter a valid company website URL (e.g. https://yourcompany.com).' });
-      return;
-    }
+    let normalizedCompanyWebsite = '';
+    let websiteHost = '';
+    let websiteReachable = false;
 
-    if (parsedUrl.protocol !== 'https:' && parsedUrl.protocol !== 'http:') {
-      res.status(400).json({ error: 'Website URL must use https:// or http://.' });
-      return;
-    }
+    if (rawWebsite) {
+      const normalizedInputUrl = /^https?:\/\//i.test(rawWebsite) ? rawWebsite : `https://${rawWebsite}`;
+      let parsedUrl: URL;
+      try {
+        parsedUrl = new URL(normalizedInputUrl);
+      } catch {
+        res.status(400).json({ error: 'Please enter a valid company website URL (e.g. https://yourcompany.com) or leave it blank.' });
+        return;
+      }
 
-    const host = parsedUrl.hostname.toLowerCase();
-    if (
-      !host ||
-      host === 'localhost' ||
-      host.endsWith('.local') ||
-      host.endsWith('.internal') ||
-      net.isIP(host) !== 0 ||
-      !host.includes('.') ||
-      BLOCKED_DISPOSABLE_OR_SHORTENER_DOMAINS.has(host) ||
-      BLOCKED_DISPOSABLE_OR_SHORTENER_DOMAINS.has(getRootDomain(host))
-    ) {
-      res.status(400).json({
-        error: 'Please enter your official public company domain (URL shorteners, IPs, and test domains are not accepted).',
-      });
-      return;
-    }
+      if (parsedUrl.protocol !== 'https:' && parsedUrl.protocol !== 'http:') {
+        res.status(400).json({ error: 'Website URL must use https:// or http://.' });
+        return;
+      }
 
-    const dnsResolvable = await resolvePublicWebsiteHost(host);
-    if (!dnsResolvable) {
-      res.status(400).json({
-        error: `We could not verify an active public website at "${host}". Please check the domain spelling.`,
-      });
-      return;
+      websiteHost = parsedUrl.hostname.toLowerCase();
+      if (
+        !websiteHost ||
+        websiteHost === 'localhost' ||
+        websiteHost.endsWith('.local') ||
+        websiteHost.endsWith('.internal') ||
+        net.isIP(websiteHost) !== 0 ||
+        !websiteHost.includes('.') ||
+        BLOCKED_DISPOSABLE_OR_SHORTENER_DOMAINS.has(websiteHost) ||
+        BLOCKED_DISPOSABLE_OR_SHORTENER_DOMAINS.has(getRootDomain(websiteHost))
+      ) {
+        res.status(400).json({
+          error: 'Please enter a valid public company website domain (URL shorteners, IPs, and test domains are not accepted), or leave it blank.',
+        });
+        return;
+      }
+
+      websiteReachable = await resolvePublicWebsiteHost(websiteHost).catch(() => false);
+      normalizedCompanyWebsite = `${parsedUrl.protocol}//${websiteHost}`;
     }
 
     const country = String(body.country || '').replace(/\s+/g, ' ').trim().slice(0, 80);
@@ -649,12 +651,13 @@ app.post('/api/onboarding/verify-company', requireFirebaseAuth, async (req, res)
     }
 
     const isFreeEmail = FREE_EMAIL_DOMAINS.has(emailDomain);
-    const websiteRoot = getRootDomain(host);
+    const websiteRoot = websiteHost ? getRootDomain(websiteHost) : '';
     const emailRoot = getRootDomain(emailDomain);
-    const domainMatch = !isFreeEmail && (emailDomain === host || emailRoot === websiteRoot);
+    const domainMatch =
+      Boolean(websiteHost) && !isFreeEmail && (emailDomain === websiteHost || emailRoot === websiteRoot);
 
     const verificationStatus: 'domain_verified' | 'website_verified' | 'pending_review' =
-      domainMatch || user.isSuperAdmin ? 'domain_verified' : 'pending_review';
+      user.isSuperAdmin ? 'domain_verified' : 'pending_review';
 
     clearAccountStateCache(user.uid);
 
@@ -662,9 +665,10 @@ app.post('/api/onboarding/verify-company', requireFirebaseAuth, async (req, res)
       verified: true,
       verificationStatus,
       domainMatch,
+      websiteReachable,
       normalized: {
         companyName,
-        companyWebsite: `${parsedUrl.protocol}//${host}`,
+        companyWebsite: normalizedCompanyWebsite,
         country,
         companySize,
         industry,
@@ -2183,7 +2187,7 @@ app.post('/api/admin/agents/:agentId/test', requireSuperAdmin, async (req, res) 
   }
 });
 
-app.post('/api/admin/users/:uid/clear-cache', requireSuperAdmin, (req, res) => {
+app.post('/api/admin/users/:uid/clear-cache', requireStaffAdmin, (req, res) => {
   const uid = String(req.params.uid || '').trim();
   if (/^[a-zA-Z0-9_-]{1,128}$/.test(uid)) {
     clearAccountStateCache(uid);

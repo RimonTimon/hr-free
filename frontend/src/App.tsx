@@ -1,15 +1,33 @@
-import { Suspense, lazy, useCallback, useEffect, useState } from 'react';
+import { Suspense, lazy, useCallback, useEffect, useRef, useState } from 'react';
 import { onAuthStateChanged, type User } from 'firebase/auth';
 import { doc, getDoc } from 'firebase/firestore';
-import { Loader2 } from 'lucide-react';
+import {
+  Building2,
+  CheckCircle2,
+  Clock,
+  Globe,
+  Loader2,
+  LogOut,
+  MailCheck,
+  Pencil,
+  RefreshCw,
+} from 'lucide-react';
 import {
   auth,
   db,
+  isUserEmailEffectivelyVerified,
+  resolveUserStaffRole,
+  sendVerificationEmail,
   signInWithGoogle,
   signOutUser,
 } from './lib/firebase';
 import { ErrorBoundary } from './components/ErrorBoundary';
-import { isBootstrapAdminEmail, type SystemSettings, type UserProfile } from './types';
+import {
+  isBootstrapAdminEmail,
+  type StaffRole,
+  type SystemSettings,
+  type UserProfile,
+} from './types';
 
 const LandingPage = lazy(() =>
   import('./components/LandingPage').then((m) => ({ default: m.LandingPage }))
@@ -45,9 +63,18 @@ function AppShell() {
   const [pathname, setPathname] = useState<string>(() => window.location.pathname || '/');
   const [user, setUser] = useState<User | null>(null);
   const [profile, setProfile] = useState<UserProfile | null>(null);
+  const [staffRole, setStaffRole] = useState<StaffRole | null>(null);
   const [authReady, setAuthReady] = useState(false);
   const [signupBlocked, setSignupBlocked] = useState(false);
   const [authError, setAuthError] = useState('');
+  const [editingOnboarding, setEditingOnboarding] = useState(false);
+
+  const [sendingVerification, setSendingVerification] = useState(false);
+  const [checkingVerification, setCheckingVerification] = useState(false);
+  const [verificationFeedback, setVerificationFeedback] = useState('');
+  const [checkingApproval, setCheckingApproval] = useState(false);
+  const [approvalFeedback, setApprovalFeedback] = useState('');
+  const autoSentVerificationUidsRef = useRef<Set<string>>(new Set());
 
   const navigate = useCallback((nextPath: string) => {
     if (window.location.pathname !== nextPath) {
@@ -63,57 +90,90 @@ function AppShell() {
     return () => window.removeEventListener('popstate', onPop);
   }, []);
 
-  // Auth Readiness Gate + Onboarding / Policy Check
-  useEffect(() => {
-    const unsubscribe = onAuthStateChanged(auth, async (firebaseUser) => {
-      setUser(firebaseUser);
-      setSignupBlocked(false);
-      if (firebaseUser) {
-        try {
-          const userRef = doc(db, 'users', firebaseUser.uid);
-          const snap = await getDoc(userRef);
-          if (snap.exists()) {
-            setProfile(snap.data() as UserProfile);
-          } else if (firebaseUser.emailVerified && firebaseUser.email) {
-            const isBootstrapAdmin = isBootstrapAdminEmail(firebaseUser.email);
-            let allowSignups = true;
-            if (!isBootstrapAdmin) {
-              try {
-                const settingsSnap = await getDoc(doc(db, 'system_settings', 'global'));
-                if (settingsSnap.exists()) {
-                  const settingsData = settingsSnap.data() as Partial<SystemSettings>;
-                  if (settingsData.allowPublicSignups === false) {
-                    allowSignups = false;
-                  }
-                }
-              } catch {
-                // Default allow if settings doc is missing
+  const syncUserWorkspaceState = useCallback(async (firebaseUser: User | null) => {
+    setSignupBlocked(false);
+    setVerificationFeedback('');
+    setApprovalFeedback('');
+
+    if (!firebaseUser) {
+      setUser(null);
+      setProfile(null);
+      setStaffRole(null);
+      setEditingOnboarding(false);
+      return;
+    }
+
+    // Attempt silent token refresh if mobile/cached Google session still shows unverified
+    if (!isUserEmailEffectivelyVerified(firebaseUser)) {
+      try {
+        await firebaseUser.reload();
+        await firebaseUser.getIdToken(true);
+      } catch {
+        // Ignore transient reload failures; user can retry from verification card
+      }
+    }
+
+    const activeUser = auth.currentUser || firebaseUser;
+    setUser(activeUser);
+
+    if (!isUserEmailEffectivelyVerified(activeUser)) {
+      setStaffRole(null);
+      setProfile(null);
+      return;
+    }
+
+    try {
+      const [resolvedRole, snap] = await Promise.all([
+        resolveUserStaffRole(activeUser),
+        getDoc(doc(db, 'users', activeUser.uid)),
+      ]);
+      setStaffRole(resolvedRole);
+
+      if (snap.exists()) {
+        setProfile(snap.data() as UserProfile);
+      } else if (activeUser.email) {
+        const isStaffAdmin = Boolean(resolvedRole) || isBootstrapAdminEmail(activeUser.email);
+        let allowSignups = true;
+        if (!isStaffAdmin) {
+          try {
+            const settingsSnap = await getDoc(doc(db, 'system_settings', 'global'));
+            if (settingsSnap.exists()) {
+              const settingsData = settingsSnap.data() as Partial<SystemSettings>;
+              if (settingsData.allowPublicSignups === false) {
+                allowSignups = false;
               }
             }
-
-            if (!allowSignups) {
-              setSignupBlocked(true);
-            }
-            setProfile(null);
-          } else {
-            setProfile(null);
+          } catch {
+            // Default allow if settings doc is missing
           }
-        } catch (err) {
-          console.error('Auth profile check failed:', err);
-          setAuthError(
-            err instanceof Error
-              ? err.message
-              : 'Unable to load workspace permissions right now. Please refresh.'
-          );
-          setProfile(null);
         }
+
+        if (!allowSignups) {
+          setSignupBlocked(true);
+        }
+        setProfile(null);
       } else {
         setProfile(null);
       }
+    } catch (err) {
+      console.error('Auth profile check failed:', err);
+      setAuthError(
+        err instanceof Error
+          ? err.message
+          : 'Unable to load workspace permissions right now. Please refresh.'
+      );
+      setProfile(null);
+    }
+  }, []);
+
+  // Auth Readiness Gate + Onboarding / Policy Check
+  useEffect(() => {
+    const unsubscribe = onAuthStateChanged(auth, async (firebaseUser) => {
+      await syncUserWorkspaceState(firebaseUser);
       setAuthReady(true);
     });
     return unsubscribe;
-  }, []);
+  }, [syncUserWorkspaceState]);
 
   const handleSignIn = async () => {
     setAuthError('');
@@ -137,8 +197,103 @@ function AppShell() {
 
   const handleSignOut = async () => {
     setAuthError('');
+    setEditingOnboarding(false);
     await signOutUser();
     navigate('/');
+  };
+
+  const formatVerificationError = (err: unknown): string => {
+    const code = (err as { code?: string })?.code || '';
+    if (code === 'auth/too-many-requests') {
+      return 'Too many verification requests. Please wait a few minutes and check your Inbox, Spam, or Updates folder before trying again.';
+    }
+    if (code === 'auth/unauthorized-continue-uri') {
+      return 'Add this domain to Firebase Console → Authentication → Settings → Authorized domains, then tap Send Verification Email again.';
+    }
+    return err instanceof Error
+      ? err.message
+      : 'Unable to send verification email right now. Please try again.';
+  };
+
+  const handleSendVerificationEmail = useCallback(
+    async (targetUser?: User | null) => {
+      const current = targetUser || user;
+      if (!current || sendingVerification) return;
+      setSendingVerification(true);
+      setVerificationFeedback('');
+      try {
+        await sendVerificationEmail(current);
+        setVerificationFeedback(
+          `Verification link sent to ${current.email || 'your email'}. Check Inbox, Spam, or Updates, open the link, then tap "I've Verified — Continue".`
+        );
+      } catch (err) {
+        setVerificationFeedback(formatVerificationError(err));
+      } finally {
+        setSendingVerification(false);
+      }
+    },
+    [sendingVerification, user]
+  );
+
+  // Automatically send a verification email once if a non-Gmail account arrives unverified
+  useEffect(() => {
+    if (!authReady || !user) return;
+    if (isUserEmailEffectivelyVerified(user)) return;
+    if (!pathname.startsWith('/dashboard') && !pathname.startsWith('/admin')) return;
+    if (autoSentVerificationUidsRef.current.has(user.uid)) return;
+    autoSentVerificationUidsRef.current.add(user.uid);
+    void handleSendVerificationEmail(user);
+  }, [authReady, handleSendVerificationEmail, pathname, user]);
+
+  const handleCheckVerificationStatus = async () => {
+    if (!user || checkingVerification) return;
+    setCheckingVerification(true);
+    setVerificationFeedback('');
+    try {
+      await user.reload();
+      await user.getIdToken(true);
+      const refreshed = auth.currentUser;
+      if (isUserEmailEffectivelyVerified(refreshed)) {
+        await syncUserWorkspaceState(refreshed);
+      } else {
+        setVerificationFeedback(
+          'Email is not verified yet. Check your Inbox, Spam, or Updates folder for the Firebase verification link, or switch to a Gmail account.'
+        );
+      }
+    } catch (err) {
+      setVerificationFeedback(
+        err instanceof Error ? err.message : 'Could not refresh session. Please try again.'
+      );
+    } finally {
+      setCheckingVerification(false);
+    }
+  };
+
+  const handleRefreshApprovalStatus = async () => {
+    if (!user || checkingApproval) return;
+    setCheckingApproval(true);
+    setApprovalFeedback('');
+    try {
+      await user.getIdToken(true);
+      const [resolvedRole, freshSnap] = await Promise.all([
+        resolveUserStaffRole(user),
+        getDoc(doc(db, 'users', user.uid)),
+      ]);
+      setStaffRole(resolvedRole);
+      if (freshSnap.exists()) {
+        const freshProfile = freshSnap.data() as UserProfile;
+        setProfile(freshProfile);
+        if (freshProfile.verificationStatus === 'pending_review' && !resolvedRole) {
+          setApprovalFeedback('Still awaiting admin preview & approval. Check back shortly.');
+        }
+      }
+    } catch (err) {
+      setApprovalFeedback(
+        err instanceof Error ? err.message : 'Unable to refresh approval status right now.'
+      );
+    } finally {
+      setCheckingApproval(false);
+    }
   };
 
   // Public Candidate CV Drop Portal (/apply/:jobId) — no auth required
@@ -165,7 +320,66 @@ function AppShell() {
     return <RouteLoader />;
   }
 
-  // Super Admin Control Panel (/admin)
+  // Interactive Email Verification Screen (Shared for /dashboard and /admin)
+  const renderEmailVerificationCard = () => (
+    <div className="min-h-screen bg-[#FAFAFA] flex items-center justify-center p-6">
+      <div className="max-w-md w-full bg-white border border-black/[0.07] rounded-xl p-7 sm:p-8 text-center space-y-4">
+        <div className="w-10 h-10 rounded-full bg-amber-50 border border-amber-200/80 flex items-center justify-center mx-auto">
+          <MailCheck className="w-5 h-5 text-amber-700" />
+        </div>
+        <div>
+          <h1 className="font-display text-xl font-semibold tracking-tight text-neutral-950">
+            Verify Your Email to Continue
+          </h1>
+          <p className="mt-2 text-sm text-neutral-600 leading-relaxed">
+            Signed in as <span className="font-medium text-neutral-900">{user?.email || 'your account'}</span>. Confirm your email once before creating or managing a workspace.
+          </p>
+        </div>
+
+        {verificationFeedback && (
+          <div className="rounded-lg border border-black/[0.08] bg-neutral-50 px-3.5 py-2.5 text-xs text-neutral-700 text-left">
+            {verificationFeedback}
+          </div>
+        )}
+
+        <div className="space-y-2.5 pt-1">
+          <button
+            type="button"
+            disabled={checkingVerification}
+            onClick={() => void handleCheckVerificationStatus()}
+            className="w-full inline-flex items-center justify-center gap-2 px-4 py-2.5 text-sm font-medium text-white bg-neutral-950 rounded-lg hover:bg-neutral-800 disabled:opacity-50 transition-colors"
+          >
+            {checkingVerification ? (
+              <Loader2 className="w-4 h-4 animate-spin" />
+            ) : (
+              <RefreshCw className="w-4 h-4" />
+            )}
+            <span>{checkingVerification ? 'Checking...' : "I've Verified — Continue"}</span>
+          </button>
+
+          <button
+            type="button"
+            disabled={sendingVerification}
+            onClick={() => void handleSendVerificationEmail()}
+            className="w-full inline-flex items-center justify-center gap-2 px-4 py-2 text-xs font-medium text-neutral-800 bg-white border border-black/[0.1] rounded-lg hover:bg-neutral-50 disabled:opacity-50 transition-colors"
+          >
+            {sendingVerification && <Loader2 className="w-3.5 h-3.5 animate-spin" />}
+            <span>{sendingVerification ? 'Sending Link...' : 'Send Verification Email'}</span>
+          </button>
+
+          <button
+            type="button"
+            onClick={() => void handleSignOut()}
+            className="w-full px-4 py-2 text-xs font-medium text-neutral-500 hover:text-neutral-950 transition-colors"
+          >
+            Switch Google Account / Sign Out
+          </button>
+        </div>
+      </div>
+    </div>
+  );
+
+  // Super Admin / Moderator Control Panel (/admin)
   if (pathname.startsWith('/admin')) {
     if (!user) {
       return (
@@ -180,9 +394,17 @@ function AppShell() {
         </Suspense>
       );
     }
+    if (!isUserEmailEffectivelyVerified(user)) {
+      return renderEmailVerificationCard();
+    }
     return (
       <Suspense fallback={<RouteLoader />}>
-        <SuperAdminPanel user={user} onSignOut={handleSignOut} onNavigate={navigate} />
+        <SuperAdminPanel
+          user={user}
+          initialStaffRole={staffRole}
+          onSignOut={handleSignOut}
+          onNavigate={navigate}
+        />
       </Suspense>
     );
   }
@@ -202,26 +424,8 @@ function AppShell() {
         </Suspense>
       );
     }
-    if (!user.emailVerified) {
-      return (
-        <div className="min-h-screen bg-[#FAFAFA] flex items-center justify-center p-6">
-          <div className="max-w-md w-full bg-white border border-black/[0.07] rounded-xl p-8 text-center">
-            <h1 className="font-display text-xl font-semibold tracking-tight text-neutral-950">
-              Email Verification Required
-            </h1>
-            <p className="mt-2 text-sm text-neutral-600 leading-relaxed">
-              Please sign in with a verified Google account email before creating or managing a company workspace.
-            </p>
-            <button
-              type="button"
-              onClick={() => void handleSignOut()}
-              className="mt-6 px-4 py-2 text-sm font-medium text-white bg-neutral-900 rounded-lg hover:bg-neutral-800 transition-colors"
-            >
-              Sign Out
-            </button>
-          </div>
-        </div>
-      );
+    if (!isUserEmailEffectivelyVerified(user)) {
+      return renderEmailVerificationCard();
     }
     if (signupBlocked) {
       return (
@@ -244,7 +448,7 @@ function AppShell() {
         </div>
       );
     }
-    if (profile?.status === 'suspended') {
+    if (profile?.status === 'suspended' && !staffRole) {
       return (
         <div className="min-h-screen bg-[#FAFAFA] flex items-center justify-center p-6">
           <div className="max-w-md w-full bg-white border border-black/[0.07] rounded-xl p-8 text-center">
@@ -265,17 +469,142 @@ function AppShell() {
         </div>
       );
     }
-    if (!profile || profile.onboardingCompleted === false) {
+    if (!profile || profile.onboardingCompleted === false || editingOnboarding) {
       return (
         <Suspense fallback={<RouteLoader />}>
           <CompanyOnboardingPage
             user={user}
             existingProfile={profile}
-            onComplete={(verifiedProfile) => setProfile(verifiedProfile)}
+            onComplete={(verifiedProfile) => {
+              setProfile(verifiedProfile);
+              setEditingOnboarding(false);
+            }}
             onSignOut={handleSignOut}
             onNavigate={navigate}
           />
         </Suspense>
+      );
+    }
+    // Company account creation gate: hold non-staff new signups at a clean preview card until Admin/Moderator approves
+    if (profile.verificationStatus === 'pending_review' && !staffRole) {
+      return (
+        <div className="min-h-screen bg-[#FAFAFA] text-neutral-900 flex flex-col">
+          <header className="h-14 border-b border-black/[0.06] bg-white/85 backdrop-blur-md px-4 sm:px-6 lg:px-8 flex items-center justify-between gap-6">
+            <button
+              type="button"
+              onClick={() => navigate('/')}
+              className="font-display text-sm font-bold tracking-tight text-neutral-950 flex items-center gap-2 whitespace-nowrap shrink-0"
+            >
+              <span className="inline-flex h-5 w-5 items-center justify-center rounded bg-neutral-950 text-[11px] font-bold text-white">
+                H
+              </span>
+              <span>HireMe</span>
+            </button>
+
+            <div className="flex items-center gap-4 text-xs shrink-0">
+              <span className="hidden sm:inline-flex items-center gap-1.5 text-neutral-500">
+                <CheckCircle2 className="w-3.5 h-3.5 text-emerald-600" />
+                <span>{user.email}</span>
+              </span>
+              <button
+                type="button"
+                onClick={() => void handleSignOut()}
+                className="inline-flex items-center gap-1.5 font-medium text-neutral-600 hover:text-neutral-950 transition-colors whitespace-nowrap shrink-0"
+              >
+                <LogOut className="w-3.5 h-3.5" />
+                <span>Sign Out</span>
+              </button>
+            </div>
+          </header>
+
+          <main className="flex-1 flex items-center justify-center p-4 sm:p-8">
+            <div className="w-full max-w-lg bg-white border border-black/[0.07] rounded-xl p-6 sm:p-8 space-y-5">
+              <div className="flex items-start justify-between gap-4">
+                <div>
+                  <span className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full text-[11px] font-medium bg-amber-50 text-amber-800 border border-amber-200/80">
+                    <Clock className="w-3 h-3" />
+                    <span>Pending Admin Approval</span>
+                  </span>
+                  <h1 className="mt-3 font-display text-xl sm:text-2xl font-bold tracking-tight text-neutral-950">
+                    Company Profile Submitted
+                  </h1>
+                  <p className="mt-1 text-sm text-neutral-600 leading-relaxed">
+                    An administrator is reviewing your details. Once approved, your company workspace and job publishing unlock automatically.
+                  </p>
+                </div>
+              </div>
+
+              <div className="rounded-xl border border-black/[0.06] bg-[#FAFAFA] p-4 space-y-2.5 text-xs">
+                <div className="flex items-center justify-between gap-4">
+                  <span className="text-neutral-500 inline-flex items-center gap-1.5">
+                    <Building2 className="w-3.5 h-3.5 text-neutral-400" />
+                    <span>Company</span>
+                  </span>
+                  <span className="font-semibold text-neutral-950 text-right">
+                    {profile.companyName}
+                  </span>
+                </div>
+                <div className="flex items-center justify-between gap-4">
+                  <span className="text-neutral-500">Recruiter</span>
+                  <span className="text-neutral-800 text-right">
+                    {profile.displayName} ({profile.recruiterRole || 'Recruiter'})
+                  </span>
+                </div>
+                <div className="flex items-center justify-between gap-4">
+                  <span className="text-neutral-500">Email</span>
+                  <span className="text-neutral-800 font-mono text-[11px] text-right">
+                    {profile.email}
+                  </span>
+                </div>
+                <div className="flex items-center justify-between gap-4">
+                  <span className="text-neutral-500">Region & Size</span>
+                  <span className="text-neutral-800 text-right">
+                    {profile.country || '—'} · {profile.companySize || '—'} · {profile.industry || '—'}
+                  </span>
+                </div>
+                {profile.companyWebsite && (
+                  <div className="flex items-center justify-between gap-4">
+                    <span className="text-neutral-500 inline-flex items-center gap-1.5">
+                      <Globe className="w-3.5 h-3.5 text-neutral-400" />
+                      <span>Website</span>
+                    </span>
+                    <span className="text-neutral-800 truncate">{profile.companyWebsite}</span>
+                  </div>
+                )}
+              </div>
+
+              {approvalFeedback && (
+                <p className="rounded-lg border border-black/[0.08] bg-neutral-50 px-3.5 py-2 text-xs text-neutral-700">
+                  {approvalFeedback}
+                </p>
+              )}
+
+              <div className="flex flex-col sm:flex-row items-stretch sm:items-center gap-2.5 pt-1">
+                <button
+                  type="button"
+                  disabled={checkingApproval}
+                  onClick={() => void handleRefreshApprovalStatus()}
+                  className="flex-1 inline-flex items-center justify-center gap-2 px-4 py-2.5 text-xs font-medium text-white bg-neutral-950 rounded-lg hover:bg-neutral-800 disabled:opacity-50 transition-colors"
+                >
+                  {checkingApproval ? (
+                    <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                  ) : (
+                    <RefreshCw className="w-3.5 h-3.5" />
+                  )}
+                  <span>{checkingApproval ? 'Checking...' : 'Refresh Approval Status'}</span>
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setEditingOnboarding(true)}
+                  className="inline-flex items-center justify-center gap-1.5 px-4 py-2.5 text-xs font-medium text-neutral-700 bg-white border border-black/[0.1] rounded-lg hover:bg-neutral-50 transition-colors"
+                >
+                  <Pencil className="w-3.5 h-3.5" />
+                  <span>Edit Details</span>
+                </button>
+              </div>
+            </div>
+          </main>
+        </div>
       );
     }
     return (
@@ -283,6 +612,7 @@ function AppShell() {
         <CompanyDashboard
           user={user}
           profile={profile}
+          staffRole={staffRole}
           onProfileUpdate={setProfile}
           onSignOut={handleSignOut}
           onNavigate={navigate}
@@ -297,8 +627,9 @@ function AppShell() {
       <LandingPage
         user={user}
         isSuperAdmin={Boolean(
-          user?.emailVerified && isBootstrapAdminEmail(user.email)
+          isUserEmailEffectivelyVerified(user) && (Boolean(staffRole) || isBootstrapAdminEmail(user?.email))
         )}
+        staffRole={staffRole}
         authLoading={!authReady}
         authError={authError}
         onSignIn={handleSignIn}

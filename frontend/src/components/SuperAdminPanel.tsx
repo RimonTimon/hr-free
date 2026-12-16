@@ -30,7 +30,13 @@ import {
   Trash2,
   X,
 } from 'lucide-react';
-import { db, generateSafeId } from '../lib/firebase';
+import {
+  db,
+  generateSafeId,
+  hashEmailKey,
+  isUserEmailEffectivelyVerified,
+  resolveUserStaffRole,
+} from '../lib/firebase';
 import {
   apiAddRuntimeApiKey,
   apiClearAdminEmailConfig,
@@ -53,10 +59,14 @@ import {
   type RotationScope,
 } from '../lib/api';
 import {
+  SUPER_ADMIN_EMAIL,
   isBootstrapAdminEmail,
+  type AdminMemberRecord,
   type HiringHistoryRecord,
   type JobPost,
   type JobStatus,
+  type RoleInviteRecord,
+  type StaffRole,
   type SystemSettings,
   type UserProfile,
 } from '../types';
@@ -64,16 +74,34 @@ import { getJobStageMeta, isJobEditable, isJobPipelineActive } from '../lib/work
 
 interface SuperAdminPanelProps {
   user: User;
+  initialStaffRole?: StaffRole | null;
   onSignOut: () => Promise<void>;
   onNavigate: (path: string) => void;
 }
 
-type AdminTab = 'users' | 'keys' | 'agents' | 'platform';
+type AdminTab = 'users' | 'roles' | 'keys' | 'agents' | 'platform';
 
-export const SuperAdminPanel: React.FC<SuperAdminPanelProps> = ({ user, onSignOut, onNavigate }) => {
+export const SuperAdminPanel: React.FC<SuperAdminPanelProps> = ({
+  user,
+  initialStaffRole = null,
+  onSignOut,
+  onNavigate,
+}) => {
+  const [resolvedRole, setResolvedRole] = useState<StaffRole | null>(
+    initialStaffRole ?? (isUserEmailEffectivelyVerified(user) && isBootstrapAdminEmail(user.email) ? 'admin' : null)
+  );
+  const [checkingAuthRole, setCheckingAuthRole] = useState<boolean>(
+    () => !(initialStaffRole || (isUserEmailEffectivelyVerified(user) && isBootstrapAdminEmail(user.email)))
+  );
   const [activeTab, setActiveTab] = useState<AdminTab>('users');
   const [agentStatus, setAgentStatus] = useState<AdminAgentStatusResponse | null>(null);
   const [usersList, setUsersList] = useState<UserProfile[]>([]);
+  const [adminsList, setAdminsList] = useState<AdminMemberRecord[]>([]);
+  const [roleInvites, setRoleInvites] = useState<RoleInviteRecord[]>([]);
+  const [newStaffEmail, setNewStaffEmail] = useState('');
+  const [newStaffRole, setNewStaffRole] = useState<StaffRole>('moderator');
+  const [savingStaffRole, setSavingStaffRole] = useState(false);
+  const [busyStaffKey, setBusyStaffKey] = useState<string | null>(null);
   const [allJobs, setAllJobs] = useState<JobPost[]>([]);
   const [allHistories, setAllHistories] = useState<HiringHistoryRecord[]>([]);
   const [settings, setSettings] = useState<{
@@ -158,7 +186,25 @@ export const SuperAdminPanel: React.FC<SuperAdminPanelProps> = ({ user, onSignOu
   const [savingSettings, setSavingSettings] = useState(false);
   const [notice, setNotice] = useState<{ type: 'info' | 'error'; text: string } | null>(null);
 
-  const isAuthorized = Boolean(user.emailVerified) && isBootstrapAdminEmail(user.email);
+  useEffect(() => {
+    let mounted = true;
+    setCheckingAuthRole(true);
+    void resolveUserStaffRole(user)
+      .then((role) => {
+        if (!mounted) return;
+        setResolvedRole(role);
+      })
+      .finally(() => {
+        if (mounted) setCheckingAuthRole(false);
+      });
+    return () => {
+      mounted = false;
+    };
+  }, [user]);
+
+  const isAdminUser = isUserEmailEffectivelyVerified(user) && resolvedRole === 'admin';
+  const isModeratorUser = isUserEmailEffectivelyVerified(user) && resolvedRole === 'moderator';
+  const isAuthorized = isUserEmailEffectivelyVerified(user) && (isAdminUser || isModeratorUser);
 
   const loadAllAdminData = useCallback(async () => {
     if (!isAuthorized) {
@@ -167,37 +213,68 @@ export const SuperAdminPanel: React.FC<SuperAdminPanelProps> = ({ user, onSignOu
     }
     setLoading(true);
     try {
-      const [statusData, usersSnap, jobsSnap, histSnap, settingsSnap] = await Promise.all([
-        apiGetAdminAgentStatus(),
+      const [
+        statusData,
+        usersSnap,
+        jobsSnap,
+        histSnap,
+        settingsSnap,
+        adminsSnap,
+        invitesSnap,
+      ] = await Promise.all([
+        isAdminUser ? apiGetAdminAgentStatus() : Promise.resolve(null),
         getDocs(query(collection(db, 'users'), limit(150))),
         getDocs(query(collection(db, 'jobs'), limit(150))),
         getDocs(query(collection(db, 'hiring_histories'), limit(100))),
         getDoc(doc(db, 'system_settings', 'global')),
+        isAdminUser ? getDocs(query(collection(db, 'admins'), limit(100))) : Promise.resolve(null),
+        isAdminUser ? getDocs(query(collection(db, 'role_invites'), limit(100))) : Promise.resolve(null),
       ]);
 
       setAgentStatus(statusData);
-      const initialProvider = statusData.keyRotation.provider;
-      setNewKeyProvider(initialProvider);
-      const defaultModelForInitial =
-        statusData.keyRotation.providers.find((p) => p.id === initialProvider)?.defaultModel ||
-        statusData.keyRotation.model;
-      if (defaultModelForInitial) {
-        setNewKeyModel(defaultModelForInitial);
-      }
-      if (statusData.emailConfig) {
-        const ec = statusData.emailConfig;
-        if (ec.primaryProvider === 'brevo' || ec.primaryProvider === 'resend') {
-          setEmailProviderChoice(ec.primaryProvider);
-          setEmailSenderInput(ec.senderEmail || '');
-          setEmailSenderNameInput(ec.senderName || 'HireMe');
-        } else if (ec.primaryProvider === 'python_smtp') {
-          setEmailProviderChoice('smtp');
-          setEmailSmtpHostInput(ec.smtpHost || '');
-          setEmailSmtpPortInput(ec.smtpPort || 587);
-          setEmailSmtpUserInput(ec.smtpUser || '');
-          setEmailSenderInput(ec.senderEmail || '');
+      if (statusData) {
+        const initialProvider = statusData.keyRotation.provider;
+        setNewKeyProvider(initialProvider);
+        const defaultModelForInitial =
+          statusData.keyRotation.providers.find((p) => p.id === initialProvider)?.defaultModel ||
+          statusData.keyRotation.model;
+        if (defaultModelForInitial) {
+          setNewKeyModel(defaultModelForInitial);
+        }
+        if (statusData.emailConfig) {
+          const ec = statusData.emailConfig;
+          if (ec.primaryProvider === 'brevo' || ec.primaryProvider === 'resend') {
+            setEmailProviderChoice(ec.primaryProvider);
+            setEmailSenderInput(ec.senderEmail || '');
+            setEmailSenderNameInput(ec.senderName || 'HireMe');
+          } else if (ec.primaryProvider === 'python_smtp') {
+            setEmailProviderChoice('smtp');
+            setEmailSmtpHostInput(ec.smtpHost || '');
+            setEmailSmtpPortInput(ec.smtpPort || 587);
+            setEmailSmtpUserInput(ec.smtpUser || '');
+            setEmailSenderInput(ec.senderEmail || '');
+          }
         }
       }
+
+      if (adminsSnap) {
+        setAdminsList(
+          adminsSnap.docs.map((d) => d.data() as AdminMemberRecord)
+        );
+      } else {
+        setAdminsList([]);
+      }
+
+      if (invitesSnap) {
+        setRoleInvites(
+          invitesSnap.docs
+            .map((d) => ({ id: d.id, ...(d.data() as Omit<RoleInviteRecord, 'id'>) }))
+            .sort((a, b) => (b.updatedAt?.toMillis?.() || 0) - (a.updatedAt?.toMillis?.() || 0))
+        );
+      } else {
+        setRoleInvites([]);
+      }
+
       setUsersList(
         usersSnap.docs
           .map((d) => d.data() as UserProfile)
@@ -218,10 +295,10 @@ export const SuperAdminPanel: React.FC<SuperAdminPanelProps> = ({ user, onSignOu
           .sort((a, b) => (b.createdAt?.toMillis?.() || 0) - (a.createdAt?.toMillis?.() || 0))
       );
 
-      let resolvedProvider = statusData.keyRotation.provider;
-      let resolvedModel = statusData.keyRotation.model;
-      let resolvedBaseUrl = statusData.keyRotation.customBaseUrl;
-      let resolvedStrategy = statusData.keyRotation.strategy;
+      let resolvedProvider = statusData?.keyRotation.provider || 'gemini';
+      let resolvedModel = statusData?.keyRotation.model || 'gemini-2.5-flash';
+      let resolvedBaseUrl = statusData?.keyRotation.customBaseUrl || 'https://api.openai.com/v1';
+      let resolvedStrategy = statusData?.keyRotation.strategy || 'round_robin';
 
       if (settingsSnap.exists()) {
         const s = settingsSnap.data() as SystemSettings;
@@ -256,13 +333,40 @@ export const SuperAdminPanel: React.FC<SuperAdminPanelProps> = ({ user, onSignOu
     } finally {
       setLoading(false);
     }
-  }, [isAuthorized]);
+  }, [isAuthorized, isAdminUser]);
 
   useEffect(() => {
     void loadAllAdminData();
   }, [loadAllAdminData]);
 
-  const userIsAdmin = useCallback((u: UserProfile) => isBootstrapAdminEmail(u.email), []);
+  const staffRoleByEmail = useMemo(() => {
+    const map = new Map<string, StaffRole>();
+    for (const inv of roleInvites) {
+      if (inv.email) map.set(inv.email.toLowerCase(), inv.role);
+    }
+    for (const adm of adminsList) {
+      if (adm.email) {
+        map.set(adm.email.toLowerCase(), adm.role === 'moderator' ? 'moderator' : 'admin');
+      }
+    }
+    return map;
+  }, [roleInvites, adminsList]);
+
+  const getUserStaffBadge = useCallback(
+    (u: UserProfile): StaffRole | null => {
+      const emailLower = (u.email || '').trim().toLowerCase();
+      if (isBootstrapAdminEmail(emailLower)) return 'admin';
+      const byUid = adminsList.find((a) => a.uid === u.uid);
+      if (byUid) return byUid.role === 'moderator' ? 'moderator' : 'admin';
+      return staffRoleByEmail.get(emailLower) || null;
+    },
+    [adminsList, staffRoleByEmail]
+  );
+
+  const userIsAdmin = useCallback(
+    (u: UserProfile) => getUserStaffBadge(u) === 'admin',
+    [getUserStaffBadge]
+  );
 
   const userCounts = useMemo(() => {
     let active = 0;
@@ -273,10 +377,10 @@ export const SuperAdminPanel: React.FC<SuperAdminPanelProps> = ({ user, onSignOu
       if (u.status === 'active') active += 1;
       else if (u.status === 'suspended') suspended += 1;
       if (u.verificationStatus === 'pending_review') pending_review += 1;
-      if (userIsAdmin(u)) admins += 1;
+      if (getUserStaffBadge(u)) admins += 1;
     }
     return { all: usersList.length, active, suspended, pending_review, admins };
-  }, [usersList, userIsAdmin]);
+  }, [usersList, getUserStaffBadge]);
 
   const jobCountByCompanyId = useMemo(() => {
     const map = new Map<string, number>();
@@ -303,11 +407,11 @@ export const SuperAdminPanel: React.FC<SuperAdminPanelProps> = ({ user, onSignOu
       if (userFilter === 'active' && u.status !== 'active') return false;
       if (userFilter === 'suspended' && u.status !== 'suspended') return false;
       if (userFilter === 'pending_review' && u.verificationStatus !== 'pending_review') return false;
-      if (userFilter === 'admins' && !userIsAdmin(u)) return false;
+      if (userFilter === 'admins' && !getUserStaffBadge(u)) return false;
       if (!q) return true;
       return (userSearchIndex.get(u.uid) || '').includes(q);
     });
-  }, [usersList, userFilter, userSearch, userIsAdmin, userSearchIndex]);
+  }, [usersList, userFilter, userSearch, getUserStaffBadge, userSearchIndex]);
 
   const filteredJobs = useMemo(() => {
     const q = jobSearch.trim().toLowerCase();
@@ -950,6 +1054,7 @@ export const SuperAdminPanel: React.FC<SuperAdminPanelProps> = ({ user, onSignOu
   };
 
   const handleRemoveUser = async (target: UserProfile) => {
+    if (!isAdminUser) return;
     setBusyUserUid(target.uid);
     try {
       await deleteDoc(doc(db, 'users', target.uid));
@@ -968,6 +1073,140 @@ export const SuperAdminPanel: React.FC<SuperAdminPanelProps> = ({ user, onSignOu
       });
     } finally {
       setBusyUserUid(null);
+    }
+  };
+
+  const applyStaffRoleToEmail = async (rawEmail: string, targetRole: StaffRole) => {
+    if (!isAdminUser) return;
+    const cleanEmail = rawEmail.trim().toLowerCase();
+    if (!/^[^\s@]+@[^\s@]+\.[^\s@]{2,}$/.test(cleanEmail)) {
+      setNotice({ type: 'error', text: 'Enter a valid Gmail or workspace email address.' });
+      return;
+    }
+    if (isBootstrapAdminEmail(cleanEmail)) {
+      setNotice({
+        type: 'error',
+        text: `${cleanEmail} is the primary platform owner and always keeps full Admin power.`,
+      });
+      return;
+    }
+
+    const inviteId = await hashEmailKey(cleanEmail);
+    const existingInvite = roleInvites.find((inv) => inv.id === inviteId);
+    const matchingUser = usersList.find((u) => (u.email || '').toLowerCase() === cleanEmail);
+    const matchingAdminDoc = adminsList.find((a) => (a.email || '').toLowerCase() === cleanEmail);
+    const knownUid = matchingUser?.uid || matchingAdminDoc?.uid || existingInvite?.claimedUid || '';
+
+    if (existingInvite) {
+      await updateDoc(doc(db, 'role_invites', inviteId), {
+        role: targetRole,
+        grantedByUid: user.uid,
+        grantedByEmail: (user.email || '').toLowerCase(),
+        ...(knownUid ? { claimedUid: knownUid } : {}),
+        updatedAt: serverTimestamp(),
+      });
+    } else {
+      await setDoc(doc(db, 'role_invites', inviteId), {
+        email: cleanEmail,
+        role: targetRole,
+        grantedByUid: user.uid,
+        grantedByEmail: (user.email || '').toLowerCase(),
+        ...(knownUid ? { claimedUid: knownUid } : {}),
+        createdAt: serverTimestamp(),
+        updatedAt: serverTimestamp(),
+      });
+    }
+
+    if (knownUid) {
+      await setDoc(doc(db, 'admins', knownUid), {
+        uid: knownUid,
+        email: cleanEmail,
+        role: targetRole,
+        grantedBy: user.uid,
+        grantedByEmail: (user.email || '').toLowerCase(),
+        inviteId,
+        grantedAt: serverTimestamp(),
+      });
+      await apiClearUserAuthCache(knownUid).catch(() => undefined);
+    }
+
+    await loadAllAdminData();
+    setNotice({
+      type: 'info',
+      text: `${cleanEmail} now has ${targetRole === 'admin' ? 'Admin (Full Power)' : 'Moderator'} access${
+        knownUid ? '.' : ' (activates automatically when they sign in with Google).'
+      }`,
+    });
+  };
+
+  const handleGrantRoleSubmit = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!isAdminUser || savingStaffRole) return;
+    setSavingStaffRole(true);
+    try {
+      await applyStaffRoleToEmail(newStaffEmail, newStaffRole);
+      setNewStaffEmail('');
+    } catch (err) {
+      setNotice({
+        type: 'error',
+        text: err instanceof Error ? err.message : 'Unable to grant access.',
+      });
+    } finally {
+      setSavingStaffRole(false);
+    }
+  };
+
+  const handleSwitchStaffRole = async (email: string, nextRole: StaffRole, key: string) => {
+    if (!isAdminUser) return;
+    setBusyStaffKey(key);
+    try {
+      await applyStaffRoleToEmail(email, nextRole);
+    } catch (err) {
+      setNotice({
+        type: 'error',
+        text: err instanceof Error ? err.message : 'Unable to update staff role.',
+      });
+    } finally {
+      setBusyStaffKey(null);
+    }
+  };
+
+  const handleRevokeStaffAccess = async (params: {
+    email: string;
+    inviteId?: string;
+    uid?: string;
+    key: string;
+  }) => {
+    if (!isAdminUser) return;
+    const cleanEmail = params.email.trim().toLowerCase();
+    if (isBootstrapAdminEmail(cleanEmail)) {
+      setNotice({ type: 'error', text: 'Primary platform owner cannot be revoked.' });
+      return;
+    }
+    setBusyStaffKey(params.key);
+    try {
+      const inviteId = params.inviteId || (cleanEmail ? await hashEmailKey(cleanEmail) : '');
+      if (inviteId) {
+        await deleteDoc(doc(db, 'role_invites', inviteId)).catch(() => undefined);
+      }
+      const targetUid =
+        params.uid ||
+        adminsList.find((a) => (a.email || '').toLowerCase() === cleanEmail)?.uid ||
+        usersList.find((u) => (u.email || '').toLowerCase() === cleanEmail)?.uid ||
+        '';
+      if (targetUid) {
+        await deleteDoc(doc(db, 'admins', targetUid)).catch(() => undefined);
+        await apiClearUserAuthCache(targetUid).catch(() => undefined);
+      }
+      await loadAllAdminData();
+      setNotice({ type: 'info', text: `Revoked Admin/Moderator access for ${cleanEmail}.` });
+    } catch (err) {
+      setNotice({
+        type: 'error',
+        text: err instanceof Error ? err.message : 'Unable to revoke staff access.',
+      });
+    } finally {
+      setBusyStaffKey(null);
     }
   };
 
@@ -1094,8 +1333,9 @@ export const SuperAdminPanel: React.FC<SuperAdminPanelProps> = ({ user, onSignOu
     }
   }, [loadAllAdminData, settings.retentionHours]);
 
-  // Platform-wide automatic purge sweeper for expired completed hiring cycles
+  // Platform-wide automatic purge sweeper (Admins only)
   useEffect(() => {
+    if (!isAdminUser) return;
     const expired = allJobs.find(
       (j) =>
         j.status === 'completed' &&
@@ -1107,9 +1347,10 @@ export const SuperAdminPanel: React.FC<SuperAdminPanelProps> = ({ user, onSignOu
       autoPurgedJobIdsRef.current.add(expired.id);
       void handleAdminPurgeJob(expired);
     }
-  }, [allJobs, busyJobId, handleAdminPurgeJob]);
+  }, [isAdminUser, allJobs, busyJobId, handleAdminPurgeJob]);
 
   const handleAdminDeleteJob = async (job: JobPost) => {
+    if (!isAdminUser) return;
     setBusyJobId(job.id);
     try {
       await deleteDoc(doc(db, 'jobs', job.id));
@@ -1123,6 +1364,7 @@ export const SuperAdminPanel: React.FC<SuperAdminPanelProps> = ({ user, onSignOu
   };
 
   const handleDeleteHistory = async (hist: HiringHistoryRecord) => {
+    if (!isAdminUser) return;
     try {
       await deleteDoc(doc(db, 'hiring_histories', hist.id));
       setAllHistories((prev) => prev.filter((h) => h.id !== hist.id));
@@ -1132,15 +1374,26 @@ export const SuperAdminPanel: React.FC<SuperAdminPanelProps> = ({ user, onSignOu
     }
   };
 
+  if (checkingAuthRole) {
+    return (
+      <div className="min-h-screen bg-[#FAFAFA] flex items-center justify-center p-6">
+        <div className="text-center">
+          <Loader2 className="w-5 h-5 animate-spin text-neutral-900 mx-auto mb-2.5" />
+          <p className="text-xs font-medium text-neutral-500">Verifying admin permissions...</p>
+        </div>
+      </div>
+    );
+  }
+
   if (!isAuthorized) {
     return (
       <div className="min-h-screen bg-[#FAFAFA] flex items-center justify-center p-6">
         <div className="max-w-md w-full bg-white border border-black/[0.07] rounded-xl p-8 text-center">
           <h1 className="font-display text-xl font-semibold tracking-tight text-neutral-950">
-            Super Admin Restricted
+            Admin Access Restricted
           </h1>
           <p className="mt-2 text-sm text-neutral-600">
-            Reserved for verified platform administrators.
+            Reserved for verified platform Admins and Moderators.
           </p>
           <button
             type="button"
@@ -1155,6 +1408,11 @@ export const SuperAdminPanel: React.FC<SuperAdminPanelProps> = ({ user, onSignOu
   }
 
   const activeProviderHasNoKeys = (agentStatus?.keyRotation.activeSlots || 0) === 0;
+  const legacyAdminsWithoutInvite = adminsList.filter(
+    (adm) =>
+      !isBootstrapAdminEmail(adm.email) &&
+      !roleInvites.some((inv) => inv.email.toLowerCase() === (adm.email || '').toLowerCase())
+  );
 
   return (
     <div className="min-h-screen bg-[#FAFAFA] text-neutral-900">
@@ -1175,8 +1433,17 @@ export const SuperAdminPanel: React.FC<SuperAdminPanelProps> = ({ user, onSignOu
           </a>
           <span className="text-neutral-300">/</span>
           <h1 className="font-display font-semibold text-neutral-950 truncate">
-            Super Admin
+            {isAdminUser ? 'Super Admin' : 'Moderation Console'}
           </h1>
+          <span
+            className={`hidden sm:inline-flex items-center px-2 py-0.5 rounded-full text-[10px] font-medium ${
+              isAdminUser
+                ? 'bg-blue-50 text-blue-700 border border-blue-200/80'
+                : 'bg-neutral-100 text-neutral-700 border border-black/[0.08]'
+            }`}
+          >
+            {isAdminUser ? 'Admin · Full Power' : 'Moderator'}
+          </span>
         </div>
 
         <div className="flex items-center gap-2 shrink-0">
@@ -1238,7 +1505,11 @@ export const SuperAdminPanel: React.FC<SuperAdminPanelProps> = ({ user, onSignOu
         ) : (
           <>
             {/* Compact Symmetrical KPI Strip */}
-            <div className="saas-grid-frame rounded-xl overflow-hidden grid grid-cols-2 lg:grid-cols-4 gap-px">
+            <div
+              className={`saas-grid-frame rounded-xl overflow-hidden grid grid-cols-2 ${
+                isAdminUser ? 'lg:grid-cols-4' : 'lg:grid-cols-2'
+              } gap-px`}
+            >
               <div className="bg-white p-4 sm:p-5">
                 <p className="text-xs font-medium text-neutral-500">Users / Companies</p>
                 <p className="mt-1 font-mono text-2xl font-semibold text-neutral-950 tabular-nums">
@@ -1248,41 +1519,49 @@ export const SuperAdminPanel: React.FC<SuperAdminPanelProps> = ({ user, onSignOu
                   {userCounts.active} active · {userCounts.suspended} suspended · {userCounts.pending_review} pending
                 </p>
               </div>
-              <div className="bg-white p-4 sm:p-5">
-                <p className="text-xs font-medium text-neutral-500">Unified AI Key Pool</p>
-                <p
-                  className={`mt-1 font-mono text-2xl font-semibold tabular-nums ${
-                    activeProviderHasNoKeys ? 'text-amber-700' : 'text-emerald-700'
-                  }`}
-                >
-                  {agentStatus?.keyRotation.activeSlots || 0} / {agentStatus?.keyRotation.totalConfiguredSlots || 0}
-                </p>
-                <p className="mt-1 text-[11px] font-mono text-neutral-400 truncate">
-                  {agentStatus?.keyRotation.rotationScope === 'unified'
-                    ? 'All Providers Rotating'
-                    : agentStatus?.keyRotation.provider.toUpperCase()}{' '}
-                  · {agentStatus?.keyRotation.strategy.replace('_', ' ')}
-                </p>
-              </div>
-              <div className="bg-white p-4 sm:p-5">
-                <p className="text-xs font-medium text-neutral-500">Active AI Agents</p>
-                <p className="mt-1 font-mono text-2xl font-semibold text-neutral-950 tabular-nums">
-                  {(agentStatus?.agentConfigs || []).filter((a) => a.enabled).length} / {(agentStatus?.agentConfigs || []).length}
-                </p>
-                <p className="mt-1 text-[11px] font-mono text-neutral-400 tabular-nums">
-                  {(agentStatus?.agentConfigs || []).reduce((sum, a) => sum + (a.calls || 0), 0)} AI calls
-                </p>
-              </div>
+              {isAdminUser && (
+                <div className="bg-white p-4 sm:p-5">
+                  <p className="text-xs font-medium text-neutral-500">Unified AI Key Pool</p>
+                  <p
+                    className={`mt-1 font-mono text-2xl font-semibold tabular-nums ${
+                      activeProviderHasNoKeys ? 'text-amber-700' : 'text-emerald-700'
+                    }`}
+                  >
+                    {agentStatus?.keyRotation.activeSlots || 0} / {agentStatus?.keyRotation.totalConfiguredSlots || 0}
+                  </p>
+                  <p className="mt-1 text-[11px] font-mono text-neutral-400 truncate">
+                    {agentStatus?.keyRotation.rotationScope === 'unified'
+                      ? 'All Providers Rotating'
+                      : agentStatus?.keyRotation.provider.toUpperCase()}{' '}
+                    · {agentStatus?.keyRotation.strategy.replace('_', ' ')}
+                  </p>
+                </div>
+              )}
+              {isAdminUser && (
+                <div className="bg-white p-4 sm:p-5">
+                  <p className="text-xs font-medium text-neutral-500">Active AI Agents</p>
+                  <p className="mt-1 font-mono text-2xl font-semibold text-neutral-950 tabular-nums">
+                    {(agentStatus?.agentConfigs || []).filter((a) => a.enabled).length} / {(agentStatus?.agentConfigs || []).length}
+                  </p>
+                  <p className="mt-1 text-[11px] font-mono text-neutral-400 tabular-nums">
+                    {(agentStatus?.agentConfigs || []).reduce((sum, a) => sum + (a.calls || 0), 0)} AI calls
+                  </p>
+                </div>
+              )}
               <div className="bg-white p-4 sm:p-5">
                 <p className="text-xs font-medium text-neutral-500">Jobs / Archived</p>
                 <p className="mt-1 font-mono text-2xl font-semibold text-neutral-950 tabular-nums">
                   {allJobs.length} / {allHistories.length}
                 </p>
                 <p className="mt-1 text-[11px] font-mono text-neutral-400 tabular-nums">
-                  {allJobs.filter((j) => isJobPipelineActive(j.status)).length} active ·{' '}
-                  {agentStatus?.smtpConfigured
-                    ? `Mail ${agentStatus.emailProvider || 'SMTP'}`
-                    : 'Mail Free/Web'}
+                  {allJobs.filter((j) => isJobPipelineActive(j.status)).length} active
+                  {isAdminUser
+                    ? ` · ${
+                        agentStatus?.smtpConfigured
+                          ? `Mail ${agentStatus.emailProvider || 'SMTP'}`
+                          : 'Mail Free/Web'
+                      }`
+                    : ''}
                 </p>
               </div>
             </div>
@@ -1290,12 +1569,18 @@ export const SuperAdminPanel: React.FC<SuperAdminPanelProps> = ({ user, onSignOu
             {/* Clean Segmented Navigation Tabs */}
             <div className="flex items-center gap-1 p-1 bg-neutral-200/60 rounded-xl w-fit overflow-x-auto max-w-full">
               {(
-                [
-                  ['users', `Users (${usersList.length})`],
-                  ['keys', 'API Keys & Provider'],
-                  ['agents', `AI Agents (${agentStatus?.agentConfigs.length || 6})`],
-                  ['platform', 'Jobs, Archive & Policies'],
-                ] as const
+                isAdminUser
+                  ? ([
+                      ['users', `Users & Approvals (${usersList.length})`],
+                      ['roles', `Admins & Moderators (${roleInvites.length + legacyAdminsWithoutInvite.length + 1})`],
+                      ['keys', 'API Keys & Provider'],
+                      ['agents', `AI Agents (${agentStatus?.agentConfigs.length || 6})`],
+                      ['platform', 'Jobs, Archive & Policies'],
+                    ] as const)
+                  : ([
+                      ['users', `Users & Approvals (${usersList.length})`],
+                      ['platform', 'Jobs & Archives'],
+                    ] as const)
               ).map(([tabKey, label]) => (
                 <button
                   key={tabKey}
@@ -1315,6 +1600,20 @@ export const SuperAdminPanel: React.FC<SuperAdminPanelProps> = ({ user, onSignOu
             {/* TAB 1: USERS & APPROVALS */}
             {activeTab === 'users' && (
               <div className="bg-white border border-black/[0.07] rounded-xl overflow-hidden">
+                {userCounts.pending_review > 0 && (
+                  <div className="px-6 py-3 bg-amber-50/80 border-b border-amber-200/70 flex flex-wrap items-center justify-between gap-3 text-xs">
+                    <span className="font-medium text-amber-900">
+                      {userCounts.pending_review} new company account(s) waiting for Admin preview & approval.
+                    </span>
+                    <button
+                      type="button"
+                      onClick={() => setUserFilter('pending_review')}
+                      className="px-3 py-1 rounded-md bg-amber-900 text-white font-medium hover:bg-amber-950 transition-colors"
+                    >
+                      Review Pending
+                    </button>
+                  </div>
+                )}
                 <div className="px-6 py-4 border-b border-black/[0.06] flex flex-col md:flex-row md:items-center justify-between gap-3">
                   <div className="relative flex-1 max-w-sm">
                     <Search className="w-3.5 h-3.5 text-neutral-400 absolute left-3 top-1/2 -translate-y-1/2" />
@@ -1362,7 +1661,9 @@ export const SuperAdminPanel: React.FC<SuperAdminPanelProps> = ({ user, onSignOu
                     const isSelf =
                       u.uid === user.uid ||
                       (u.email || '').toLowerCase() === (user.email || '').toLowerCase();
-                    const isAdminAccount = userIsAdmin(u);
+                    const userStaffBadge = getUserStaffBadge(u);
+                    const isAdminAccount = userStaffBadge === 'admin' || isBootstrapAdminEmail(u.email);
+                    const canModifyTarget = !isSelf && (isAdminUser || !isAdminAccount);
                     const isSuspended = u.status === 'suspended';
                     const needsApproval = vStatus === 'pending_review' || isSuspended;
                     const rowBusy = busyUserUid === u.uid;
@@ -1404,15 +1705,19 @@ export const SuperAdminPanel: React.FC<SuperAdminPanelProps> = ({ user, onSignOu
                                 : vStatus === 'website_verified'
                                   ? 'Approved'
                                   : vStatus === 'pending_review'
-                                    ? 'Pending Review'
+                                    ? 'Pending Approval'
                                     : 'Verified'}
                             </span>
-                            {isAdminAccount && (
+                            {userStaffBadge && (
                               <>
                                 <span className="text-neutral-300">·</span>
-                                <span className="inline-flex items-center gap-1 text-[11px] font-medium text-blue-700">
+                                <span
+                                  className={`inline-flex items-center gap-1 text-[11px] font-medium ${
+                                    userStaffBadge === 'admin' ? 'text-blue-700' : 'text-neutral-700'
+                                  }`}
+                                >
                                   <Shield className="w-3 h-3" />
-                                  <span>Admin</span>
+                                  <span>{userStaffBadge === 'admin' ? 'Admin' : 'Moderator'}</span>
                                 </span>
                               </>
                             )}
@@ -1456,11 +1761,13 @@ export const SuperAdminPanel: React.FC<SuperAdminPanelProps> = ({ user, onSignOu
                             }}
                             className="px-2.5 py-1.5 rounded-lg border border-black/[0.08] text-neutral-600 hover:text-neutral-950 hover:bg-neutral-50 transition-colors whitespace-nowrap"
                           >
-                            Details
+                            {vStatus === 'pending_review' ? 'Preview' : 'Details'}
                           </button>
 
                           {isSelf ? (
-                            <span className="text-[11px] font-mono text-neutral-400 pl-1">Owner Account</span>
+                            <span className="text-[11px] font-mono text-neutral-400 pl-1">Your Account</span>
+                          ) : !canModifyTarget ? (
+                            <span className="text-[11px] font-mono text-neutral-400 pl-1">Protected Admin</span>
                           ) : (
                             <>
                               {needsApproval && (
@@ -1495,33 +1802,35 @@ export const SuperAdminPanel: React.FC<SuperAdminPanelProps> = ({ user, onSignOu
                               >
                                 {isSuspended ? 'Activate' : 'Suspend'}
                               </button>
-                              {confirmingDelete ? (
-                                <span className="inline-flex items-center gap-2 pl-1">
+                              {isAdminUser && (
+                                confirmingDelete ? (
+                                  <span className="inline-flex items-center gap-2 pl-1">
+                                    <button
+                                      type="button"
+                                      disabled={rowBusy}
+                                      onClick={() => void handleRemoveUser(u)}
+                                      className="font-medium text-red-600 hover:text-red-800 whitespace-nowrap"
+                                    >
+                                      Confirm Remove
+                                    </button>
+                                    <button
+                                      type="button"
+                                      onClick={() => setConfirmRemoveUid(null)}
+                                      className="font-medium text-neutral-400 hover:text-neutral-700 whitespace-nowrap"
+                                    >
+                                      Cancel
+                                    </button>
+                                  </span>
+                                ) : (
                                   <button
                                     type="button"
                                     disabled={rowBusy}
-                                    onClick={() => void handleRemoveUser(u)}
-                                    className="font-medium text-red-600 hover:text-red-800 whitespace-nowrap"
+                                    onClick={() => setConfirmRemoveUid(u.uid)}
+                                    className="px-2.5 py-1.5 rounded-lg text-neutral-400 hover:text-red-600 transition-colors whitespace-nowrap"
                                   >
-                                    Confirm Remove
+                                    Remove
                                   </button>
-                                  <button
-                                    type="button"
-                                    onClick={() => setConfirmRemoveUid(null)}
-                                    className="font-medium text-neutral-400 hover:text-neutral-700 whitespace-nowrap"
-                                  >
-                                    Cancel
-                                  </button>
-                                </span>
-                              ) : (
-                                <button
-                                  type="button"
-                                  disabled={rowBusy}
-                                  onClick={() => setConfirmRemoveUid(u.uid)}
-                                  className="px-2.5 py-1.5 rounded-lg text-neutral-400 hover:text-red-600 transition-colors whitespace-nowrap"
-                                >
-                                  Remove
-                                </button>
+                                )
                               )}
                             </>
                           )}
@@ -1536,8 +1845,276 @@ export const SuperAdminPanel: React.FC<SuperAdminPanelProps> = ({ user, onSignOu
               </div>
             )}
 
-            {/* TAB 2: UNIFIED AI KEY POOL & EMAIL API */}
-            {activeTab === 'keys' && (
+            {/* TAB 1B: MANUAL GMAIL ADMIN & MODERATOR ACCESS CONTROL (ADMIN ONLY) */}
+            {activeTab === 'roles' && isAdminUser && (
+              <div className="grid grid-cols-1 lg:grid-cols-12 gap-6 items-start">
+                <form
+                  onSubmit={handleGrantRoleSubmit}
+                  className="lg:col-span-5 bg-white border border-black/[0.07] rounded-xl p-6 space-y-4"
+                >
+                  <div>
+                    <div className="flex items-center gap-2">
+                      <Shield className="w-4 h-4 text-blue-700" />
+                      <h2 className="font-display text-sm font-semibold text-neutral-950">
+                        Add Admin or Moderator by Gmail
+                      </h2>
+                    </div>
+                    <p className="text-[11px] text-neutral-500 mt-1 leading-relaxed">
+                      Enter any Gmail address to grant Admin (highest power) or Moderator access. Works immediately for existing accounts and activates automatically on first Google sign-in for new accounts.
+                    </p>
+                  </div>
+
+                  <div>
+                    <label className="block text-[11px] font-medium text-neutral-600 mb-1">
+                      Gmail / Google Email Address *
+                    </label>
+                    <input
+                      type="email"
+                      required
+                      value={newStaffEmail}
+                      onChange={(e) => setNewStaffEmail(e.target.value)}
+                      placeholder="teammate@gmail.com"
+                      className="saas-input text-xs"
+                    />
+                  </div>
+
+                  <div>
+                    <label className="block text-[11px] font-medium text-neutral-600 mb-1.5">
+                      Access Role *
+                    </label>
+                    <div className="grid grid-cols-2 gap-2">
+                      <button
+                        type="button"
+                        onClick={() => setNewStaffRole('moderator')}
+                        className={`text-left px-3 py-2.5 rounded-lg border text-xs transition-colors ${
+                          newStaffRole === 'moderator'
+                            ? 'bg-neutral-950 border-neutral-950 text-white'
+                            : 'bg-white border-black/[0.08] text-neutral-700 hover:bg-neutral-50'
+                        }`}
+                      >
+                        <div className="font-semibold">Moderator</div>
+                        <div
+                          className={`text-[10px] mt-0.5 leading-snug ${
+                            newStaffRole === 'moderator' ? 'text-neutral-300' : 'text-neutral-500'
+                          }`}
+                        >
+                          Approve companies & moderate jobs
+                        </div>
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => setNewStaffRole('admin')}
+                        className={`text-left px-3 py-2.5 rounded-lg border text-xs transition-colors ${
+                          newStaffRole === 'admin'
+                            ? 'bg-blue-700 border-blue-700 text-white'
+                            : 'bg-white border-black/[0.08] text-neutral-700 hover:bg-neutral-50'
+                        }`}
+                      >
+                        <div className="font-semibold">Admin (Full Power)</div>
+                        <div
+                          className={`text-[10px] mt-0.5 leading-snug ${
+                            newStaffRole === 'admin' ? 'text-blue-100' : 'text-neutral-500'
+                          }`}
+                        >
+                          Manage team, API keys, agents & delete
+                        </div>
+                      </button>
+                    </div>
+                  </div>
+
+                  <button
+                    type="submit"
+                    disabled={savingStaffRole}
+                    className="w-full inline-flex items-center justify-center gap-1.5 py-2.5 px-4 text-xs font-medium text-white bg-neutral-950 rounded-lg hover:bg-neutral-800 disabled:opacity-50 transition-colors"
+                  >
+                    {savingStaffRole ? (
+                      <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                    ) : (
+                      <Plus className="w-3.5 h-3.5" />
+                    )}
+                    <span>{savingStaffRole ? 'Granting Access...' : 'Grant Access'}</span>
+                  </button>
+                </form>
+
+                <div className="lg:col-span-7 bg-white border border-black/[0.07] rounded-xl overflow-hidden">
+                  <div className="px-6 py-4 border-b border-black/[0.06] flex items-center justify-between">
+                    <div>
+                      <h2 className="font-display text-sm font-semibold text-neutral-950">
+                        Admin & Moderator Directory
+                      </h2>
+                      <p className="text-[11px] text-neutral-500 mt-0.5">
+                        Admins hold highest platform authority. Moderators cannot alter roles, API keys, AI agents, or Admin accounts.
+                      </p>
+                    </div>
+                    <span className="font-mono text-xs text-neutral-400 tabular-nums">
+                      {roleInvites.length + legacyAdminsWithoutInvite.length + 1}
+                    </span>
+                  </div>
+
+                  <div className="divide-y divide-black/[0.05] text-xs">
+                    {/* Immutable Primary Owner */}
+                    <div className="px-6 py-3.5 flex items-center justify-between gap-4 bg-blue-50/30">
+                      <div className="min-w-0">
+                        <div className="flex flex-wrap items-center gap-2">
+                          <span className="font-medium text-neutral-950 truncate">
+                            {SUPER_ADMIN_EMAIL}
+                          </span>
+                          <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[10px] font-medium bg-blue-50 text-blue-700 border border-blue-200/80">
+                            <Shield className="w-2.5 h-2.5" />
+                            <span>Primary Owner · Admin</span>
+                          </span>
+                        </div>
+                        <p className="text-[11px] text-neutral-500 mt-0.5">
+                          Highest power · Protected from demotion or removal
+                        </p>
+                      </div>
+                    </div>
+
+                    {roleInvites.map((inv) => {
+                      const rowBusy = busyStaffKey === inv.id;
+                      const isSelf = inv.email.toLowerCase() === (user.email || '').toLowerCase();
+                      const nextRole: StaffRole = inv.role === 'admin' ? 'moderator' : 'admin';
+                      const claimed = Boolean(
+                        inv.claimedUid ||
+                          adminsList.some(
+                            (a) => (a.email || '').toLowerCase() === inv.email.toLowerCase()
+                          )
+                      );
+
+                      return (
+                        <div
+                          key={inv.id}
+                          className="px-6 py-3.5 flex flex-col sm:flex-row sm:items-center justify-between gap-3 hover:bg-neutral-50/70"
+                        >
+                          <div className="min-w-0">
+                            <div className="flex flex-wrap items-center gap-2">
+                              <span className="font-medium text-neutral-950 truncate">
+                                {inv.email}
+                              </span>
+                              <span
+                                className={`inline-flex items-center px-2 py-0.5 rounded-full text-[10px] font-medium border ${
+                                  inv.role === 'admin'
+                                    ? 'bg-blue-50 text-blue-700 border-blue-200/80'
+                                    : 'bg-neutral-100 text-neutral-700 border-black/[0.08]'
+                                }`}
+                              >
+                                {inv.role === 'admin' ? 'Admin' : 'Moderator'}
+                              </span>
+                              <span
+                                className={`text-[11px] font-medium ${
+                                  claimed ? 'text-emerald-700' : 'text-amber-700'
+                                }`}
+                              >
+                                {claimed ? 'Active' : 'Pending Sign-In'}
+                              </span>
+                            </div>
+                            <p className="text-[11px] text-neutral-400 mt-0.5 truncate">
+                              Added by {inv.grantedByEmail}
+                            </p>
+                          </div>
+
+                          {!isSelf && (
+                            <div className="flex items-center gap-2 shrink-0">
+                              <button
+                                type="button"
+                                disabled={rowBusy}
+                                onClick={() =>
+                                  void handleSwitchStaffRole(inv.email, nextRole, inv.id)
+                                }
+                                className="px-2.5 py-1.5 rounded-lg border border-black/[0.08] text-neutral-700 hover:bg-neutral-50 disabled:opacity-50 transition-colors whitespace-nowrap"
+                              >
+                                {inv.role === 'admin' ? 'Set Moderator' : 'Make Admin'}
+                              </button>
+                              <button
+                                type="button"
+                                disabled={rowBusy}
+                                onClick={() =>
+                                  void handleRevokeStaffAccess({
+                                    email: inv.email,
+                                    inviteId: inv.id,
+                                    uid: inv.claimedUid,
+                                    key: inv.id,
+                                  })
+                                }
+                                className="px-2.5 py-1.5 rounded-lg text-red-600 hover:bg-red-50 disabled:opacity-50 transition-colors whitespace-nowrap"
+                              >
+                                Revoke
+                              </button>
+                            </div>
+                          )}
+                        </div>
+                      );
+                    })}
+
+                    {legacyAdminsWithoutInvite.map((adm) => {
+                      const rowBusy = busyStaffKey === adm.uid;
+                      const admRole: StaffRole = adm.role === 'moderator' ? 'moderator' : 'admin';
+                      const nextRole: StaffRole = admRole === 'admin' ? 'moderator' : 'admin';
+                      const isSelf = adm.uid === user.uid;
+
+                      return (
+                        <div
+                          key={adm.uid}
+                          className="px-6 py-3.5 flex flex-col sm:flex-row sm:items-center justify-between gap-3 hover:bg-neutral-50/70"
+                        >
+                          <div className="min-w-0">
+                            <div className="flex flex-wrap items-center gap-2">
+                              <span className="font-medium text-neutral-950 truncate">
+                                {adm.email}
+                              </span>
+                              <span
+                                className={`inline-flex items-center px-2 py-0.5 rounded-full text-[10px] font-medium border ${
+                                  admRole === 'admin'
+                                    ? 'bg-blue-50 text-blue-700 border-blue-200/80'
+                                    : 'bg-neutral-100 text-neutral-700 border-black/[0.08]'
+                                }`}
+                              >
+                                {admRole === 'admin' ? 'Admin' : 'Moderator'}
+                              </span>
+                            </div>
+                            <p className="text-[11px] text-neutral-400 mt-0.5 font-mono truncate">
+                              UID: {adm.uid}
+                            </p>
+                          </div>
+
+                          {!isSelf && (
+                            <div className="flex items-center gap-2 shrink-0">
+                              <button
+                                type="button"
+                                disabled={rowBusy}
+                                onClick={() =>
+                                  void handleSwitchStaffRole(adm.email, nextRole, adm.uid)
+                                }
+                                className="px-2.5 py-1.5 rounded-lg border border-black/[0.08] text-neutral-700 hover:bg-neutral-50 disabled:opacity-50 transition-colors whitespace-nowrap"
+                              >
+                                {admRole === 'admin' ? 'Set Moderator' : 'Make Admin'}
+                              </button>
+                              <button
+                                type="button"
+                                disabled={rowBusy}
+                                onClick={() =>
+                                  void handleRevokeStaffAccess({
+                                    email: adm.email,
+                                    uid: adm.uid,
+                                    key: adm.uid,
+                                  })
+                                }
+                                className="px-2.5 py-1.5 rounded-lg text-red-600 hover:bg-red-50 disabled:opacity-50 transition-colors whitespace-nowrap"
+                              >
+                                Revoke
+                              </button>
+                            </div>
+                          )}
+                        </div>
+                      );
+                    })}
+                  </div>
+                </div>
+              </div>
+            )}
+
+            {/* TAB 2: UNIFIED AI KEY POOL & EMAIL API (ADMIN ONLY) */}
+            {activeTab === 'keys' && isAdminUser && (
               <div className="space-y-6">
                 {activeProviderHasNoKeys && (
                   <div className="rounded-xl border border-amber-200 bg-amber-50/80 px-5 py-3 text-xs text-amber-900 flex flex-wrap items-center justify-between gap-3">
@@ -2252,8 +2829,8 @@ export const SuperAdminPanel: React.FC<SuperAdminPanelProps> = ({ user, onSignOu
               </div>
             )}
 
-            {/* TAB 3: AI AGENTS MODIFICATION */}
-            {activeTab === 'agents' && (
+            {/* TAB 3: AI AGENTS MODIFICATION (ADMIN ONLY) */}
+            {activeTab === 'agents' && isAdminUser && (
               <div className="bg-white border border-black/[0.07] rounded-xl overflow-hidden divide-y divide-black/[0.06]">
                 {(agentStatus?.agentConfigs || []).map((agent) => {
                   const isEditing = editingAgentId === agent.id && agentDraft !== null;
@@ -2556,25 +3133,27 @@ export const SuperAdminPanel: React.FC<SuperAdminPanelProps> = ({ user, onSignOu
                                   {job.status === 'published' ? 'Unpublish' : 'Publish'}
                                 </button>
                               )}
-                              {job.status !== 'purged' ? (
-                                <button
-                                  type="button"
-                                  disabled={busy}
-                                  onClick={() => void handleAdminPurgeJob(job)}
-                                  className="inline-flex items-center gap-1 font-medium text-neutral-500 hover:text-red-600 disabled:opacity-50"
-                                >
-                                  <Trash2 className="w-3.5 h-3.5" />
-                                  <span>Force Purge</span>
-                                </button>
-                              ) : (
-                                <button
-                                  type="button"
-                                  disabled={busy}
-                                  onClick={() => void handleAdminDeleteJob(job)}
-                                  className="font-medium text-neutral-400 hover:text-red-600 disabled:opacity-50"
-                                >
-                                  Delete
-                                </button>
+                              {isAdminUser && (
+                                job.status !== 'purged' ? (
+                                  <button
+                                    type="button"
+                                    disabled={busy}
+                                    onClick={() => void handleAdminPurgeJob(job)}
+                                    className="inline-flex items-center gap-1 font-medium text-neutral-500 hover:text-red-600 disabled:opacity-50"
+                                  >
+                                    <Trash2 className="w-3.5 h-3.5" />
+                                    <span>Force Purge</span>
+                                  </button>
+                                ) : (
+                                  <button
+                                    type="button"
+                                    disabled={busy}
+                                    onClick={() => void handleAdminDeleteJob(job)}
+                                    className="font-medium text-neutral-400 hover:text-red-600 disabled:opacity-50"
+                                  >
+                                    Delete
+                                  </button>
+                                )
                               )}
                             </div>
                           </div>
@@ -2622,13 +3201,15 @@ export const SuperAdminPanel: React.FC<SuperAdminPanelProps> = ({ user, onSignOu
                                 </span>
                               </p>
                             </div>
-                            <button
-                              type="button"
-                              onClick={() => void handleDeleteHistory(h)}
-                              className="text-neutral-400 hover:text-red-600 transition-colors shrink-0 self-start sm:self-center"
-                            >
-                              Remove
-                            </button>
+                            {isAdminUser && (
+                              <button
+                                type="button"
+                                onClick={() => void handleDeleteHistory(h)}
+                                className="text-neutral-400 hover:text-red-600 transition-colors shrink-0 self-start sm:self-center"
+                              >
+                                Remove
+                              </button>
+                            )}
                           </div>
                         ))}
                       </div>
@@ -2636,122 +3217,124 @@ export const SuperAdminPanel: React.FC<SuperAdminPanelProps> = ({ user, onSignOu
                   </div>
                 </div>
 
-                <div className="lg:col-span-5 space-y-6">
-                  <form
-                    onSubmit={handleSaveGlobalSettings}
-                    className="bg-white border border-black/[0.07] rounded-xl p-6 space-y-4"
-                  >
-                    <h2 className="font-display text-sm font-semibold text-neutral-950">
-                      Platform Policies
-                    </h2>
-
-                    <div className="grid grid-cols-2 gap-3">
-                      <div>
-                        <label className="block text-xs font-medium text-neutral-600 mb-1.5">
-                          Auto-Purge (Hours)
-                        </label>
-                        <input
-                          type="number"
-                          min={1}
-                          max={168}
-                          value={settings.retentionHours}
-                          onChange={(e) =>
-                            setSettings({ ...settings, retentionHours: Number(e.target.value) || 24 })
-                          }
-                          className="saas-input font-mono tabular-nums"
-                        />
-                      </div>
-                      <div>
-                        <label className="block text-xs font-medium text-neutral-600 mb-1.5">
-                          Max CVs / Job
-                        </label>
-                        <input
-                          type="number"
-                          min={5}
-                          max={500}
-                          value={settings.maxAppsPerJob}
-                          onChange={(e) =>
-                            setSettings({ ...settings, maxAppsPerJob: Number(e.target.value) || 100 })
-                          }
-                          className="saas-input font-mono tabular-nums"
-                        />
-                      </div>
-                    </div>
-
-                    <label className="flex items-center gap-2.5 text-xs text-neutral-700 cursor-pointer pt-1">
-                      <input
-                        type="checkbox"
-                        checked={settings.allowPublicSignups}
-                        onChange={(e) =>
-                          setSettings({ ...settings, allowPublicSignups: e.target.checked })
-                        }
-                        className="rounded border-neutral-300 text-neutral-900 focus:ring-neutral-900"
-                      />
-                      <span>Allow new company onboarding via Google Sign-In</span>
-                    </label>
-
-                    <button
-                      type="submit"
-                      disabled={savingSettings}
-                      className="w-full py-2 px-4 text-xs font-medium text-white bg-neutral-950 rounded-lg hover:bg-neutral-800 disabled:opacity-50 transition-colors"
+                {isAdminUser && (
+                  <div className="lg:col-span-5 space-y-6">
+                    <form
+                      onSubmit={handleSaveGlobalSettings}
+                      className="bg-white border border-black/[0.07] rounded-xl p-6 space-y-4"
                     >
-                      {savingSettings ? 'Saving...' : 'Save Policies'}
-                    </button>
-                  </form>
-
-                  {/* Email & SMTP Status */}
-                  <div className="bg-white border border-black/[0.07] rounded-xl p-6 space-y-2">
-                    <div className="flex items-center justify-between">
                       <h2 className="font-display text-sm font-semibold text-neutral-950">
-                        Email Delivery Engine
+                        Platform Policies
                       </h2>
-                      <span
-                        className={`text-xs font-medium ${
-                          agentStatus?.smtpConfigured ? 'text-emerald-700' : 'text-blue-700'
-                        }`}
+
+                      <div className="grid grid-cols-2 gap-3">
+                        <div>
+                          <label className="block text-xs font-medium text-neutral-600 mb-1.5">
+                            Auto-Purge (Hours)
+                          </label>
+                          <input
+                            type="number"
+                            min={1}
+                            max={168}
+                            value={settings.retentionHours}
+                            onChange={(e) =>
+                              setSettings({ ...settings, retentionHours: Number(e.target.value) || 24 })
+                            }
+                            className="saas-input font-mono tabular-nums"
+                          />
+                        </div>
+                        <div>
+                          <label className="block text-xs font-medium text-neutral-600 mb-1.5">
+                            Max CVs / Job
+                          </label>
+                          <input
+                            type="number"
+                            min={5}
+                            max={500}
+                            value={settings.maxAppsPerJob}
+                            onChange={(e) =>
+                              setSettings({ ...settings, maxAppsPerJob: Number(e.target.value) || 100 })
+                            }
+                            className="saas-input font-mono tabular-nums"
+                          />
+                        </div>
+                      </div>
+
+                      <label className="flex items-center gap-2.5 text-xs text-neutral-700 cursor-pointer pt-1">
+                        <input
+                          type="checkbox"
+                          checked={settings.allowPublicSignups}
+                          onChange={(e) =>
+                            setSettings({ ...settings, allowPublicSignups: e.target.checked })
+                          }
+                          className="rounded border-neutral-300 text-neutral-900 focus:ring-neutral-900"
+                        />
+                        <span>Allow new company onboarding via Google Sign-In</span>
+                      </label>
+
+                      <button
+                        type="submit"
+                        disabled={savingSettings}
+                        className="w-full py-2 px-4 text-xs font-medium text-white bg-neutral-950 rounded-lg hover:bg-neutral-800 disabled:opacity-50 transition-colors"
                       >
-                        {agentStatus?.smtpConfigured ? 'Auto-Send Active' : 'Free Browser Mode'}
-                      </span>
-                    </div>
-                    <p className="text-xs text-neutral-500">
-                      {agentStatus?.emailProviderLabel
-                        ? `Active driver: ${agentStatus.emailProviderLabel}${agentStatus.smtpHost ? ` (${agentStatus.smtpHost})` : ''}.`
-                        : 'Python email_agent.py ready (Brevo / Resend / Python smtplib) with free 1-click Gmail Web & .eml dispatch in Mailer.'}
-                    </p>
-                    <button
-                      type="button"
-                      onClick={() => setActiveTab('keys')}
-                      className="text-xs font-medium text-neutral-900 underline hover:text-blue-700"
-                    >
-                      Configure Email API in API Keys tab →
-                    </button>
-                  </div>
+                        {savingSettings ? 'Saving...' : 'Save Policies'}
+                      </button>
+                    </form>
 
-                  {/* Python Workers */}
-                  <div className="bg-white border border-black/[0.07] rounded-xl overflow-hidden">
-                    <div className="px-6 py-4 border-b border-black/[0.06] flex items-center justify-between">
-                      <h2 className="font-display text-sm font-semibold text-neutral-950">
-                        Python Workers
-                      </h2>
-                      <span className="font-mono text-xs text-neutral-500">
-                        {agentStatus?.pythonRuntime || 'Python 3.11'}
-                      </span>
+                    {/* Email & SMTP Status */}
+                    <div className="bg-white border border-black/[0.07] rounded-xl p-6 space-y-2">
+                      <div className="flex items-center justify-between">
+                        <h2 className="font-display text-sm font-semibold text-neutral-950">
+                          Email Delivery Engine
+                        </h2>
+                        <span
+                          className={`text-xs font-medium ${
+                            agentStatus?.smtpConfigured ? 'text-emerald-700' : 'text-blue-700'
+                          }`}
+                        >
+                          {agentStatus?.smtpConfigured ? 'Auto-Send Active' : 'Free Browser Mode'}
+                        </span>
+                      </div>
+                      <p className="text-xs text-neutral-500">
+                        {agentStatus?.emailProviderLabel
+                          ? `Active driver: ${agentStatus.emailProviderLabel}${agentStatus.smtpHost ? ` (${agentStatus.smtpHost})` : ''}.`
+                          : 'Python email_agent.py ready (Brevo / Resend / Python smtplib) with free 1-click Gmail Web & .eml dispatch in Mailer.'}
+                      </p>
+                      <button
+                        type="button"
+                        onClick={() => setActiveTab('keys')}
+                        className="text-xs font-medium text-neutral-900 underline hover:text-blue-700"
+                      >
+                        Configure Email API in API Keys tab →
+                      </button>
                     </div>
-                    <div className="divide-y divide-black/[0.05] text-xs px-6">
-                      {(agentStatus?.agents || []).map((name) => {
-                        const stats = agentStatus?.agentTelemetry?.[name];
-                        return (
-                          <div key={name} className="py-3 flex items-center justify-between gap-4">
-                            <span className="font-mono text-neutral-800">{name}.py</span>
-                            <span className="font-mono text-neutral-500 tabular-nums">
-                              {stats?.calls || 0} calls
-                            </span>
-                          </div>
-                        );
-                      })}
+
+                    {/* Python Workers */}
+                    <div className="bg-white border border-black/[0.07] rounded-xl overflow-hidden">
+                      <div className="px-6 py-4 border-b border-black/[0.06] flex items-center justify-between">
+                        <h2 className="font-display text-sm font-semibold text-neutral-950">
+                          Python Workers
+                        </h2>
+                        <span className="font-mono text-xs text-neutral-500">
+                          {agentStatus?.pythonRuntime || 'Python 3.11'}
+                        </span>
+                      </div>
+                      <div className="divide-y divide-black/[0.05] text-xs px-6">
+                        {(agentStatus?.agents || []).map((name) => {
+                          const stats = agentStatus?.agentTelemetry?.[name];
+                          return (
+                            <div key={name} className="py-3 flex items-center justify-between gap-4">
+                              <span className="font-mono text-neutral-800">{name}.py</span>
+                              <span className="font-mono text-neutral-500 tabular-nums">
+                                {stats?.calls || 0} calls
+                              </span>
+                            </div>
+                          );
+                        })}
+                      </div>
                     </div>
                   </div>
-                </div>
+                )}
               </div>
             )}
           </>
@@ -2769,7 +3352,7 @@ export const SuperAdminPanel: React.FC<SuperAdminPanelProps> = ({ user, onSignOu
             <div className="px-6 py-4 border-b border-black/[0.06] flex items-start justify-between gap-4">
               <div className="min-w-0">
                 <p className="text-xs font-medium text-neutral-400">
-                  Company Account
+                  Company Preview
                 </p>
                 <h3 className="font-display text-base font-semibold text-neutral-950 truncate mt-0.5">
                   {inspectedUser.companyName || 'Unnamed Company'}
@@ -2787,6 +3370,46 @@ export const SuperAdminPanel: React.FC<SuperAdminPanelProps> = ({ user, onSignOu
             </div>
 
             <div className="flex-1 overflow-y-auto p-6 space-y-5 text-xs">
+              {(isAdminUser || (!userIsAdmin(inspectedUser) && inspectedUser.uid !== user.uid)) &&
+                inspectedUser.uid !== user.uid && (
+                  <div className="rounded-xl border border-black/[0.08] bg-neutral-50 p-3.5 flex flex-wrap items-center gap-2">
+                    {(inspectedUser.verificationStatus === 'pending_review' ||
+                      inspectedUser.status === 'suspended') && (
+                      <button
+                        type="button"
+                        disabled={busyUserUid === inspectedUser.uid}
+                        onClick={() => void handleApproveUser(inspectedUser)}
+                        className="flex-1 px-3 py-2 rounded-lg bg-emerald-700 text-white font-medium hover:bg-emerald-800 disabled:opacity-50 transition-colors"
+                      >
+                        Approve & Activate Account
+                      </button>
+                    )}
+                    {inspectedUser.status === 'active' &&
+                      inspectedUser.verificationStatus !== 'pending_review' && (
+                        <button
+                          type="button"
+                          disabled={busyUserUid === inspectedUser.uid}
+                          onClick={() => void handleFlagPendingUser(inspectedUser)}
+                          className="px-3 py-2 rounded-lg border border-black/[0.08] bg-white text-neutral-700 hover:bg-neutral-100 disabled:opacity-50 transition-colors"
+                        >
+                          Mark Pending
+                        </button>
+                      )}
+                    <button
+                      type="button"
+                      disabled={busyUserUid === inspectedUser.uid}
+                      onClick={() => void handleToggleUserStatus(inspectedUser)}
+                      className={`px-3 py-2 rounded-lg font-medium border transition-colors disabled:opacity-50 ${
+                        inspectedUser.status === 'suspended'
+                          ? 'border-emerald-200 bg-emerald-50 text-emerald-800 hover:bg-emerald-100'
+                          : 'border-red-200 bg-red-50 text-red-700 hover:bg-red-100'
+                      }`}
+                    >
+                      {inspectedUser.status === 'suspended' ? 'Activate' : 'Suspend'}
+                    </button>
+                  </div>
+                )}
+
               <div className="grid grid-cols-2 gap-3 bg-[#FAFAFA] border border-black/[0.06] rounded-xl p-4">
                 <div>
                   <p className="text-neutral-400">Account Status</p>
@@ -2801,7 +3424,11 @@ export const SuperAdminPanel: React.FC<SuperAdminPanelProps> = ({ user, onSignOu
                 <div>
                   <p className="text-neutral-400">Verification</p>
                   <p className="font-medium text-neutral-900 mt-0.5">
-                    {inspectedUser.verificationStatus || 'Verified'}
+                    {inspectedUser.verificationStatus === 'pending_review'
+                      ? 'Pending Approval'
+                      : inspectedUser.verificationStatus === 'website_verified'
+                        ? 'Approved'
+                        : inspectedUser.verificationStatus || 'Verified'}
                   </p>
                 </div>
                 <div>
@@ -2818,25 +3445,27 @@ export const SuperAdminPanel: React.FC<SuperAdminPanelProps> = ({ user, onSignOu
                 </div>
               </div>
 
-              <div className="space-y-2">
-                <label className="block font-medium text-neutral-600">Company Name</label>
-                <div className="flex gap-2">
-                  <input
-                    type="text"
-                    value={editCompanyName}
-                    onChange={(e) => setEditCompanyName(e.target.value)}
-                    className="saas-input text-xs"
-                  />
-                  <button
-                    type="button"
-                    disabled={busyUserUid === inspectedUser.uid}
-                    onClick={() => void handleSaveInspectedCompanyName()}
-                    className="px-3.5 py-2 rounded-lg bg-neutral-950 text-white font-medium hover:bg-neutral-800 disabled:opacity-50 shrink-0"
-                  >
-                    Save
-                  </button>
+              {isAdminUser && (
+                <div className="space-y-2">
+                  <label className="block font-medium text-neutral-600">Company Name</label>
+                  <div className="flex gap-2">
+                    <input
+                      type="text"
+                      value={editCompanyName}
+                      onChange={(e) => setEditCompanyName(e.target.value)}
+                      className="saas-input text-xs"
+                    />
+                    <button
+                      type="button"
+                      disabled={busyUserUid === inspectedUser.uid}
+                      onClick={() => void handleSaveInspectedCompanyName()}
+                      className="px-3.5 py-2 rounded-lg bg-neutral-950 text-white font-medium hover:bg-neutral-800 disabled:opacity-50 shrink-0"
+                    >
+                      Save
+                    </button>
+                  </div>
                 </div>
-              </div>
+              )}
 
               <div className="space-y-2.5 pt-2 border-t border-black/[0.06]">
                 <div className="flex justify-between gap-4">

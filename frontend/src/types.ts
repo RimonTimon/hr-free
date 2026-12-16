@@ -2,6 +2,8 @@ import type { Timestamp } from 'firebase/firestore';
 
 export type LanguageCode = 'en' | 'bn';
 
+export type StaffRole = 'admin' | 'moderator';
+
 export interface UserProfile {
   uid: string;
   displayName: string;
@@ -15,8 +17,29 @@ export interface UserProfile {
   linkedInUrl?: string;
   verificationStatus?: 'domain_verified' | 'website_verified' | 'pending_review';
   onboardingCompleted?: boolean;
-  role: 'company' | 'super_admin';
+  role: 'company' | 'moderator' | 'super_admin';
   status: 'active' | 'suspended';
+  createdAt: Timestamp;
+  updatedAt: Timestamp;
+}
+
+export interface AdminMemberRecord {
+  uid: string;
+  email: string;
+  role?: StaffRole;
+  grantedBy?: string;
+  grantedByEmail?: string;
+  inviteId?: string;
+  grantedAt: Timestamp;
+}
+
+export interface RoleInviteRecord {
+  id: string;
+  email: string;
+  role: StaffRole;
+  grantedByUid: string;
+  grantedByEmail: string;
+  claimedUid?: string;
   createdAt: Timestamp;
   updatedAt: Timestamp;
 }

@@ -17,7 +17,7 @@
         "linkedInUrl": { "type": "string", "maxLength": 240 },
         "verificationStatus": { "type": "string", "enum": ["domain_verified", "website_verified", "pending_review"] },
         "onboardingCompleted": { "type": "boolean" },
-        "role": { "type": "string", "enum": ["company", "super_admin"] },
+        "role": { "type": "string", "enum": ["company", "moderator", "super_admin"] },
         "status": { "type": "string", "enum": ["active", "suspended"] },
         "createdAt": { "type": "string", "format": "date-time" },
         "updatedAt": { "type": "string", "format": "date-time" }
@@ -26,14 +26,33 @@
     },
     "Admin": {
       "title": "Admin",
-      "description": "Super Admin role lookup document",
+      "description": "Delegated Admin or Moderator role lookup document keyed by Firebase UID",
       "type": "object",
       "properties": {
         "uid": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
         "email": { "type": "string", "format": "email", "maxLength": 140 },
+        "role": { "type": "string", "enum": ["admin", "moderator"] },
+        "grantedBy": { "type": "string", "maxLength": 128 },
+        "grantedByEmail": { "type": "string", "format": "email", "maxLength": 140 },
+        "inviteId": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
         "grantedAt": { "type": "string", "format": "date-time" }
       },
       "required": ["uid", "email", "grantedAt"]
+    },
+    "RoleInvite": {
+      "title": "RoleInvite",
+      "description": "Email-based manual Admin or Moderator access invitation keyed by SHA-256 hash of lowercase email",
+      "type": "object",
+      "properties": {
+        "email": { "type": "string", "format": "email", "maxLength": 140 },
+        "role": { "type": "string", "enum": ["admin", "moderator"] },
+        "grantedByUid": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "grantedByEmail": { "type": "string", "format": "email", "maxLength": 140 },
+        "claimedUid": { "type": "string", "maxLength": 128 },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["email", "role", "grantedByUid", "grantedByEmail", "createdAt", "updatedAt"]
     },
     "Job": {
       "title": "Job",
@@ -236,7 +255,11 @@
     },
     "/admins/{userId}": {
       "schema": { "$ref": "#/entities/Admin" },
-      "description": "Trusted Super Admin registry"
+      "description": "Trusted Admin and Moderator registry"
+    },
+    "/role_invites/{inviteId}": {
+      "schema": { "$ref": "#/entities/RoleInvite" },
+      "description": "Manual email-based Admin and Moderator access invitations"
     },
     "/jobs/{jobId}": {
       "schema": { "$ref": "#/entities/Job" },

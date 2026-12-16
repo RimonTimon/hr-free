@@ -43,7 +43,7 @@ import {
   ArrowRight,
   CheckCircle2,
 } from 'lucide-react';
-import { db, generateSafeId } from '../lib/firebase';
+import { db, generateSafeId, isUserEmailEffectivelyVerified } from '../lib/firebase';
 import {
   apiEvaluateInterview,
   apiGenerateInterview,
@@ -82,12 +82,14 @@ import {
   type JobPost,
   type LanguageCode,
   type MockInterviewSession,
+  type StaffRole,
   type UserProfile,
 } from '../types';
 
 interface CompanyDashboardProps {
   user: User;
   profile: UserProfile | null;
+  staffRole?: StaffRole | null;
   onProfileUpdate: (profile: UserProfile) => void;
   onSignOut: () => Promise<void>;
   onNavigate: (path: string) => void;
@@ -194,6 +196,7 @@ function formatEmailStatusMeta(res: EmailDispatchItemResult): { label: string; c
 export const CompanyDashboard: React.FC<CompanyDashboardProps> = ({
   user,
   profile,
+  staffRole,
   onProfileUpdate,
   onSignOut,
   onNavigate,
@@ -310,7 +313,8 @@ export const CompanyDashboard: React.FC<CompanyDashboardProps> = ({
   const [platformMaxAppsPerJob, setPlatformMaxAppsPerJob] = useState(100);
 
   const isSuperAdmin =
-    Boolean(user.emailVerified) && isBootstrapAdminEmail(user.email);
+    isUserEmailEffectivelyVerified(user) &&
+    (Boolean(staffRole) || isBootstrapAdminEmail(user.email));
   const isPendingReview = !isSuperAdmin && profile?.verificationStatus === 'pending_review';
 
   useEffect(() => {

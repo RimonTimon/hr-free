@@ -93,7 +93,7 @@ export const CompanyOnboardingPage: React.FC<CompanyOnboardingPageProps> = ({
     existingProfile?.recruiterRole || 'HR / Talent Acquisition'
   );
   const [linkedInUrl, setLinkedInUrl] = useState(existingProfile?.linkedInUrl || '');
-  const [confirmedAuthentic, setConfirmedAuthentic] = useState(false);
+  const [confirmedAuthentic, setConfirmedAuthentic] = useState(Boolean(existingProfile));
 
   // Invisible honeypot field against automated bots
   const [websiteConfirm, setWebsiteConfirm] = useState('');
@@ -280,10 +280,10 @@ export const CompanyOnboardingPage: React.FC<CompanyOnboardingPageProps> = ({
         <div className="w-full max-w-2xl grid grid-cols-1 gap-6">
           <div>
             <h1 className="font-display text-2xl sm:text-3xl font-bold tracking-tight text-neutral-950">
-              Company Setup
+              {existingProfile ? 'Update Company Profile' : 'Company Setup'}
             </h1>
             <p className="mt-1 text-sm text-neutral-500">
-              Verify your organization to start publishing roles.
+              Submit your organization details for quick admin preview and workspace activation.
             </p>
           </div>
 
@@ -323,13 +323,12 @@ export const CompanyOnboardingPage: React.FC<CompanyOnboardingPageProps> = ({
 
               <div>
                 <label className="block text-xs font-medium text-neutral-700 mb-1.5">
-                  Official Company Website *
+                  Company Website (Optional)
                 </label>
                 <div className="relative">
                   <Globe className="w-3.5 h-3.5 text-neutral-400 absolute left-3 top-1/2 -translate-y-1/2" />
                   <input
                     type="text"
-                    required
                     maxLength={200}
                     value={companyWebsite}
                     onChange={(e) => setCompanyWebsite(e.target.value)}
@@ -452,7 +451,7 @@ export const CompanyOnboardingPage: React.FC<CompanyOnboardingPageProps> = ({
             <div className="pt-2 flex flex-col sm:flex-row sm:items-center justify-between gap-4">
               <div className="flex items-center gap-1.5 text-[11px] text-neutral-500">
                 <ShieldCheck className="w-3.5 h-3.5 text-neutral-400 shrink-0" />
-                <span>Verified workspaces unlock job publishing immediately.</span>
+                <span>Admin reviews your profile and activates your workspace.</span>
               </div>
 
               <button
@@ -461,7 +460,13 @@ export const CompanyOnboardingPage: React.FC<CompanyOnboardingPageProps> = ({
                 className="inline-flex items-center justify-center gap-2 px-5 py-2.5 text-xs font-medium text-white bg-neutral-950 rounded-lg hover:bg-neutral-800 disabled:opacity-50 transition-colors whitespace-nowrap shrink-0"
               >
                 {submitting && <Loader2 className="w-3.5 h-3.5 animate-spin" />}
-                <span>{submitting ? 'Verifying...' : 'Verify & Continue'}</span>
+                <span>
+                  {submitting
+                    ? 'Submitting...'
+                    : existingProfile
+                      ? 'Save & Submit for Approval'
+                      : 'Submit for Approval'}
+                </span>
               </button>
             </div>
           </form>

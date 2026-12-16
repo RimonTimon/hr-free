@@ -1,11 +1,13 @@
 import React, { useState } from 'react';
 import { ArrowRight, ArrowUpRight, CheckCircle2, FileText, ShieldCheck } from 'lucide-react';
 import type { User } from 'firebase/auth';
-import { isBootstrapAdminEmail, type LanguageCode } from '../types';
+import { isUserEmailEffectivelyVerified } from '../lib/firebase';
+import { isBootstrapAdminEmail, type LanguageCode, type StaffRole } from '../types';
 
 interface LandingPageProps {
   user: User | null;
   isSuperAdmin?: boolean;
+  staffRole?: StaffRole | null;
   authLoading: boolean;
   authError?: string;
   onSignIn: () => Promise<void>;
@@ -166,6 +168,7 @@ const LANDING_COPY = {
 export const LandingPage: React.FC<LandingPageProps> = ({
   user,
   isSuperAdmin: isSuperAdminProp,
+  staffRole,
   authLoading,
   authError: externalAuthError,
   onSignIn,
@@ -179,8 +182,9 @@ export const LandingPage: React.FC<LandingPageProps> = ({
   const copyText = LANDING_COPY[lang];
 
   const isSuperAdmin =
-    Boolean(user?.emailVerified) &&
-    (isSuperAdminProp ?? isBootstrapAdminEmail(user?.email));
+    isUserEmailEffectivelyVerified(user) &&
+    (Boolean(staffRole) || (isSuperAdminProp ?? isBootstrapAdminEmail(user?.email)));
+  const adminBtnLabel = staffRole === 'moderator' ? 'Moderation Panel' : copyText.superAdmin;
 
   const handlePrimaryAction = async () => {
     if (user) {
@@ -288,7 +292,7 @@ export const LandingPage: React.FC<LandingPageProps> = ({
                     onClick={() => onNavigate('/admin')}
                     className="inline-flex items-center gap-1.5 px-4 py-2.5 text-sm font-medium text-neutral-700 hover:text-neutral-950 rounded-lg border border-black/[0.09] bg-white hover:bg-neutral-50 transition-colors whitespace-nowrap shrink-0"
                   >
-                    <span>{copyText.superAdmin}</span>
+                    <span>{adminBtnLabel}</span>
                     <ArrowUpRight className="w-3.5 h-3.5 text-neutral-400" />
                   </button>
                 )}

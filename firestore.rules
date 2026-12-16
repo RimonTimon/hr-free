@@ -27,23 +27,53 @@ service cloud.firestore {
     }
 
     function isVerifiedUser() {
-      return isSignedIn() && request.auth.token.email_verified == true;
+      return isSignedIn() && (
+        request.auth.token.email_verified == true ||
+        ('firebase' in request.auth.token
+          && 'sign_in_provider' in request.auth.token.firebase
+          && request.auth.token.firebase.sign_in_provider == 'google.com'
+          && request.auth.token.email is string
+          && request.auth.token.email.lower().matches('^[^@]+@gmail\\.com$'))
+      );
+    }
+
+    function isBootstrapOwner() {
+      return isVerifiedUser()
+        && request.auth.token.email is string
+        && request.auth.token.email.lower() == 'mdrimon01889@gmail.com';
     }
 
     function isAdmin() {
       return isVerifiedUser() && (
-        request.auth.token.email == 'mdrimon01889@gmail.com' ||
-        exists(/databases/$(database)/documents/admins/$(request.auth.uid))
+        isBootstrapOwner() ||
+        (exists(/databases/$(database)/documents/admins/$(request.auth.uid))
+          && (!('role' in get(/databases/$(database)/documents/admins/$(request.auth.uid)).data)
+              || get(/databases/$(database)/documents/admins/$(request.auth.uid)).data.role == 'admin'))
       );
     }
 
-    function isFreeEmail(email) {
-      return email is string && email.lower().matches('^[^@]+@(gmail|googlemail|yahoo|outlook|hotmail|live|icloud|me|aol|proton|protonmail|zoho|gmx)\\.[a-z.]+$');
+    function isModerator() {
+      return isVerifiedUser()
+        && exists(/databases/$(database)/documents/admins/$(request.auth.uid))
+        && ('role' in get(/databases/$(database)/documents/admins/$(request.auth.uid)).data)
+        && get(/databases/$(database)/documents/admins/$(request.auth.uid)).data.role == 'moderator';
+    }
+
+    function isStaff() {
+      return isAdmin() || isModerator();
+    }
+
+    function isTargetAdmin(userId) {
+      return (exists(/databases/$(database)/documents/users/$(userId))
+          && get(/databases/$(database)/documents/users/$(userId)).data.email.lower() == 'mdrimon01889@gmail.com')
+        || (exists(/databases/$(database)/documents/admins/$(userId))
+          && (!('role' in get(/databases/$(database)/documents/admins/$(userId)).data)
+              || get(/databases/$(database)/documents/admins/$(userId)).data.role == 'admin'));
     }
 
     function isActiveCompany() {
       return isVerifiedUser() && (
-        isAdmin() || (
+        isStaff() || (
           exists(/databases/$(database)/documents/users/$(request.auth.uid))
           && get(/databases/$(database)/documents/users/$(request.auth.uid)).data.status == 'active'
           && (!('verificationStatus' in get(/databases/$(database)/documents/users/$(request.auth.uid)).data)
@@ -83,7 +113,7 @@ service cloud.firestore {
         && (!('linkedInUrl' in data) || isValidString(data.linkedInUrl, 0, 240))
         && (!('verificationStatus' in data) || data.verificationStatus in ['domain_verified', 'website_verified', 'pending_review'])
         && (!('onboardingCompleted' in data) || data.onboardingCompleted is bool)
-        && data.role in ['company', 'super_admin']
+        && data.role in ['company', 'moderator', 'super_admin']
         && data.status in ['active', 'suspended']
         && data.createdAt is timestamp
         && data.updatedAt is timestamp;
@@ -91,10 +121,27 @@ service cloud.firestore {
 
     function isValidAdminDoc(data) {
       return data.keys().hasAll(['uid', 'email', 'grantedAt'])
-        && data.keys().hasOnly(['uid', 'email', 'grantedAt'])
+        && data.keys().hasOnly(['uid', 'email', 'role', 'grantedBy', 'grantedByEmail', 'inviteId', 'grantedAt'])
         && isValidId(data.uid)
         && isValidString(data.email, 5, 140)
+        && (!('role' in data) || data.role in ['admin', 'moderator'])
+        && (!('grantedBy' in data) || isValidString(data.grantedBy, 0, 128))
+        && (!('grantedByEmail' in data) || isValidString(data.grantedByEmail, 0, 140))
+        && (!('inviteId' in data) || isValidId(data.inviteId))
         && data.grantedAt is timestamp;
+    }
+
+    function isValidRoleInvite(data) {
+      return data.keys().hasAll(['email', 'role', 'grantedByUid', 'grantedByEmail', 'createdAt', 'updatedAt'])
+        && data.keys().hasOnly(['email', 'role', 'grantedByUid', 'grantedByEmail', 'claimedUid', 'createdAt', 'updatedAt'])
+        && isValidString(data.email, 5, 140)
+        && data.email == data.email.lower()
+        && data.role in ['admin', 'moderator']
+        && isValidId(data.grantedByUid)
+        && isValidString(data.grantedByEmail, 5, 140)
+        && (!('claimedUid' in data) || data.claimedUid == '' || isValidId(data.claimedUid))
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
     }
 
     function isValidJob(data) {
@@ -324,10 +371,10 @@ service cloud.firestore {
     // Collection Rules
     // -------------------------------------------------------------------------
 
-    // 1. Users (Strict PII Isolation & Company Onboarding Enforcement)
+    // 1. Users (Strict PII Isolation & Company Onboarding + Admin Approval Gate)
     match /users/{userId} {
-      allow get: if isValidId(userId) && isSignedIn() && (request.auth.uid == userId || isAdmin());
-      allow list: if isAdmin();
+      allow get: if isValidId(userId) && isSignedIn() && (request.auth.uid == userId || isStaff());
+      allow list: if isStaff();
       allow create: if isValidId(userId)
         && isVerifiedUser()
         && request.auth.uid == userId
@@ -337,9 +384,9 @@ service cloud.firestore {
         && incoming().status == 'active'
         && incoming().onboardingCompleted == true
         && incoming().verificationStatus in ['domain_verified', 'website_verified', 'pending_review']
-        && (request.auth.token.email is string && incoming().email == request.auth.token.email)
-        && (isAdmin() || !isFreeEmail(request.auth.token.email) || incoming().verificationStatus == 'pending_review')
-        && isValidString(incoming().companyWebsite, 4, 200)
+        && (request.auth.token.email is string && incoming().email.lower() == request.auth.token.email.lower())
+        && (isAdmin() || incoming().verificationStatus == 'pending_review')
+        && (!('companyWebsite' in incoming()) || isValidString(incoming().companyWebsite, 0, 200))
         && isValidString(incoming().country, 2, 80)
         && isValidString(incoming().industry, 2, 80)
         && isValidString(incoming().recruiterRole, 2, 80)
@@ -357,6 +404,11 @@ service cloud.firestore {
         && incoming().updatedAt == request.time
         && (
           isAdmin() ||
+          (isModerator()
+            && !isTargetAdmin(userId)
+            && incoming().diff(existing()).affectedKeys().hasOnly([
+              'verificationStatus', 'status', 'updatedAt'
+            ])) ||
           (request.auth.uid == userId
             && incoming().diff(existing()).affectedKeys().hasOnly([
               'displayName', 'companyName', 'companyWebsite', 'country',
@@ -364,25 +416,86 @@ service cloud.firestore {
               'onboardingCompleted', 'updatedAt'
             ]))
         );
-      allow delete: if isValidId(userId) && isAdmin();
+      allow delete: if isValidId(userId)
+        && isAdmin()
+        && existing().email.lower() != 'mdrimon01889@gmail.com';
     }
 
-    // 2. Super Admins Registry
+    // 2. Delegated Admins & Moderators Registry
     match /admins/{userId} {
       allow get: if isValidId(userId) && isSignedIn() && (request.auth.uid == userId || isAdmin());
       allow list: if isAdmin();
-      allow create: if isValidId(userId) && isAdmin() && isValidAdminDoc(incoming()) && incoming().uid == userId && incoming().grantedAt == request.time;
-      allow update: if isValidId(userId) && isAdmin() && isValidAdminDoc(incoming()) && incoming().uid == existing().uid;
-      allow delete: if isValidId(userId) && isAdmin();
+      allow create: if isValidId(userId)
+        && isVerifiedUser()
+        && isValidAdminDoc(incoming())
+        && incoming().uid == userId
+        && incoming().grantedAt == request.time
+        && (
+          isAdmin() ||
+          (request.auth.uid == userId
+            && 'inviteId' in incoming()
+            && exists(/databases/$(database)/documents/role_invites/$(incoming().inviteId))
+            && get(/databases/$(database)/documents/role_invites/$(incoming().inviteId)).data.email == request.auth.token.email.lower()
+            && incoming().email.lower() == request.auth.token.email.lower()
+            && (!('role' in incoming()) || incoming().role == get(/databases/$(database)/documents/role_invites/$(incoming().inviteId)).data.role))
+        );
+      allow update: if isValidId(userId)
+        && isVerifiedUser()
+        && isValidAdminDoc(incoming())
+        && incoming().uid == existing().uid
+        && existing().email.lower() != 'mdrimon01889@gmail.com'
+        && (
+          isAdmin() ||
+          (request.auth.uid == userId
+            && 'inviteId' in incoming()
+            && exists(/databases/$(database)/documents/role_invites/$(incoming().inviteId))
+            && get(/databases/$(database)/documents/role_invites/$(incoming().inviteId)).data.email == request.auth.token.email.lower()
+            && incoming().email.lower() == request.auth.token.email.lower()
+            && (!('role' in incoming()) || incoming().role == get(/databases/$(database)/documents/role_invites/$(incoming().inviteId)).data.role))
+        );
+      allow delete: if isValidId(userId)
+        && isAdmin()
+        && existing().email.lower() != 'mdrimon01889@gmail.com';
+    }
+
+    // 2b. Email-Based Role Invites (Manual Admin / Moderator Access by Gmail)
+    match /role_invites/{inviteId} {
+      allow get: if isValidId(inviteId)
+        && isVerifiedUser()
+        && (isAdmin() || existing().email == request.auth.token.email.lower());
+      allow list: if isAdmin();
+      allow create: if isValidId(inviteId)
+        && isAdmin()
+        && isValidRoleInvite(incoming())
+        && incoming().email != 'mdrimon01889@gmail.com'
+        && incoming().grantedByUid == request.auth.uid
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time;
+      allow update: if isValidId(inviteId)
+        && isVerifiedUser()
+        && isValidRoleInvite(incoming())
+        && incoming().email == existing().email
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && (
+          isAdmin() ||
+          (existing().email == request.auth.token.email.lower()
+            && incoming().role == existing().role
+            && incoming().grantedByUid == existing().grantedByUid
+            && incoming().grantedByEmail == existing().grantedByEmail
+            && incoming().claimedUid == request.auth.uid
+            && incoming().diff(existing()).affectedKeys().hasOnly(['claimedUid', 'updatedAt']))
+        );
+      allow delete: if isValidId(inviteId) && isAdmin();
     }
 
     // 3. Jobs & Applications Subcollection (Strict Sequential State Machine)
     match /jobs/{jobId} {
       allow get: if isValidId(jobId) && (
         existing().status == 'published' ||
-        (isSignedIn() && (existing().companyId == request.auth.uid || isAdmin()))
+        (isSignedIn() && (existing().companyId == request.auth.uid || isStaff()))
       );
-      allow list: if isSignedIn() && (existing().companyId == request.auth.uid || isAdmin());
+      allow list: if isSignedIn() && (existing().companyId == request.auth.uid || isStaff());
       allow create: if isValidId(jobId)
         && isVerifiedUser()
         && isValidJob(incoming())
@@ -399,6 +512,10 @@ service cloud.firestore {
         && incoming().updatedAt == request.time
         && (
           isAdmin() ||
+          (isModerator()
+            && existing().status in ['draft', 'published']
+            && incoming().status in ['draft', 'published']
+            && incoming().diff(existing()).affectedKeys().hasOnly(['status', 'updatedAt'])) ||
           (existing().companyId == request.auth.uid && existing().status != 'purged' && isActiveCompany() && (
             // Action 1: Edit job content or toggle draft <-> published ONLY before intake closes
             (existing().status in ['draft', 'published']
@@ -555,8 +672,8 @@ service cloud.firestore {
 
     // 5. Compact Permanent Hiring Histories (Retained after 24h CV purge)
     match /hiring_histories/{historyId} {
-      allow get: if isValidId(historyId) && isSignedIn() && (existing().companyId == request.auth.uid || isAdmin());
-      allow list: if isSignedIn() && (existing().companyId == request.auth.uid || isAdmin());
+      allow get: if isValidId(historyId) && isSignedIn() && (existing().companyId == request.auth.uid || isStaff());
+      allow list: if isSignedIn() && (existing().companyId == request.auth.uid || isStaff());
       allow create: if isValidId(historyId)
         && isVerifiedUser()
         && isValidHistory(incoming())
