@@ -81,7 +81,7 @@ interface SuperAdminPanelProps {
 }
 
 type AdminTab = 'users' | 'roles' | 'keys' | 'agents' | 'platform';
-type LlmPlatformChoice = 'gemini' | 'groq' | 'openrouter' | 'custom';
+type LlmPlatformChoice = 'groq' | 'openrouter';
 
 interface FreeModelRecommendation2026 {
   id: string;
@@ -102,7 +102,7 @@ const LLM_PLATFORMS_2026: Array<{
     id: 'groq',
     provider: 'groq',
     name: 'Groq Cloud',
-    freeTier: 'Free LPU · 10 RPM / 100 RPD',
+    freeTier: 'Free LPU · Fast Inference',
     keyHint: 'gsk_...',
     defaultBaseUrl: '',
     models: [
@@ -113,24 +113,10 @@ const LLM_PLATFORMS_2026: Array<{
     ],
   },
   {
-    id: 'gemini',
-    provider: 'gemini',
-    name: 'Google Gemini',
-    freeTier: 'AI Studio Free · No Card Needed',
-    keyHint: 'AIza...',
-    defaultBaseUrl: '',
-    models: [
-      { id: 'gemini-3.8-flash', tag: 'Best 2026 Free', note: 'Balanced speed, PDF & JSON accuracy' },
-      { id: 'gemini-4-hydrogen', tag: 'Fastest Free', note: 'Lightweight 2026 free text tier' },
-      { id: 'gemini-3.1-flash-lite', tag: 'High Quota', note: '1M ctx · High-volume CV extraction' },
-      { id: 'gemini-2.5-flash', tag: 'Compatible', note: 'Auto-routes cleanly on older keys' },
-    ],
-  },
-  {
     id: 'openrouter',
     provider: 'openai_compatible',
-    name: 'OpenRouter Free',
-    freeTier: '50–1,000 Free Req/Day',
+    name: 'OpenRouter LLM',
+    freeTier: 'Free Router · 50–1,000 Req/Day',
     keyHint: 'sk-or-...',
     defaultBaseUrl: 'https://openrouter.ai/api/v1',
     models: [
@@ -140,27 +126,6 @@ const LLM_PLATFORMS_2026: Array<{
       { id: 'nvidia/nemotron-3.5-super-vl:free', tag: 'Free Vision', note: 'Supports scanned CVs & documents' },
     ],
   },
-  {
-    id: 'custom',
-    provider: 'openai_compatible',
-    name: 'Cerebras / Mistral / Custom',
-    freeTier: '1M Tokens/Day (Cerebras) or Custom',
-    keyHint: 'csk-... / sk-...',
-    defaultBaseUrl: 'https://api.cerebras.ai/v1',
-    models: [
-      { id: 'gpt-oss-120b', tag: 'Cerebras Free', note: 'Up to 1M free tokens/day' },
-      { id: 'qwen-3-32b', tag: 'Cerebras Fast', note: '2,000+ tok/s fast open model' },
-      { id: 'mistral-small-latest', tag: 'Mistral Free', note: 'Mistral API free experiment tier' },
-      { id: 'gpt-4o-mini', tag: 'OpenAI', note: 'Standard OpenAI-compatible default' },
-    ],
-  },
-];
-
-const CUSTOM_ENDPOINT_PRESETS = [
-  { label: 'Cerebras (1M/day Free)', url: 'https://api.cerebras.ai/v1', model: 'gpt-oss-120b' },
-  { label: 'Mistral (Free Tier)', url: 'https://api.mistral.ai/v1', model: 'mistral-small-latest' },
-  { label: 'DeepSeek', url: 'https://api.deepseek.com/v1', model: 'deepseek-chat' },
-  { label: 'OpenAI', url: 'https://api.openai.com/v1', model: 'gpt-4o-mini' },
 ];
 
 export const SuperAdminPanel: React.FC<SuperAdminPanelProps> = ({
@@ -200,9 +165,9 @@ export const SuperAdminPanel: React.FC<SuperAdminPanelProps> = ({
     maxAppsPerJob: 100,
     rotationStrategy: 'round_robin',
     allowPublicSignups: true,
-    aiProvider: 'gemini',
-    aiModel: 'gemini-2.5-flash',
-    aiBaseUrl: 'https://api.openai.com/v1',
+    aiProvider: 'groq',
+    aiModel: 'openai/gpt-oss-120b',
+    aiBaseUrl: 'https://openrouter.ai/api/v1',
   });
 
   const [platformChoice, setPlatformChoice] = useState<LlmPlatformChoice>('groq');
@@ -225,6 +190,7 @@ export const SuperAdminPanel: React.FC<SuperAdminPanelProps> = ({
     baseUrl: string;
   } | null>(null);
   const [savingSlotId, setSavingSlotId] = useState<string | null>(null);
+  const [deletingSlotId, setDeletingSlotId] = useState<string | null>(null);
 
   const [emailProviderChoice, setEmailProviderChoice] = useState<EmailProviderChoice>('brevo');
   const [emailApiKeyInput, setEmailApiKeyInput] = useState('');
@@ -323,15 +289,11 @@ export const SuperAdminPanel: React.FC<SuperAdminPanelProps> = ({
 
       setAgentStatus(statusData);
       if (statusData) {
-        const initialProvider = statusData.keyRotation.provider;
+        const initialProvider: AIProvider =
+          statusData.keyRotation.provider === 'openai_compatible' ? 'openai_compatible' : 'groq';
         setNewKeyProvider(initialProvider);
-        setPlatformChoice(
-          initialProvider === 'gemini'
-            ? 'gemini'
-            : initialProvider === 'groq'
-              ? 'groq'
-              : 'openrouter'
-        );
+        setPlatformChoice(initialProvider === 'openai_compatible' ? 'openrouter' : 'groq');
+        setNewKeyBaseUrl(initialProvider === 'openai_compatible' ? 'https://openrouter.ai/api/v1' : '');
         setModelManuallyEdited(false);
         setNewKeyModel(getDefaultModelForProvider(initialProvider, statusData));
         if (!statusData.smtpConfigured) {
@@ -391,17 +353,24 @@ export const SuperAdminPanel: React.FC<SuperAdminPanelProps> = ({
           .sort((a, b) => (b.createdAt?.toMillis?.() || 0) - (a.createdAt?.toMillis?.() || 0))
       );
 
-      let resolvedProvider = statusData?.keyRotation.provider || 'gemini';
-      let resolvedModel = statusData?.keyRotation.model || 'gemini-2.5-flash';
-      let resolvedBaseUrl = statusData?.keyRotation.customBaseUrl || 'https://api.openai.com/v1';
+      let resolvedProvider: AIProvider =
+        statusData?.keyRotation.provider === 'openai_compatible' ? 'openai_compatible' : 'groq';
+      let resolvedModel =
+        statusData?.keyRotation.model ||
+        (resolvedProvider === 'openai_compatible' ? 'openrouter/free' : 'openai/gpt-oss-120b');
+      let resolvedBaseUrl = statusData?.keyRotation.customBaseUrl || 'https://openrouter.ai/api/v1';
       let resolvedStrategy = statusData?.keyRotation.strategy || 'round_robin';
 
       if (settingsSnap.exists()) {
         const s = settingsSnap.data() as SystemSettings;
         resolvedStrategy = s.rotationStrategy || resolvedStrategy;
-        if (s.aiProvider) resolvedProvider = s.aiProvider;
-        if (s.aiModel) resolvedModel = s.aiModel;
-        if (s.aiBaseUrl) resolvedBaseUrl = s.aiBaseUrl;
+        if (s.aiProvider === 'groq' || s.aiProvider === 'openai_compatible') {
+          resolvedProvider = s.aiProvider;
+          if (s.aiModel && isModelCompatibleWithProvider(s.aiModel, resolvedProvider)) {
+            resolvedModel = s.aiModel;
+          }
+        }
+        resolvedBaseUrl = 'https://openrouter.ai/api/v1';
 
         setSettings({
           retentionHours: s.retentionHours,
@@ -545,11 +514,7 @@ export const SuperAdminPanel: React.FC<SuperAdminPanelProps> = ({
     statusOverride?: AdminAgentStatusResponse | null
   ): string => {
     const fallbackDefault =
-      provider === 'groq'
-        ? 'openai/gpt-oss-120b'
-        : provider === 'gemini'
-          ? 'gemini-3.8-flash'
-          : 'openrouter/free';
+      provider === 'openai_compatible' ? 'openrouter/free' : 'openai/gpt-oss-120b';
     const candidate =
       (statusOverride ?? agentStatus)?.keyRotation.providers.find((p) => p.id === provider)
         ?.defaultModel || fallbackDefault;
@@ -630,6 +595,11 @@ export const SuperAdminPanel: React.FC<SuperAdminPanelProps> = ({
     const cleaned = sanitizeKeyInput(raw);
     setNewKeyValue(cleaned);
 
+    if (cleaned.startsWith('AIza') || cleaned.startsWith('csk-')) {
+      setAutoFixedNote('Only Groq (gsk_...) and OpenRouter (sk-or-...) API keys are supported.');
+      return;
+    }
+
     let detectedChoice: LlmPlatformChoice | null = null;
     let detectedProvider: AIProvider | null = null;
     let detectedBaseUrl = newKeyBaseUrl;
@@ -640,28 +610,11 @@ export const SuperAdminPanel: React.FC<SuperAdminPanelProps> = ({
       detectedProvider = 'groq';
       detectedBaseUrl = '';
       detectedModel = 'openai/gpt-oss-120b';
-    } else if (cleaned.startsWith('AIza')) {
-      detectedChoice = 'gemini';
-      detectedProvider = 'gemini';
-      detectedBaseUrl = '';
-      detectedModel = 'gemini-3.8-flash';
     } else if (cleaned.startsWith('sk-or-')) {
       detectedChoice = 'openrouter';
       detectedProvider = 'openai_compatible';
       detectedBaseUrl = 'https://openrouter.ai/api/v1';
       detectedModel = 'openrouter/free';
-    } else if (cleaned.startsWith('csk-')) {
-      detectedChoice = 'custom';
-      detectedProvider = 'openai_compatible';
-      detectedBaseUrl = 'https://api.cerebras.ai/v1';
-      detectedModel = 'gpt-oss-120b';
-    } else if (cleaned.startsWith('sk-')) {
-      detectedProvider = 'openai_compatible';
-      if (platformChoice === 'gemini' || platformChoice === 'groq') {
-        detectedChoice = 'custom';
-        detectedBaseUrl = 'https://api.openai.com/v1';
-        detectedModel = 'gpt-4o-mini';
-      }
     }
 
     if (detectedChoice && detectedProvider) {
@@ -885,6 +838,7 @@ export const SuperAdminPanel: React.FC<SuperAdminPanelProps> = ({
   };
 
   const handleDeleteRuntimeKey = async (slotId: string) => {
+    setDeletingSlotId(slotId);
     try {
       const res = await apiDeleteRuntimeApiKey(slotId);
       setAgentStatus((prev) =>
@@ -900,12 +854,14 @@ export const SuperAdminPanel: React.FC<SuperAdminPanelProps> = ({
         setEditingSlotId(null);
         setEditSlotDraft(null);
       }
-      setNotice({ type: 'info', text: 'Removed API key from pool & Firebase.' });
+      setNotice({ type: 'info', text: 'Deleted API key from rotation pool & Firebase.' });
     } catch (err) {
       setNotice({
         type: 'error',
         text: err instanceof Error ? err.message : 'Unable to remove API key.',
       });
+    } finally {
+      setDeletingSlotId(null);
     }
   };
 
@@ -2352,13 +2308,13 @@ export const SuperAdminPanel: React.FC<SuperAdminPanelProps> = ({
                       <div className="flex items-center gap-2">
                         <KeyRound className="w-4 h-4 text-neutral-700" />
                         <h2 className="font-display text-sm font-semibold text-neutral-950">
-                          Add Free / Custom LLM Key
+                          Add Groq / OpenRouter Key
                         </h2>
                       </div>
                       <span className="text-[11px] font-mono text-neutral-400">2026 Catalog</span>
                     </div>
 
-                    {/* Step 1: Choose LLM Platform */}
+                    {/* Step 1: Choose LLM Platform (Groq & OpenRouter only) */}
                     <div className="space-y-2">
                       <p className="text-[11px] font-medium text-neutral-600">
                         1. Choose LLM Platform
@@ -2390,45 +2346,6 @@ export const SuperAdminPanel: React.FC<SuperAdminPanelProps> = ({
                         })}
                       </div>
                     </div>
-
-                    {/* Optional quick endpoint selector when Custom / Cerebras / Mistral is picked */}
-                    {platformChoice === 'custom' && (
-                      <div className="space-y-2">
-                        <p className="text-[11px] font-medium text-neutral-600">
-                          Quick Provider Endpoint
-                        </p>
-                        <div className="flex flex-wrap gap-1.5">
-                          {CUSTOM_ENDPOINT_PRESETS.map((ep) => {
-                            const selectedEp = newKeyBaseUrl.replace(/\/+$/, '') === ep.url;
-                            return (
-                              <button
-                                key={ep.url}
-                                type="button"
-                                onClick={() => {
-                                  setNewKeyBaseUrl(ep.url);
-                                  setModelManuallyEdited(false);
-                                  setNewKeyModel(ep.model);
-                                }}
-                                className={`px-2.5 py-1 rounded-md text-[11px] font-medium border transition-colors ${
-                                  selectedEp
-                                    ? 'bg-neutral-950 text-white border-neutral-950'
-                                    : 'bg-neutral-50 text-neutral-700 border-black/[0.08] hover:bg-neutral-100'
-                                }`}
-                              >
-                                {ep.label}
-                              </button>
-                            );
-                          })}
-                        </div>
-                        <input
-                          type="url"
-                          value={newKeyBaseUrl}
-                          onChange={(e) => setNewKeyBaseUrl(e.target.value)}
-                          placeholder="https://api.cerebras.ai/v1"
-                          className="saas-input text-xs font-mono"
-                        />
-                      </div>
-                    )}
 
                     {/* Step 2: Best 2026 Free Model Suggestions */}
                     {(() => {
@@ -2679,7 +2596,7 @@ export const SuperAdminPanel: React.FC<SuperAdminPanelProps> = ({
                                 <div key={r.slotId} className="py-1.5 space-y-0.5">
                                   <div className="flex items-center justify-between gap-3">
                                     <span className="truncate">
-                                      {r.provider} · {r.model}
+                                      {r.provider === 'openai_compatible' ? 'OpenRouter' : 'Groq'} · {r.model}
                                     </span>
                                     <span className={r.ok ? 'text-emerald-300 shrink-0' : 'text-red-300 shrink-0'}>
                                       {r.ok ? `OK (${r.latencyMs}ms)` : `ERR: ${r.error || 'Failed'}`}
@@ -2716,7 +2633,7 @@ export const SuperAdminPanel: React.FC<SuperAdminPanelProps> = ({
                               <div className="min-w-0">
                                 <div className="flex flex-wrap items-center gap-2 text-xs">
                                   <span className="font-semibold text-neutral-950 uppercase">
-                                    {slot.provider === 'openai_compatible' ? 'Custom' : slot.provider}
+                                    {slot.provider === 'openai_compatible' ? 'OpenRouter' : 'Groq'}
                                   </span>
                                   <span className="font-mono text-neutral-500">{slot.keyHint}</span>
                                   <span className="text-neutral-300">·</span>
@@ -2777,10 +2694,12 @@ export const SuperAdminPanel: React.FC<SuperAdminPanelProps> = ({
                                 {slot.source === 'admin' && (
                                   <button
                                     type="button"
+                                    disabled={deletingSlotId === slot.slotId}
                                     onClick={() => void handleDeleteRuntimeKey(slot.slotId)}
-                                    className="font-medium text-neutral-400 hover:text-red-600"
+                                    className="inline-flex items-center gap-1 font-medium text-red-500 hover:text-red-700 disabled:opacity-50"
                                   >
-                                    Delete
+                                    <Trash2 className="w-3.5 h-3.5" />
+                                    <span>{deletingSlotId === slot.slotId ? 'Deleting...' : 'Delete'}</span>
                                   </button>
                                 )}
                               </div>
@@ -3245,8 +3164,7 @@ export const SuperAdminPanel: React.FC<SuperAdminPanelProps> = ({
                               >
                                 <option value="">Use Unified Key Pool (Recommended)</option>
                                 <option value="groq">Groq Cloud Only</option>
-                                <option value="gemini">Google Gemini Only</option>
-                                <option value="openai_compatible">OpenAI / Custom Only</option>
+                                <option value="openai_compatible">OpenRouter Only</option>
                               </select>
                             </div>
                             <div>

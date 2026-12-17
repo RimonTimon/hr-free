@@ -121,13 +121,7 @@ export class AgentPausedError extends Error {
 }
 
 const PROVIDER_ENV_KEYS: Record<AIProvider, string[]> = {
-  gemini: [
-    'GEMINI_API_KEY',
-    'GEMINI_API_KEY_2',
-    'GEMINI_API_KEY_3',
-    'GEMINI_API_KEY_4',
-    'GEMINI_API_KEY_5',
-  ],
+  gemini: [],
   groq: [
     'GROQ_API_KEY',
     'GROQ_API_KEY_2',
@@ -136,27 +130,24 @@ const PROVIDER_ENV_KEYS: Record<AIProvider, string[]> = {
     'GROQ_API_KEY_5',
   ],
   openai_compatible: [
+    'OPENROUTER_API_KEY',
+    'OPENROUTER_API_KEY_2',
     'OPENAI_API_KEY',
     'OPENAI_API_KEY_2',
-    'CUSTOM_AI_API_KEY',
   ],
 };
+
+const ACTIVE_ROTATION_PROVIDERS: AIProvider[] = ['groq', 'openai_compatible'];
 
 export const PROVIDER_CATALOG: Record<
   AIProvider,
   { label: string; defaultModel: string; presetModels: string[]; envHint: string }
 > = {
   gemini: {
-    label: 'Google Gemini',
+    label: 'Google Gemini (Disabled)',
     defaultModel: 'gemini-3.8-flash',
-    presetModels: [
-      'gemini-3.8-flash',
-      'gemini-4-hydrogen',
-      'gemini-3.1-flash-lite',
-      'gemini-2.5-flash',
-      'gemini-2.5-flash-lite',
-    ],
-    envHint: 'GEMINI_API_KEY .. GEMINI_API_KEY_5',
+    presetModels: [],
+    envHint: 'Disabled',
   },
   groq: {
     label: 'Groq Cloud (Fast LPU)',
@@ -171,18 +162,17 @@ export const PROVIDER_CATALOG: Record<
     envHint: 'GROQ_API_KEY .. GROQ_API_KEY_5',
   },
   openai_compatible: {
-    label: 'OpenRouter / Cerebras / Custom',
+    label: 'OpenRouter LLM',
     defaultModel: 'openrouter/free',
     presetModels: [
       'openrouter/free',
       'nvidia/nemotron-3-ultra-550b-a55b:free',
       'nvidia/nemotron-3.5-lightning:free',
       'nvidia/nemotron-3.5-super-vl:free',
-      'gpt-oss-120b',
-      'mistral-small-latest',
-      'gpt-4o-mini',
+      'meta-llama/llama-3.3-70b-instruct:free',
+      'qwen/qwen3-coder:free',
     ],
-    envHint: 'OPENAI_API_KEY / CUSTOM_AI_API_KEY + OPENAI_BASE_URL',
+    envHint: 'OPENROUTER_API_KEY / OPENAI_API_KEY (sk-or-...)',
   },
 };
 
@@ -279,7 +269,7 @@ function summarizeSchema(schema: unknown): string {
 }
 
 function isValidProvider(p: unknown): p is AIProvider {
-  return p === 'gemini' || p === 'groq' || p === 'openai_compatible';
+  return p === 'groq' || p === 'openai_compatible';
 }
 
 function isValidAgentId(id: unknown): id is AgentId {
@@ -296,12 +286,26 @@ function normalizePastedApiKey(raw: string): string {
 function isKnownDummyTestKey(slotId: string, apiKey: string): boolean {
   const s = (slotId || '').trim().toLowerCase();
   const k = normalizePastedApiKey(apiKey);
-  if (s === 'groq-t1' || s === 'groq-t2') return true;
-  if (k === 'gsk_test1234567890' || k === 'gsk_test2345678901') return true;
-  if (/^(gsk_test\d+|AIzaSyTest\w*|sk-test\d+|csk-test\d+|sk-or-v1-test\d+)$/i.test(k)) {
+  if (!k || k.length < 10) return true;
+  if (s === 'groq-t1' || s === 'groq-t2' || /(dummy|placeholder|fakekey|samplekey)/i.test(s)) {
     return true;
   }
-  if (/^(my_gemini_api_key|your_api_key|paste_api_key|replace_with_your_key)$/i.test(k)) {
+  if (k === 'gsk_test1234567890' || k === 'gsk_test2345678901') return true;
+  if (
+    /^(gsk_test|gsk_dummy|gsk_fake|gsk_demo|gsk_0+|AIzaSyTest|sk-test|sk-dummy|csk-test|sk-or-v1-test|sk-or-v1-dummy|sk-or-test|sk-or-dummy|dummy[_-]?|test[_-]?key|fake[_-]?key|sample[_-]?key)/i.test(
+      k
+    )
+  ) {
+    return true;
+  }
+  if (
+    /^(my_gemini_api_key|your_api_key|paste_api_key|replace_with_your_key|enter_api_key|your_groq_key|your_openrouter_key)$/i.test(
+      k
+    )
+  ) {
+    return true;
+  }
+  if (/123456789|abcdefghi|xxxxxxxx/i.test(k)) {
     return true;
   }
   return false;
@@ -310,25 +314,21 @@ function isKnownDummyTestKey(slotId: string, apiKey: string): boolean {
 export function detectProviderFromApiKey(apiKey: string): AIProvider | null {
   const clean = normalizePastedApiKey(apiKey);
   if (clean.startsWith('gsk_')) return 'groq';
-  if (clean.startsWith('AIza')) return 'gemini';
-  if (clean.startsWith('sk-or-') || clean.startsWith('csk-') || clean.startsWith('sk-')) {
-    return 'openai_compatible';
-  }
+  if (clean.startsWith('sk-or-')) return 'openai_compatible';
   return null;
 }
 
-function inferDefaultBaseUrl(provider: AIProvider, apiKey: string, explicitBaseUrl?: string): string {
-  const clean = (explicitBaseUrl || '').trim().replace(/\/+$/, '');
+function isOpenRouterCompatibleEntry(apiKey: string, baseUrl?: string): boolean {
+  const cleanKey = normalizePastedApiKey(apiKey);
+  const cleanUrl = (baseUrl || '').trim().toLowerCase();
+  if (cleanKey.startsWith('sk-or-')) return true;
+  if (cleanUrl.includes('openrouter.ai')) return true;
+  return false;
+}
+
+function inferDefaultBaseUrl(provider: AIProvider, _apiKey: string, _explicitBaseUrl?: string): string {
   if (provider === 'openai_compatible') {
-    const cleanKey = normalizePastedApiKey(apiKey);
-    if (cleanKey.startsWith('sk-or-')) {
-      return clean && clean.includes('openrouter.ai') ? clean.slice(0, 240) : 'https://openrouter.ai/api/v1';
-    }
-    if (cleanKey.startsWith('csk-')) {
-      return clean && clean.includes('cerebras.ai') ? clean.slice(0, 240) : 'https://api.cerebras.ai/v1';
-    }
-    if (clean && /^https?:\/\//i.test(clean)) return clean.slice(0, 240);
-    return '';
+    return 'https://openrouter.ai/api/v1';
   }
   return '';
 }
@@ -432,9 +432,9 @@ class MultiProviderAIRouter {
   private agentStats: Partial<Record<AgentId, AgentRuntimeStats>> = {};
   private strategy: RotationStrategy = 'round_robin';
   private rotationScope: RotationScope = 'unified';
-  private provider: AIProvider = 'gemini';
+  private provider: AIProvider = 'groq';
   private model: string = '';
-  private customBaseUrl: string = '';
+  private customBaseUrl: string = 'https://openrouter.ai/api/v1';
   private providerModels: Partial<Record<AIProvider, string>> = {};
   private rrCursor = 0;
 
@@ -463,30 +463,21 @@ class MultiProviderAIRouter {
       this.provider = envProvider;
     } else {
       const groqCount = this.slots.filter((s) => s.provider === 'groq').length;
-      const geminiCount = this.slots.filter((s) => s.provider === 'gemini').length;
-      const openaiCount = this.slots.filter((s) => s.provider === 'openai_compatible').length;
+      const openrouterCount = this.slots.filter((s) => s.provider === 'openai_compatible').length;
       if (groqCount > 0) {
         this.provider = 'groq';
-      } else if (geminiCount > 0) {
-        this.provider = 'gemini';
-      } else if (openaiCount > 0) {
+      } else if (openrouterCount > 0) {
         this.provider = 'openai_compatible';
       } else {
         this.provider = 'groq';
       }
     }
 
-    if (!this.customBaseUrl) {
-      this.customBaseUrl = (
-        process.env.OPENAI_BASE_URL ||
-        process.env.CUSTOM_AI_BASE_URL ||
-        'https://api.openai.com/v1'
-      ).trim();
-    }
+    this.customBaseUrl = 'https://openrouter.ai/api/v1';
 
     const envModel = (
       process.env.AI_MODEL ||
-      (this.provider === 'groq' ? process.env.GROQ_MODEL : process.env.GEMINI_MODEL) ||
+      (this.provider === 'groq' ? process.env.GROQ_MODEL : '') ||
       ''
     ).trim();
     this.model = sanitizeModelForProvider(this.model || envModel, this.provider);
@@ -499,15 +490,22 @@ class MultiProviderAIRouter {
     let healed = false;
 
     if (Array.isArray(saved.customKeys)) {
-      const validCustomKeys = saved.customKeys.filter(
-        (k) =>
-          k &&
-          typeof k.slotId === 'string' &&
-          isValidProvider(k.provider) &&
-          typeof k.apiKey === 'string' &&
-          k.apiKey.trim().length >= 8 &&
-          !isKnownDummyTestKey(k.slotId, k.apiKey)
-      );
+      const validCustomKeys = saved.customKeys.filter((k) => {
+        if (
+          !k ||
+          typeof k.slotId !== 'string' ||
+          !isValidProvider(k.provider) ||
+          typeof k.apiKey !== 'string' ||
+          k.apiKey.trim().length < 10 ||
+          isKnownDummyTestKey(k.slotId, k.apiKey)
+        ) {
+          return false;
+        }
+        if (k.provider === 'openai_compatible' && !isOpenRouterCompatibleEntry(k.apiKey, k.baseUrl)) {
+          return false;
+        }
+        return true;
+      });
       if (validCustomKeys.length < saved.customKeys.length) {
         healed = true;
       }
@@ -520,10 +518,13 @@ class MultiProviderAIRouter {
         return {
           slotId: k.slotId.trim().slice(0, 96),
           provider: k.provider,
-          label: (k.label || `${k.provider.toUpperCase()} Key`).trim().slice(0, 48),
-          apiKey: k.apiKey.trim(),
+          label:
+            k.provider === 'openai_compatible'
+              ? (k.label || 'OpenRouter Key').trim().slice(0, 48)
+              : (k.label || 'GROQ Key').trim().slice(0, 48),
+          apiKey: normalizePastedApiKey(k.apiKey),
           model: safeModel,
-          baseUrl: typeof k.baseUrl === 'string' ? k.baseUrl.trim().slice(0, 240) : '',
+          baseUrl: k.provider === 'openai_compatible' ? 'https://openrouter.ai/api/v1' : '',
         };
       });
     }
@@ -537,7 +538,11 @@ class MultiProviderAIRouter {
       for (const [id, ov] of Object.entries(saved.agentOverrides)) {
         if (!isValidAgentId(id) || !ov || typeof ov !== 'object') continue;
         const nextOv: AgentOverrideStored = { ...ov };
-        if (nextOv.providerOverride && nextOv.modelOverride) {
+        if (nextOv.providerOverride && !isValidProvider(nextOv.providerOverride)) {
+          nextOv.providerOverride = '';
+          nextOv.modelOverride = '';
+          healed = true;
+        } else if (nextOv.providerOverride && nextOv.modelOverride) {
           const safeOv = sanitizeModelForProvider(nextOv.modelOverride, nextOv.providerOverride);
           if (safeOv !== nextOv.modelOverride) {
             nextOv.modelOverride = safeOv;
@@ -550,7 +555,7 @@ class MultiProviderAIRouter {
     }
     if (saved.providerModels && typeof saved.providerModels === 'object') {
       const nextPM: Partial<Record<AIProvider, string>> = {};
-      (['gemini', 'groq', 'openai_compatible'] as AIProvider[]).forEach((p) => {
+      ACTIVE_ROTATION_PROVIDERS.forEach((p) => {
         const val = saved.providerModels?.[p];
         if (typeof val === 'string' && val.trim()) {
           const safe = sanitizeModelForProvider(val, p);
@@ -562,15 +567,16 @@ class MultiProviderAIRouter {
     }
     if (isValidProvider(saved.provider)) {
       this.provider = saved.provider;
+    } else if (saved.provider) {
+      this.provider = 'groq';
+      healed = true;
     }
     if (saved.model && typeof saved.model === 'string' && saved.model.trim()) {
       const safeMain = sanitizeModelForProvider(saved.model, this.provider);
       if (safeMain !== saved.model.trim()) healed = true;
       this.model = safeMain;
     }
-    if (saved.customBaseUrl && typeof saved.customBaseUrl === 'string') {
-      this.customBaseUrl = saved.customBaseUrl.trim().slice(0, 240);
-    }
+    this.customBaseUrl = 'https://openrouter.ai/api/v1';
     if (
       saved.strategy &&
       (saved.strategy === 'round_robin' ||
@@ -652,11 +658,12 @@ class MultiProviderAIRouter {
     const existingStats = new Map(this.slots.map((s) => [`${s.provider}:${s.slotId}`, s]));
     const loaded: KeySlotInternal[] = [];
 
-    (Object.keys(PROVIDER_ENV_KEYS) as AIProvider[]).forEach((provider) => {
+    ACTIVE_ROTATION_PROVIDERS.forEach((provider) => {
       PROVIDER_ENV_KEYS[provider].forEach((envVarName, idx) => {
-        const val = (process.env[envVarName] || '').trim();
-        if (!val || val === 'MY_GEMINI_API_KEY') return;
+        const val = normalizePastedApiKey(process.env[envVarName] || '');
         const slotId = `${provider}-${idx + 1}`;
+        if (!val || isKnownDummyTestKey(slotId, val)) return;
+        if (provider === 'openai_compatible' && !val.startsWith('sk-or-')) return;
         const prev = existingStats.get(`${provider}:${slotId}`);
         loaded.push({
           slotId,
@@ -666,10 +673,7 @@ class MultiProviderAIRouter {
           source: 'env',
           apiKey: val,
           model: this.getDefaultModelForProvider(provider),
-          baseUrl:
-            provider === 'openai_compatible'
-              ? inferDefaultBaseUrl(provider, val, this.customBaseUrl) || 'https://api.openai.com/v1'
-              : '',
+          baseUrl: provider === 'openai_compatible' ? 'https://openrouter.ai/api/v1' : '',
           requestsHandled: prev?.requestsHandled ?? 0,
           errorCount: prev?.errorCount ?? 0,
           cooldownUntil: prev?.cooldownUntil ?? 0,
@@ -680,16 +684,18 @@ class MultiProviderAIRouter {
     });
 
     this.customKeys.forEach((ck) => {
+      if (!isValidProvider(ck.provider) || isKnownDummyTestKey(ck.slotId, ck.apiKey)) {
+        return;
+      }
+      if (ck.provider === 'openai_compatible' && !isOpenRouterCompatibleEntry(ck.apiKey, ck.baseUrl)) {
+        return;
+      }
       const prev = existingStats.get(`${ck.provider}:${ck.slotId}`);
       const slotModel = sanitizeModelForProvider(
         (ck.model || '').trim() || this.getDefaultModelForProvider(ck.provider),
         ck.provider
       );
-      const slotBaseUrl =
-        ck.provider === 'openai_compatible'
-          ? inferDefaultBaseUrl(ck.provider, ck.apiKey, ck.baseUrl || this.customBaseUrl) ||
-            'https://api.openai.com/v1'
-          : '';
+      const slotBaseUrl = ck.provider === 'openai_compatible' ? 'https://openrouter.ai/api/v1' : '';
       loaded.push({
         slotId: ck.slotId,
         provider: ck.provider,
@@ -717,9 +723,6 @@ class MultiProviderAIRouter {
     model?: string;
     baseUrl?: string;
   }): KeySlotPublicStatus {
-    if (!isValidProvider(opts.provider)) {
-      throw new Error('Invalid AI provider specified.');
-    }
     const cleanKey = normalizePastedApiKey(opts.apiKey);
     if (cleanKey.length < 10 || cleanKey.length > 300) {
       throw new Error('Please enter a valid API key.');
@@ -728,17 +731,23 @@ class MultiProviderAIRouter {
       throw new Error('API key must not contain spaces or newlines.');
     }
     if (isKnownDummyTestKey('', cleanKey)) {
-      throw new Error('Please paste a real API key, not a placeholder.');
+      throw new Error('Dummy or placeholder API keys are not allowed. Paste a real Groq or OpenRouter key.');
     }
 
-    // Protect against accidental provider mismatch when pasting keys
+    if (cleanKey.startsWith('AIza') || cleanKey.startsWith('csk-')) {
+      throw new Error('Only Groq (gsk_...) and OpenRouter (sk-or-...) API keys are supported in API rotation.');
+    }
+
     const detectedProvider = detectProviderFromApiKey(cleanKey);
-    const effectiveProvider: AIProvider =
-      detectedProvider && (detectedProvider === 'groq' || detectedProvider === 'gemini' || cleanKey.startsWith('sk-or-') || cleanKey.startsWith('csk-'))
-        ? detectedProvider
-        : isValidProvider(opts.provider)
-          ? opts.provider
-          : 'openai_compatible';
+    const effectiveProvider: AIProvider | null = detectedProvider
+      ? detectedProvider
+      : isValidProvider(opts.provider)
+        ? opts.provider
+        : null;
+
+    if (!effectiveProvider || !isValidProvider(effectiveProvider)) {
+      throw new Error('Only Groq Cloud and OpenRouter LLM are supported in API rotation.');
+    }
 
     const dup = this.slots.find((s) => s.provider === effectiveProvider && s.apiKey === cleanKey);
     if (dup) {
@@ -746,15 +755,11 @@ class MultiProviderAIRouter {
     }
 
     const slotId = `${effectiveProvider}-admin-${Date.now().toString(36)}`;
-    const cleanLabel = (opts.label || '').trim().slice(0, 48) || `${effectiveProvider.toUpperCase()} Key`;
-    let fallbackDefaultForKey = opts.model;
-    if (!fallbackDefaultForKey && effectiveProvider === 'openai_compatible') {
-      fallbackDefaultForKey = cleanKey.startsWith('csk-')
-        ? 'gpt-oss-120b'
-        : cleanKey.startsWith('sk-or-')
-          ? 'openrouter/free'
-          : 'gpt-4o-mini';
-    }
+    const cleanLabel =
+      (opts.label || '').trim().slice(0, 48) ||
+      (effectiveProvider === 'openai_compatible' ? 'OpenRouter Key' : 'GROQ Key');
+    const fallbackDefaultForKey =
+      opts.model || (effectiveProvider === 'openai_compatible' ? 'openrouter/free' : 'openai/gpt-oss-120b');
     const safeModel = sanitizeModelForProvider(fallbackDefaultForKey, effectiveProvider);
     const cleanBaseUrl = inferDefaultBaseUrl(effectiveProvider, cleanKey, opts.baseUrl);
 
@@ -803,9 +808,6 @@ class MultiProviderAIRouter {
     cleanBaseUrl: string;
     warning?: string;
   }> {
-    if (!isValidProvider(opts.provider)) {
-      throw new Error('Invalid AI provider specified.');
-    }
     const cleanKey = normalizePastedApiKey(opts.apiKey);
     if (cleanKey.length < 10 || cleanKey.length > 300) {
       throw new Error('Please enter a valid API key.');
@@ -814,27 +816,25 @@ class MultiProviderAIRouter {
       throw new Error('API key must not contain spaces or newlines.');
     }
     if (isKnownDummyTestKey('', cleanKey)) {
-      throw new Error('Please paste a real API key, not a placeholder.');
+      throw new Error('Dummy or placeholder API keys are not allowed. Paste a real Groq or OpenRouter key.');
+    }
+    if (cleanKey.startsWith('AIza') || cleanKey.startsWith('csk-')) {
+      throw new Error('Only Groq (gsk_...) and OpenRouter (sk-or-...) API keys are supported in API rotation.');
     }
 
     const detectedProvider = detectProviderFromApiKey(cleanKey);
-    const effectiveProvider: AIProvider =
-      detectedProvider &&
-      (detectedProvider === 'groq' ||
-        detectedProvider === 'gemini' ||
-        cleanKey.startsWith('sk-or-') ||
-        cleanKey.startsWith('csk-'))
-        ? detectedProvider
-        : opts.provider;
+    const effectiveProvider: AIProvider | null = detectedProvider
+      ? detectedProvider
+      : isValidProvider(opts.provider)
+        ? opts.provider
+        : null;
 
-    let fallbackDefaultForKey = opts.model;
-    if (!fallbackDefaultForKey && effectiveProvider === 'openai_compatible') {
-      fallbackDefaultForKey = cleanKey.startsWith('csk-')
-        ? 'gpt-oss-120b'
-        : cleanKey.startsWith('sk-or-')
-          ? 'openrouter/free'
-          : 'gpt-4o-mini';
+    if (!effectiveProvider || !isValidProvider(effectiveProvider)) {
+      throw new Error('Only Groq Cloud and OpenRouter LLM are supported in API rotation.');
     }
+
+    const fallbackDefaultForKey =
+      opts.model || (effectiveProvider === 'openai_compatible' ? 'openrouter/free' : 'openai/gpt-oss-120b');
     const effectiveModel = sanitizeModelForProvider(fallbackDefaultForKey, effectiveProvider);
     const cleanBaseUrl = inferDefaultBaseUrl(effectiveProvider, cleanKey, opts.baseUrl);
     const providerLabel = PROVIDER_CATALOG[effectiveProvider].label;
@@ -842,50 +842,28 @@ class MultiProviderAIRouter {
     const controller = new AbortController();
     const timer = setTimeout(() => controller.abort(), 8000);
     try {
-      if (effectiveProvider === 'gemini') {
-        const modelsRes = await fetch(
-          `https://generativelanguage.googleapis.com/v1beta/models?key=${encodeURIComponent(cleanKey)}`,
-          { signal: controller.signal }
-        );
-        if (!modelsRes.ok) {
-          const errText = await modelsRes.text().catch(() => '');
-          if (
-            modelsRes.status === 401 ||
-            modelsRes.status === 403 ||
-            (modelsRes.status === 400 && /api[_ ]?key/i.test(errText))
-          ) {
-            throw new Error(
-              `Invalid ${providerLabel} API key (HTTP ${modelsRes.status}). Double-check your key in Google AI Studio and paste it again.`
-            );
-          }
-          if (modelsRes.status === 429) {
-            return {
-              effectiveProvider,
-              effectiveModel,
-              cleanBaseUrl,
-              warning: 'Key temporarily rate-limited (429), saved for rotation.',
-            };
-          }
-        }
-        return { effectiveProvider, effectiveModel, cleanBaseUrl };
-      }
-
       const resolvedBase =
         effectiveProvider === 'groq'
           ? 'https://api.groq.com/openai/v1'
-          : cleanBaseUrl || this.customBaseUrl || 'https://api.openai.com/v1';
+          : 'https://openrouter.ai/api/v1';
 
-      const modelsRes = await fetch(`${resolvedBase.replace(/\/+$/, '')}/models`, {
+      // OpenRouter /models is public and returns 200 even for dummy keys; verify auth via /auth/key instead.
+      const checkUrl =
+        effectiveProvider === 'groq'
+          ? `${resolvedBase}/models`
+          : `${resolvedBase}/auth/key`;
+
+      const authRes = await fetch(checkUrl, {
         headers: { Authorization: `Bearer ${cleanKey}` },
         signal: controller.signal,
       });
 
-      if (modelsRes.status === 401 || modelsRes.status === 403) {
+      if (authRes.status === 401 || authRes.status === 403 || authRes.status === 400) {
         throw new Error(
-          `Invalid ${providerLabel} API key (HTTP ${modelsRes.status}). Check your key in the provider dashboard and paste a fresh key.`
+          `Invalid ${providerLabel} API key (HTTP ${authRes.status}). Check your key in the provider dashboard and paste a real key.`
         );
       }
-      if (modelsRes.status === 429) {
+      if (authRes.status === 429) {
         return {
           effectiveProvider,
           effectiveModel,
@@ -893,13 +871,12 @@ class MultiProviderAIRouter {
           warning: 'Key temporarily rate-limited (429), saved for rotation.',
         };
       }
-      if (modelsRes.ok) {
+      if (authRes.ok) {
         return { effectiveProvider, effectiveModel, cleanBaseUrl };
       }
 
-      // Some OpenAI-compatible gateways do not implement GET /models (e.g. 404/405).
-      // Fall back to a minimal completion ping to catch 401/403 invalid keys.
-      const pingRes = await fetch(`${resolvedBase.replace(/\/+$/, '')}/chat/completions`, {
+      // Fallback ping if gateway doesn't support /auth/key
+      const pingRes = await fetch(`${resolvedBase}/chat/completions`, {
         method: 'POST',
         headers: {
           Authorization: `Bearer ${cleanKey}`,
@@ -913,10 +890,13 @@ class MultiProviderAIRouter {
         }),
         signal: controller.signal,
       });
-      if (pingRes.status === 401 || pingRes.status === 403) {
-        throw new Error(
-          `Invalid ${providerLabel} API key (HTTP ${pingRes.status}). Check your key in the provider dashboard and paste a fresh key.`
-        );
+      if (pingRes.status === 401 || pingRes.status === 403 || pingRes.status === 400) {
+        const errBody = await pingRes.text().catch(() => '');
+        if (pingRes.status !== 400 || /invalid|api[_ ]?key|unauthorized|user not found/i.test(errBody)) {
+          throw new Error(
+            `Invalid ${providerLabel} API key (HTTP ${pingRes.status}). Check your key in the provider dashboard and paste a fresh key.`
+          );
+        }
       }
       if (pingRes.status === 429) {
         return {
@@ -931,7 +911,6 @@ class MultiProviderAIRouter {
       if (err instanceof Error && err.message.startsWith('Invalid ')) {
         throw err;
       }
-      // Transient network timeouts / offline dev sandboxes shouldn't lock out valid keys.
       return {
         effectiveProvider,
         effectiveModel,
@@ -1125,7 +1104,7 @@ class MultiProviderAIRouter {
   }
 
   public getCustomBaseUrl(): string {
-    return this.customBaseUrl || 'https://api.openai.com/v1';
+    return this.customBaseUrl || 'https://openrouter.ai/api/v1';
   }
 
   public setProviderConfig(opts: {
@@ -1250,8 +1229,7 @@ class MultiProviderAIRouter {
       const resolvedBase =
         opts.provider === 'groq'
           ? 'https://api.groq.com/openai/v1'
-          : (inferDefaultBaseUrl(opts.provider, keyToUse, opts.baseUrl || slotMatch?.baseUrl || this.customBaseUrl) ||
-              'https://api.openai.com/v1');
+          : 'https://openrouter.ai/api/v1';
       const resp = await fetch(`${resolvedBase.replace(/\/+$/, '')}/models`, {
         headers: { Authorization: `Bearer ${keyToUse}` },
         signal: controller.signal,
@@ -1320,7 +1298,7 @@ class MultiProviderAIRouter {
         ? slots
         : slots.filter((s) => s.provider === this.provider);
 
-    const providers: ProviderMetadata[] = (Object.keys(PROVIDER_CATALOG) as AIProvider[]).map((id) => ({
+    const providers: ProviderMetadata[] = ACTIVE_ROTATION_PROVIDERS.map((id) => ({
       id,
       label: PROVIDER_CATALOG[id].label,
       defaultModel: this.getDefaultModelForProvider(id),
@@ -1592,7 +1570,7 @@ class MultiProviderAIRouter {
       const hint =
         strictProvider && params.forceProvider
           ? `No active API key configured for ${PROVIDER_CATALOG[params.forceProvider].label}.`
-          : 'No active AI API keys configured in the unified pool. Add a Groq, Gemini, or OpenAI key in Super Admin.';
+          : 'No active AI API keys configured in the unified pool. Add a Groq or OpenRouter API key in Super Admin.';
       throw new Error(hint);
     }
 

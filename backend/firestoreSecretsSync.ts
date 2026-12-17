@@ -132,15 +132,17 @@ function sanitizeAiSnapshotForFirestore(snap: AIRouterPersistentSnapshot): AIRou
   const strategy: RotationStrategy =
     snap.strategy === 'least_used' || snap.strategy === 'failover' ? snap.strategy : 'round_robin';
   const provider: AIProvider =
-    snap.provider === 'groq' || snap.provider === 'openai_compatible' ? snap.provider : 'gemini';
-  const model = (snap.model || '').trim().slice(0, 120) || 'gemini-2.5-flash';
+    snap.provider === 'openai_compatible' ? 'openai_compatible' : 'groq';
+  const model =
+    (snap.model || '').trim().slice(0, 120) ||
+    (provider === 'openai_compatible' ? 'openrouter/free' : 'openai/gpt-oss-120b');
 
   return {
     rotationScope,
     strategy,
     provider,
     model,
-    customBaseUrl: (snap.customBaseUrl || '').trim().slice(0, 240),
+    customBaseUrl: 'https://openrouter.ai/api/v1',
     providerModels: snap.providerModels || {},
     customKeys: (snap.customKeys || []).slice(0, 25),
     disabledSlotIds: (snap.disabledSlotIds || []).slice(0, 30),

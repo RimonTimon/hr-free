@@ -2278,8 +2278,7 @@ app.delete('/api/admin/api-keys/:slotId', requireSuperAdmin, async (req, res) =>
 app.post('/api/admin/fetch-models', requireSuperAdmin, async (req, res) => {
   try {
     const { provider, apiKey, baseUrl } = req.body || {};
-    const chosen: AIProvider =
-      provider === 'groq' || provider === 'openai_compatible' ? provider : 'gemini';
+    const chosen: AIProvider = provider === 'openai_compatible' ? 'openai_compatible' : 'groq';
     const result = await geminiRotator.fetchAvailableModels({
       provider: chosen,
       apiKey: typeof apiKey === 'string' ? apiKey : undefined,
