@@ -30,7 +30,7 @@ def build_retention_plan(payload: dict[str, Any]) -> dict[str, Any]:
     is_due = now_utc >= purge_after_dt
     remaining_seconds = max(0, int((purge_after_dt - now_utc).total_seconds()))
 
-    shortlisted = [a for a in applications if a.get("status") in ("shortlisted", "interview_sent", "invited_main")]
+    shortlisted = [a for a in applications if a.get("status") in ("shortlisted", "interview_sent", "final_review", "invited_main")]
     invited = [a for a in applications if a.get("status") == "invited_main"]
     invited_names = [str(a.get("fullName", "")).strip()[:60] for a in invited[:15] if a.get("fullName")]
 

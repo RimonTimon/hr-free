@@ -123,9 +123,9 @@ export function canRunScreening(status: JobStatus): boolean {
   return status === 'published' || status === 'screening';
 }
 
-/** Mock interviews can ONLY be created after CV intake is closed (screening or mock_interview). */
+/** Mock interviews can be created from published (atomically locks CV intake), screening, or mock_interview. */
 export function canCreateMockInterviews(status: JobStatus): boolean {
-  return status === 'screening' || status === 'mock_interview';
+  return status === 'published' || status === 'screening' || status === 'mock_interview';
 }
 
 /** Final interview invites & post-mock polite notices unlock in mock_interview, final_interview, or 24h post-completion window. */

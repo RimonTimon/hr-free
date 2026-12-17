@@ -1469,7 +1469,7 @@ export const SuperAdminPanel: React.FC<SuperAdminPanelProps> = ({
         ]);
         const appDocs = appSnapForHist.docs.map((d) => d.data() as Record<string, unknown>);
         const shortlisted = appDocs.filter((a) =>
-          ['shortlisted', 'interview_sent', 'invited_main'].includes(String(a.status || ''))
+          ['shortlisted', 'interview_sent', 'final_review', 'invited_main'].includes(String(a.status || ''))
         );
         const invited = appDocs.filter((a) => String(a.status || '') === 'invited_main');
         const interviewedCount = intSnapForHist.docs.filter((d) =>

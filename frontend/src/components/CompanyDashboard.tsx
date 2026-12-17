@@ -264,7 +264,6 @@ export const CompanyDashboard: React.FC<CompanyDashboardProps> = ({
 
   // Candidate filtering, independent AI screening controls, multi-select & inspector drawer
   const [searchQuery, setSearchQuery] = useState('');
-  const [statusFilter, setStatusFilter] = useState<'all' | CandidateApplication['status']>('all');
   const [aiTopLimit, setAiTopLimit] = useState<number>(5);
   const [screenAllCvs, setScreenAllCvs] = useState<boolean>(false);
   const [shortlistThreshold, setShortlistThreshold] = useState<number>(70);
@@ -307,7 +306,7 @@ export const CompanyDashboard: React.FC<CompanyDashboardProps> = ({
   // Final Interview Mailer, Post-Mock Not-Selected Notice & Reusable Templates
   const [topN, setTopN] = useState(5);
   const [mailerSortBy, setMailerSortBy] = useState<'combined' | 'mock' | 'cv'>('combined');
-  const [autoCompleteOnFinalInvite, setAutoCompleteOnFinalInvite] = useState(true);
+  const [autoCompleteOnFinalInvite, setAutoCompleteOnFinalInvite] = useState(false);
   const [excludedMailerIds, setExcludedMailerIds] = useState<string[]>([]);
   const [interviewDate, setInterviewDate] = useState(() =>
     new Date(Date.now() + 86_400_000).toISOString().slice(0, 10)
@@ -317,7 +316,6 @@ export const CompanyDashboard: React.FC<CompanyDashboardProps> = ({
   const [customMessage, setCustomMessage] = useState('');
   const [dispatchingEmails, setDispatchingEmails] = useState(false);
   const [lastDispatchResults, setLastDispatchResults] = useState<EmailDispatchItemResult[]>([]);
-  const [notSelectedScope, setNotSelectedScope] = useState<'mock_completed' | 'all_non_selected'>('mock_completed');
   const [excludedNotSelectedIds, setExcludedNotSelectedIds] = useState<string[]>([]);
   const [feedbackCustomMessage, setFeedbackCustomMessage] = useState('');
   const [feedbackDispatching, setFeedbackDispatching] = useState(false);
@@ -537,133 +535,153 @@ export const CompanyDashboard: React.FC<CompanyDashboardProps> = ({
     [interviews, selectedJobId]
   );
 
-  const pendingMockInviteSessions = useMemo(
+  // Active Step 3 (CV Rank) queue: strictly excludes candidates already moved to Mock Interview, Top-N Mail, or Rejected
+  const cvRankStageApps = useMemo(
     () =>
-      jobInterviews.filter(
-        (item) =>
-          (item.status === 'pending' || item.status === 'in_progress') &&
-          Boolean(applicationById.get(item.applicationId)?.email)
+      applications.filter(
+        (app) => !app.interviewId && (app.status === 'submitted' || app.status === 'shortlisted')
       ),
-    [jobInterviews, applicationById]
+    [applications]
+  );
+
+  const cvMovedToMockCount = useMemo(
+    () =>
+      applications.filter(
+        (app) =>
+          Boolean(app.interviewId) ||
+          app.status === 'interview_sent' ||
+          app.status === 'final_review' ||
+          app.status === 'invited_main'
+      ).length,
+    [applications]
+  );
+
+  const cvRejectedCount = useMemo(
+    () => applications.filter((app) => app.status === 'rejected').length,
+    [applications]
   );
 
   const filteredApplications = useMemo(() => {
     const q = searchQuery.trim().toLowerCase();
-    return applications.filter((app) => {
-      if (statusFilter !== 'all' && app.status !== statusFilter) return false;
-      if (!q) return true;
-      return (appSearchIndex.get(app.id) || '').includes(q);
+    if (!q) return cvRankStageApps;
+    return cvRankStageApps.filter((app) => (appSearchIndex.get(app.id) || '').includes(q));
+  }, [cvRankStageApps, searchQuery, appSearchIndex]);
+
+  // Keep row checkboxes synchronized whenever candidates advance out of CV Rank
+  useEffect(() => {
+    const activeIds = new Set(cvRankStageApps.map((a) => a.id));
+    setSelectedAppIds((prev) => {
+      const next = prev.filter((id) => activeIds.has(id));
+      return next.length === prev.length ? prev : next;
     });
-  }, [applications, searchQuery, statusFilter, appSearchIndex]);
+  }, [cvRankStageApps]);
 
-  const rankedForMailer = useMemo(() => {
-    const stageWeight = (status: CandidateApplication['status']) => {
-      if (status === 'invited_main') return 4;
-      if (status === 'interview_sent') return 3;
-      if (status === 'shortlisted') return 2;
-      if (status === 'submitted') return 1;
-      return 0;
-    };
+  // Active Step 4 (Mock Interviews) queue: excludes sessions whose candidate already moved to Top-N Mail or Rejected
+  const activeJobInterviews = useMemo(
+    () =>
+      jobInterviews.filter((session) => {
+        const app = applicationById.get(session.applicationId);
+        if (!app) return true;
+        return !['final_review', 'invited_main', 'rejected'].includes(app.status);
+      }),
+    [jobInterviews, applicationById]
+  );
 
+  const evaluatedMockSessions = useMemo(
+    () =>
+      activeJobInterviews.filter((session) => {
+        if (session.status !== 'evaluated') return false;
+        const app = applicationById.get(session.applicationId);
+        return Boolean(app && app.status !== 'final_review' && app.status !== 'invited_main' && app.status !== 'rejected');
+      }),
+    [activeJobInterviews, applicationById]
+  );
+
+  const movedToMailerCount = useMemo(
+    () =>
+      applications.filter(
+        (app) => app.status === 'final_review' || app.status === 'invited_main'
+      ).length,
+    [applications]
+  );
+
+  const pendingMockInviteSessions = useMemo(
+    () =>
+      activeJobInterviews.filter(
+        (item) =>
+          (item.status === 'pending' || item.status === 'in_progress') &&
+          Boolean(applicationById.get(item.applicationId)?.email)
+      ),
+    [activeJobInterviews, applicationById]
+  );
+
+  // Active Step 5 (Top-N Mail) queue: strictly candidates promoted to 'final_review' (excluding 'invited_main' & 'rejected')
+  const finalReviewEligibleApps = useMemo(() => {
     const dedupedByEmail = new Map<string, CandidateApplication>();
     for (const app of applications) {
-      if (app.status === 'rejected') continue;
+      if (app.status !== 'final_review') continue;
       const key = (app.email || '').trim().toLowerCase() || app.id;
       const existing = dedupedByEmail.get(key);
-      if (!existing) {
-        dedupedByEmail.set(key, app);
-        continue;
-      }
-      const existingWeight = stageWeight(existing.status);
-      const nextWeight = stageWeight(app.status);
       if (
-        nextWeight > existingWeight ||
-        (nextWeight === existingWeight && app.mockScore > existing.mockScore) ||
-        (nextWeight === existingWeight &&
-          app.mockScore === existing.mockScore &&
-          app.aiScore > existing.aiScore)
+        !existing ||
+        app.mockScore > existing.mockScore ||
+        (app.mockScore === existing.mockScore && app.aiScore > existing.aiScore)
       ) {
         dedupedByEmail.set(key, app);
       }
     }
-
-    const eligible = Array.from(dedupedByEmail.values());
-    const qualifiedOnly = eligible.filter((a) =>
-      ['shortlisted', 'interview_sent', 'invited_main'].includes(a.status)
-    );
-    const pool = qualifiedOnly.length > 0 ? qualifiedOnly : eligible;
-
-    return pool
-      .sort((a, b) => {
-        if (mailerSortBy === 'cv') {
-          if (b.aiScore !== a.aiScore) return b.aiScore - a.aiScore;
-          return b.mockScore - a.mockScore;
-        }
-        if (mailerSortBy === 'mock') {
-          const hasMockA = a.mockScore > 0;
-          const hasMockB = b.mockScore > 0;
-          if (hasMockA !== hasMockB) return hasMockA ? -1 : 1;
-          if (b.mockScore !== a.mockScore) return b.mockScore - a.mockScore;
-          return b.aiScore - a.aiScore;
-        }
+    return Array.from(dedupedByEmail.values()).sort((a, b) => {
+      if (mailerSortBy === 'cv') {
+        if (b.aiScore !== a.aiScore) return b.aiScore - a.aiScore;
+        return b.mockScore - a.mockScore;
+      }
+      if (mailerSortBy === 'mock') {
         const hasMockA = a.mockScore > 0;
         const hasMockB = b.mockScore > 0;
-        if (hasMockA !== hasMockB) {
-          return hasMockA ? -1 : 1;
-        }
-        const scoreA = hasMockA ? Math.round(a.aiScore * 0.4 + a.mockScore * 0.6) : a.aiScore;
-        const scoreB = hasMockB ? Math.round(b.aiScore * 0.4 + b.mockScore * 0.6) : b.aiScore;
-        if (scoreB !== scoreA) return scoreB - scoreA;
+        if (hasMockA !== hasMockB) return hasMockA ? -1 : 1;
         if (b.mockScore !== a.mockScore) return b.mockScore - a.mockScore;
         return b.aiScore - a.aiScore;
-      })
-      .slice(0, Math.max(1, topN));
-  }, [applications, topN, mailerSortBy]);
+      }
+      const hasMockA = a.mockScore > 0;
+      const hasMockB = b.mockScore > 0;
+      if (hasMockA !== hasMockB) return hasMockA ? -1 : 1;
+      const scoreA = hasMockA ? Math.round(a.aiScore * 0.4 + a.mockScore * 0.6) : a.aiScore;
+      const scoreB = hasMockB ? Math.round(b.aiScore * 0.4 + b.mockScore * 0.6) : b.aiScore;
+      if (scoreB !== scoreA) return scoreB - scoreA;
+      if (b.mockScore !== a.mockScore) return b.mockScore - a.mockScore;
+      return b.aiScore - a.aiScore;
+    });
+  }, [applications, mailerSortBy]);
+
+  const rankedForMailer = useMemo(
+    () => finalReviewEligibleApps.slice(0, Math.max(1, Math.min(50, topN))),
+    [finalReviewEligibleApps, topN]
+  );
 
   const activeMailerRecipients = useMemo(
     () => rankedForMailer.filter((c) => !excludedMailerIds.includes(c.id)),
     [rankedForMailer, excludedMailerIds]
   );
 
-  const allNonSelectedCandidates = useMemo(() => {
+  // Remaining non-selected candidates for Polite Not-Selected Notice (excludes invited_main & rejected)
+  const nonSelectedForFeedback = useMemo(() => {
     const selectedIds = new Set(activeMailerRecipients.map((c) => c.id));
-    return applications.filter((a) => !selectedIds.has(a.id) && a.status !== 'invited_main');
-  }, [applications, activeMailerRecipients]);
-
-  const mockCompletedNotSelected = useMemo(() => {
-    return allNonSelectedCandidates.filter((a) => {
+    return applications.filter((a) => {
+      if (selectedIds.has(a.id)) return false;
+      if (a.status === 'invited_main' || a.status === 'rejected') return false;
+      if (a.status === 'final_review') return true;
       const linked = a.interviewId ? interviewById.get(a.interviewId) : undefined;
-      return (
+      return Boolean(
         a.mockScore > 0 ||
-        Boolean(linked && (linked.status === 'submitted' || linked.status === 'evaluated'))
+          (linked && (linked.status === 'submitted' || linked.status === 'evaluated'))
       );
     });
-  }, [allNonSelectedCandidates, interviewById]);
-
-  const nonSelectedForFeedback = useMemo(
-    () => (notSelectedScope === 'mock_completed' ? mockCompletedNotSelected : allNonSelectedCandidates),
-    [notSelectedScope, mockCompletedNotSelected, allNonSelectedCandidates]
-  );
+  }, [applications, activeMailerRecipients, interviewById]);
 
   const activeNotSelectedRecipients = useMemo(
     () => nonSelectedForFeedback.filter((c) => !excludedNotSelectedIds.includes(c.id)),
     [nonSelectedForFeedback, excludedNotSelectedIds]
   );
-
-  const statusCounts = useMemo(() => {
-    const counts = {
-      all: applications.length,
-      submitted: 0,
-      shortlisted: 0,
-      interview_sent: 0,
-      invited_main: 0,
-      rejected: 0,
-    };
-    for (const a of applications) {
-      counts[a.status] = (counts[a.status] || 0) + 1;
-    }
-    return counts;
-  }, [applications]);
 
   const shortlistedPendingMock = useMemo(() => {
     const sortByRank = (list: CandidateApplication[]) =>
@@ -673,24 +691,21 @@ export const CompanyDashboard: React.FC<CompanyDashboardProps> = ({
         if (rankA !== rankB) return rankA - rankB;
         return b.aiScore - a.aiScore;
       });
-    const explicitlyShortlisted = applications.filter((a) => !a.interviewId && a.status === 'shortlisted');
+    const explicitlyShortlisted = cvRankStageApps.filter((a) => a.status === 'shortlisted');
     if (explicitlyShortlisted.length > 0) {
       return sortByRank(explicitlyShortlisted);
     }
-    // If company hasn't shortlisted any candidate yet, fall back to un-rejected submitted applicants above threshold or ranked
-    const fallbackSubmitted = applications.filter(
-      (a) => !a.interviewId && a.status === 'submitted' && a.aiScore >= shortlistThreshold
+    const fallbackSubmitted = cvRankStageApps.filter(
+      (a) => a.status === 'submitted' && a.aiScore >= shortlistThreshold
     );
     return sortByRank(fallbackSubmitted);
-  }, [applications, shortlistThreshold]);
+  }, [cvRankStageApps, shortlistThreshold]);
 
   const selectedPendingMockApps = useMemo(() => {
     if (selectedAppIds.length === 0) return [];
     const selectedSet = new Set(selectedAppIds);
-    return applications.filter(
-      (a) => selectedSet.has(a.id) && !a.interviewId && a.status !== 'rejected'
-    );
-  }, [applications, selectedAppIds]);
+    return cvRankStageApps.filter((a) => selectedSet.has(a.id));
+  }, [cvRankStageApps, selectedAppIds]);
 
   const getApplyUrl = (jobId: string) => `${window.location.origin}/apply/${jobId}`;
   const getInterviewUrl = (interviewId: string) => `${window.location.origin}/interview/${interviewId}`;
@@ -735,39 +750,43 @@ export const CompanyDashboard: React.FC<CompanyDashboardProps> = ({
           </div>
           <div className="flex flex-wrap items-center gap-3 shrink-0">
             <span className={`font-medium ${statusMeta.className}`}>{statusMeta.label}</span>
-            <a
-              href={buildGmailComposeUrl(res.email, res.subject, res.bodyPreview)}
-              target="_blank"
-              rel="noopener noreferrer"
-              className="font-medium text-neutral-900 hover:underline"
-            >
-              Gmail Web
-            </a>
-            <button
-              type="button"
-              onClick={() => downloadEmlFile(res)}
-              className="text-neutral-600 hover:text-neutral-950"
-            >
-              .eml
-            </button>
-            <button
-              type="button"
-              onClick={() =>
-                void copyToClipboard(
-                  `To: ${res.email}\nSubject: ${res.subject}\n\n${res.bodyPreview}`,
-                  copyKey
-                )
-              }
-              className="text-neutral-600 hover:text-neutral-950"
-            >
-              {copiedId === copyKey ? 'Copied' : 'Copy Email'}
-            </button>
-            <a
-              href={`mailto:${encodeURIComponent(res.email)}?subject=${encodeURIComponent(res.subject)}&body=${encodeURIComponent(res.bodyPreview)}`}
-              className="font-medium text-neutral-900 underline"
-            >
-              Open Mail
-            </a>
+            {res.status !== 'sent_smtp' && (
+              <>
+                <a
+                  href={buildGmailComposeUrl(res.email, res.subject, res.bodyPreview)}
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  className="font-medium text-neutral-900 hover:underline"
+                >
+                  Gmail Web
+                </a>
+                <button
+                  type="button"
+                  onClick={() => downloadEmlFile(res)}
+                  className="text-neutral-600 hover:text-neutral-950"
+                >
+                  .eml
+                </button>
+                <button
+                  type="button"
+                  onClick={() =>
+                    void copyToClipboard(
+                      `To: ${res.email}\nSubject: ${res.subject}\n\n${res.bodyPreview}`,
+                      copyKey
+                    )
+                  }
+                  className="text-neutral-600 hover:text-neutral-950"
+                >
+                  {copiedId === copyKey ? 'Copied' : 'Copy Email'}
+                </button>
+                <a
+                  href={`mailto:${encodeURIComponent(res.email)}?subject=${encodeURIComponent(res.subject)}&body=${encodeURIComponent(res.bodyPreview)}`}
+                  className="font-medium text-neutral-900 underline"
+                >
+                  Open Mail
+                </a>
+              </>
+            )}
           </div>
         </div>
       );
@@ -835,7 +854,7 @@ export const CompanyDashboard: React.FC<CompanyDashboardProps> = ({
           ]);
           const appDocs = appSnapForHist.docs.map((d) => d.data() as Record<string, unknown>);
           const shortlisted = appDocs.filter((a) =>
-            ['shortlisted', 'interview_sent', 'invited_main'].includes(String(a.status || ''))
+            ['shortlisted', 'interview_sent', 'final_review', 'invited_main'].includes(String(a.status || ''))
           );
           const invited = appDocs.filter((a) => String(a.status || '') === 'invited_main');
           const interviewedCount = intSnapForHist.docs.filter((d) =>
@@ -1392,14 +1411,31 @@ export const CompanyDashboard: React.FC<CompanyDashboardProps> = ({
     setBusyJobId(job.id);
     setBannerMsg(null);
     try {
-      await updateDoc(doc(db, 'jobs', job.id), {
+      const batch = writeBatch(db);
+      batch.update(doc(db, 'jobs', job.id), {
         status: 'final_interview',
         updatedAt: serverTimestamp(),
       });
-      await loadWorkspaceData();
+      // Automatically promote evaluated mock-stage candidates into the active Top-N Mail queue
+      const evaluatedIds = new Set<string>();
+      for (const s of evaluatedMockSessions) {
+        if (s.jobId === job.id) {
+          evaluatedIds.add(s.applicationId);
+        }
+      }
+      for (const appId of evaluatedIds) {
+        batch.update(doc(db, 'jobs', job.id, 'applications', appId), {
+          status: 'final_review',
+          updatedAt: serverTimestamp(),
+        });
+      }
+      await batch.commit();
+      await Promise.all([loadWorkspaceData(), loadApplicationsForJob(job.id, true)]);
       setActiveTab('mailer');
       showBanner(
-        `Moved "${job.title}" to Step 5 (Final Interview & Notices). Send Final Interview invitations and polite updates below.`
+        evaluatedIds.size > 0
+          ? `Moved ${evaluatedIds.size} evaluated candidate(s) to Top-N Mail and removed them from Mock Interviews.`
+          : `Moved "${job.title}" to Step 5 (Final Interview & Notices).`
       );
     } catch (err) {
       showBanner(err instanceof Error ? err.message : 'Unable to advance to Final Interview stage.', 'error');
@@ -1452,7 +1488,7 @@ export const CompanyDashboard: React.FC<CompanyDashboardProps> = ({
   // Stage 1 (0 AI tokens): Python pre-filters ALL CVs by skills, additional role skills, and experience
   // Stage 2: Company independently picks exact Top-K count (1..200 or All) + custom pass threshold
   const handleRunAiScreening = async () => {
-    if (!selectedJob || applications.length === 0) return;
+    if (!selectedJob || cvRankStageApps.length === 0) return;
     if (!canRunScreening(selectedJob.status)) {
       showBanner(
         `AI Screening is locked in "${getJobStageMeta(selectedJob.status).shortLabel}" stage.`,
@@ -1480,7 +1516,7 @@ export const CompanyDashboard: React.FC<CompanyDashboardProps> = ({
         .slice(0, 20);
 
       const safeLimit = screenAllCvs
-        ? applications.length
+        ? cvRankStageApps.length
         : Math.max(1, Math.min(200, Math.round(aiTopLimit || 5)));
       const safeThreshold = Math.max(30, Math.min(95, Math.round(shortlistThreshold || 70)));
 
@@ -1497,7 +1533,7 @@ export const CompanyDashboard: React.FC<CompanyDashboardProps> = ({
               ? selectedJob.semanticAliases
               : loadLocalJobAliases(selectedJob.id),
         },
-        candidates: applications.map((a) => ({
+        candidates: cvRankStageApps.map((a) => ({
           id: a.id,
           fullName: a.fullName,
           yearsExperience: a.yearsExperience,
@@ -1513,7 +1549,7 @@ export const CompanyDashboard: React.FC<CompanyDashboardProps> = ({
         strictPassGate,
       });
 
-      const appById = new Map(applications.map((a) => [a.id, a]));
+      const appById = new Map(cvRankStageApps.map((a) => [a.id, a]));
       const dirtyUpdates: Array<{ id: string; data: Record<string, unknown> }> = [];
       for (const item of result.rankedCandidates) {
         const existingApp = appById.get(item.candidateId);
@@ -1615,8 +1651,15 @@ export const CompanyDashboard: React.FC<CompanyDashboardProps> = ({
         status,
         updatedAt: serverTimestamp(),
       });
-      await loadApplicationsForJob(selectedJob.id);
-      if (inspectedApp?.id === app.id) {
+      await loadApplicationsForJob(selectedJob.id, true);
+      if (status === 'rejected' || status === 'final_review' || status === 'invited_main') {
+        if (inspectedApp?.id === app.id) {
+          setInspectedApp(null);
+        }
+        if (status === 'rejected') {
+          showBanner(`Removed ${app.fullName} from active pipeline (marked rejected).`);
+        }
+      } else if (inspectedApp?.id === app.id) {
         setInspectedApp({ ...app, status });
       }
     } catch (err) {
@@ -1902,13 +1945,12 @@ export const CompanyDashboard: React.FC<CompanyDashboardProps> = ({
         setMockInviteResults(inviteRes.results);
       }
 
-      await Promise.all([loadWorkspaceData(), loadApplicationsForJob(selectedJob.id)]);
+      await Promise.all([loadWorkspaceData(), loadApplicationsForJob(selectedJob.id, true)]);
       setInspectedApp(null);
-      setActiveTab('interviews');
       showBanner(
         inviteRes?.smtpConfigured
-          ? `CV intake permanently locked · Mock Interview created & invitation email (link + rules) sent to ${app.fullName}.`
-          : `CV intake permanently locked · Mock Interview created & invitation email ready for ${app.fullName} below.`
+          ? `Moved ${app.fullName} to Mock Interviews (removed from CV Rank) & sent invitation email.`
+          : `Moved ${app.fullName} to Mock Interviews (removed from CV Rank). Open Mock Interviews tab to copy or send the exam link.`
       );
     } catch (err) {
       showBanner(err instanceof Error ? err.message : 'Unable to create mock interview.', 'error');
@@ -2096,9 +2138,91 @@ export const CompanyDashboard: React.FC<CompanyDashboardProps> = ({
     }
   };
 
+  // Step 4 -> Step 5: Move evaluated mock interview candidate into Top-N Mail (and remove from Mock Interviews)
+  const handleAdvanceSessionToMailer = async (session: MockInterviewSession) => {
+    setEvaluatingInterviewId(session.id);
+    setBannerMsg(null);
+    try {
+      const batch = writeBatch(db);
+      batch.update(doc(db, 'jobs', session.jobId, 'applications', session.applicationId), {
+        status: 'final_review',
+        updatedAt: serverTimestamp(),
+      });
+      if (selectedJob && selectedJob.id === session.jobId && selectedJob.status === 'mock_interview') {
+        batch.update(doc(db, 'jobs', session.jobId), {
+          status: 'final_interview',
+          updatedAt: serverTimestamp(),
+        });
+      }
+      await batch.commit();
+      if (selectedInterviewReport?.id === session.id) {
+        setSelectedInterviewReport(null);
+      }
+      await Promise.all([loadWorkspaceData(), loadApplicationsForJob(session.jobId, true)]);
+      showBanner(
+        `Moved ${session.candidateFirstName} to Top-N Mailer and removed from active Mock Interviews.`
+      );
+    } catch (err) {
+      showBanner(err instanceof Error ? err.message : 'Unable to move candidate to Top-N Mailer.', 'error');
+    } finally {
+      setEvaluatingInterviewId('');
+    }
+  };
+
+  const handleBulkAdvanceEvaluatedToMailer = async () => {
+    if (!selectedJob || evaluatedMockSessions.length === 0) return;
+    setBulkEvaluatingMocks(true);
+    setBannerMsg(null);
+    try {
+      const batch = writeBatch(db);
+      if (selectedJob.status === 'mock_interview') {
+        batch.update(doc(db, 'jobs', selectedJob.id), {
+          status: 'final_interview',
+          updatedAt: serverTimestamp(),
+        });
+      }
+      for (const session of evaluatedMockSessions) {
+        batch.update(doc(db, 'jobs', session.jobId, 'applications', session.applicationId), {
+          status: 'final_review',
+          updatedAt: serverTimestamp(),
+        });
+      }
+      await batch.commit();
+      await Promise.all([loadWorkspaceData(), loadApplicationsForJob(selectedJob.id, true)]);
+      setActiveTab('mailer');
+      showBanner(
+        `Moved ${evaluatedMockSessions.length} evaluated candidate(s) to Top-N Mailer and cleared them from Mock Interviews.`
+      );
+    } catch (err) {
+      showBanner(err instanceof Error ? err.message : 'Unable to advance evaluated candidates.', 'error');
+    } finally {
+      setBulkEvaluatingMocks(false);
+    }
+  };
+
+  const handleRejectFromMock = async (session: MockInterviewSession) => {
+    setEvaluatingInterviewId(session.id);
+    setBannerMsg(null);
+    try {
+      await updateDoc(doc(db, 'jobs', session.jobId, 'applications', session.applicationId), {
+        status: 'rejected',
+        updatedAt: serverTimestamp(),
+      });
+      if (selectedInterviewReport?.id === session.id) {
+        setSelectedInterviewReport(null);
+      }
+      await loadApplicationsForJob(session.jobId, true);
+      showBanner(`Marked ${session.candidateFirstName} as rejected and removed from Mock Interviews.`);
+    } catch (err) {
+      showBanner(err instanceof Error ? err.message : 'Unable to reject candidate.', 'error');
+    } finally {
+      setEvaluatingInterviewId('');
+    }
+  };
+
   // Batch-evaluate all submitted mock interviews waiting for grading
   const handleBulkEvaluateSubmittedInterviews = async () => {
-    const submitted = jobInterviews.filter((i) => i.status === 'submitted');
+    const submitted = activeJobInterviews.filter((i) => i.status === 'submitted');
     if (submitted.length === 0) return;
     setBulkEvaluatingMocks(true);
     setBannerMsg(null);
@@ -2130,7 +2254,7 @@ export const CompanyDashboard: React.FC<CompanyDashboardProps> = ({
         loadWorkspaceData(),
         selectedJob ? loadApplicationsForJob(selectedJob.id, true) : Promise.resolve(),
       ]);
-      showBanner(`Graded ${graded} submitted mock interview(s). Ready to advance to Final Interview Mailer.`);
+      showBanner(`Graded ${graded} submitted mock interview(s). Advance evaluated candidates to Top-N Mailer.`);
     } catch (err) {
       showBanner(
         err instanceof Error
@@ -2156,13 +2280,14 @@ export const CompanyDashboard: React.FC<CompanyDashboardProps> = ({
     setFeedbackDispatching(true);
     setBannerMsg(null);
     try {
+      const targetBatch = activeNotSelectedRecipients.slice(0, 50);
       const res = await apiSendCandidateFeedback({
         jobId: selectedJob.id,
         companyName: selectedJob.companyName,
         jobTitle: selectedJob.title,
         customMessage: feedbackCustomMessage,
-        hadMockInterview: notSelectedScope === 'mock_completed',
-        recipients: activeNotSelectedRecipients.slice(0, 50).map((c) => {
+        hadMockInterview: true,
+        recipients: targetBatch.map((c) => {
           const linked = c.interviewId ? interviewById.get(c.interviewId) : undefined;
           const completedMock =
             c.mockScore > 0 ||
@@ -2177,6 +2302,11 @@ export const CompanyDashboard: React.FC<CompanyDashboardProps> = ({
       });
       setFeedbackResults(res.results);
 
+      if (res.dispatchedCount === 0) {
+        showBanner('No polite update emails could be dispatched. Check recipient email addresses or SMTP setup.', 'error');
+        return;
+      }
+
       const batch = writeBatch(db);
       for (const item of res.results) {
         if (item.status !== 'failed' && item.candidateId) {
@@ -2187,12 +2317,12 @@ export const CompanyDashboard: React.FC<CompanyDashboardProps> = ({
         }
       }
       await batch.commit();
-      await loadApplicationsForJob(selectedJob.id);
+      await loadApplicationsForJob(selectedJob.id, true);
 
       showBanner(
         res.smtpConfigured
-          ? `Sent polite update emails to ${res.dispatchedCount} candidate(s) via ${res.emailProviderLabel || 'Email Agent'}.`
-          : `Prepared ${res.dispatchedCount} polite update email(s). Send for free with Gmail Web, .eml download, or Open Mail below.`
+          ? `Sent polite update emails to ${res.dispatchedCount} candidate(s) and cleared them from the pending list.`
+          : `Prepared ${res.dispatchedCount} polite update email(s) and cleared them from the pending list. Send via Gmail Web or .eml below.`
       );
     } catch (err) {
       showBanner(err instanceof Error ? err.message : 'Failed to prepare candidate update emails.', 'error');
@@ -2215,7 +2345,8 @@ export const CompanyDashboard: React.FC<CompanyDashboardProps> = ({
     setDispatchingEmails(true);
     setBannerMsg(null);
     try {
-      const recipientPayloads = activeMailerRecipients.map((c) => {
+      const targetRecipients = activeMailerRecipients.slice(0, 50);
+      const recipientPayloads = targetRecipients.map((c) => {
         const linked = c.interviewId ? interviewById.get(c.interviewId) : undefined;
         const completedMock =
           c.mockScore > 0 ||
@@ -2241,6 +2372,11 @@ export const CompanyDashboard: React.FC<CompanyDashboardProps> = ({
 
       setLastDispatchResults(res.results);
 
+      if (res.dispatchedCount === 0) {
+        showBanner('No final interview invites could be dispatched. Check email addresses or SMTP configuration.', 'error');
+        return;
+      }
+
       const batch = writeBatch(db);
       const nextJobStatus =
         selectedJob.status === 'mock_interview' ? 'final_interview' : selectedJob.status;
@@ -2250,8 +2386,10 @@ export const CompanyDashboard: React.FC<CompanyDashboardProps> = ({
           updatedAt: serverTimestamp(),
         });
       }
+      const invitedIds = new Set<string>();
       for (const item of res.results) {
         if (item.status !== 'failed' && item.candidateId) {
+          invitedIds.add(item.candidateId);
           batch.update(doc(db, 'jobs', selectedJob.id, 'applications', item.candidateId), {
             status: 'invited_main',
             updatedAt: serverTimestamp(),
@@ -2263,7 +2401,7 @@ export const CompanyDashboard: React.FC<CompanyDashboardProps> = ({
         jobId: selectedJob.id,
         companyId: user.uid,
         jobTitle: selectedJob.title,
-        topN,
+        topN: Math.max(1, Math.min(100, res.dispatchedCount || topN)),
         interviewDate: interviewDate.slice(0, 60),
         interviewTime: interviewTime.slice(0, 60),
         meetingLink: meetingLink.slice(0, 300),
@@ -2273,7 +2411,15 @@ export const CompanyDashboard: React.FC<CompanyDashboardProps> = ({
       });
       await batch.commit();
 
-      await Promise.all([loadWorkspaceData(), loadApplicationsForJob(selectedJob.id)]);
+      // Exclude remaining un-invited final_review candidates from Top-N auto-selection so they wait in Polite Notices instead of auto-promoting
+      const remainingFinalIds = finalReviewEligibleApps
+        .filter((a) => !invitedIds.has(a.id))
+        .map((a) => a.id);
+      if (remainingFinalIds.length > 0) {
+        setExcludedMailerIds((prev) => Array.from(new Set([...prev, ...remainingFinalIds])));
+      }
+
+      await Promise.all([loadWorkspaceData(), loadApplicationsForJob(selectedJob.id, true)]);
 
       // Optionally auto-complete hiring cycle & start 24h cleanup (controlled by company preference)
       if (autoCompleteOnFinalInvite && res.dispatchedCount > 0 && canCompleteHiring(nextJobStatus)) {
@@ -2283,14 +2429,14 @@ export const CompanyDashboard: React.FC<CompanyDashboardProps> = ({
         );
         showBanner(
           res.smtpConfigured
-            ? `Sent ${res.dispatchedCount} final interview invite(s) via ${res.emailProviderLabel || 'Email Agent'}. Hiring cycle completed for "${selectedJob.title}" — compact history saved, and dashboard data will clear after ${platformRetentionHours}h.`
-            : `Prepared ${res.dispatchedCount} final interview invite(s) (send via Gmail Web or .eml below). Hiring cycle completed for "${selectedJob.title}" — compact history saved, and dashboard data will clear after ${platformRetentionHours}h.`
+            ? `Sent ${res.dispatchedCount} final interview invite(s) and closed hiring cycle — compact history saved, dashboard clears in ${platformRetentionHours}h.`
+            : `Prepared ${res.dispatchedCount} final interview invite(s) and closed hiring cycle — send below via Gmail Web or .eml.`
         );
       } else {
         showBanner(
           res.smtpConfigured
-            ? `Sent ${res.dispatchedCount} final interview invitation email(s) via ${res.emailProviderLabel || 'Email Agent'}.`
-            : `Prepared ${res.dispatchedCount} final interview invitation(s). Send via Gmail Web, .eml, or Open Mail below.`
+            ? `Sent ${res.dispatchedCount} final interview invite(s) and removed them from the pending Top-N list.`
+            : `Prepared ${res.dispatchedCount} final interview invite(s) and removed them from the pending Top-N list.`
         );
       }
     } catch (err) {
@@ -2403,7 +2549,7 @@ export const CompanyDashboard: React.FC<CompanyDashboardProps> = ({
   const activeJobsCount = jobs.filter((j) => isJobPipelineActive(j.status)).length;
   const scheduledPurgeCount = jobs.filter((j) => j.status === 'completed').length;
   const shortlistedCount = applications.filter((a) =>
-    ['shortlisted', 'interview_sent', 'invited_main'].includes(a.status)
+    ['shortlisted', 'interview_sent', 'final_review', 'invited_main'].includes(a.status)
   ).length;
 
   // Filtered entries for Cmd+K Command Palette
@@ -2713,7 +2859,7 @@ export const CompanyDashboard: React.FC<CompanyDashboardProps> = ({
                   const cvOpen = isJobAcceptingCvs(selectedJob.status);
                   const busy = busyJobId === selectedJob.id || retentionBusyJobId === selectedJob.id;
                   const visibleSteps = HIRING_WORKFLOW_STEPS.slice(0, 6);
-                  const ungradedSubmittedMocks = jobInterviews.filter((i) => i.status === 'submitted').length;
+                  const ungradedSubmittedMocks = activeJobInterviews.filter((i) => i.status === 'submitted').length;
                   return (
                     <div className="saas-surface rounded-xl p-4 sm:p-5 space-y-3.5">
                       <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-3">
@@ -3925,10 +4071,10 @@ export const CompanyDashboard: React.FC<CompanyDashboardProps> = ({
                           </div>
                         </div>
 
-                        {/* Independent Screening Controls: Any custom finalist count (1..200 or All), gate, and pass threshold */}
+                        {/* Independent Screening Controls */}
                         <div className="pt-4 border-t border-black/[0.06] space-y-3">
                           <div className="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-12 gap-3 items-end">
-                            <div className="xl:col-span-4">
+                            <div className="xl:col-span-5">
                               <label className="block text-[11px] font-medium text-neutral-500 mb-1">
                                 Additional Relevant Skills (Stage-1 &amp; AI Ranking)
                               </label>
@@ -3954,96 +4100,64 @@ export const CompanyDashboard: React.FC<CompanyDashboardProps> = ({
                                 <option value="flexible">Flexible Top-K</option>
                               </select>
                             </div>
-                            <div className="xl:col-span-4">
+                            <div className="xl:col-span-3">
                               <label className="block text-[11px] font-medium text-neutral-500 mb-1">
-                                Candidates to AI Screen (Pick Any Count)
+                                AI Screen Count
                               </label>
-                              <div className="flex flex-wrap items-center gap-1">
-                                {[3, 4, 5, 10].map((preset) => (
-                                  <button
-                                    key={preset}
-                                    type="button"
-                                    onClick={() => {
-                                      setScreenAllCvs(false);
-                                      setAiTopLimit(preset);
-                                    }}
-                                    className={`px-2 py-1.5 text-xs font-mono tabular-nums rounded-md border transition-colors ${
-                                      !screenAllCvs && aiTopLimit === preset
-                                        ? 'bg-neutral-950 text-white border-neutral-950 font-semibold'
-                                        : 'bg-white text-neutral-700 border-black/[0.1] hover:bg-neutral-50'
-                                    }`}
-                                  >
-                                    {preset}
-                                  </button>
-                                ))}
+                              <div className="flex items-center gap-1.5">
+                                <input
+                                  type="number"
+                                  min={1}
+                                  max={200}
+                                  aria-label="Custom AI screen count"
+                                  value={screenAllCvs ? Math.max(1, cvRankStageApps.length) : aiTopLimit}
+                                  onChange={(e) => {
+                                    setScreenAllCvs(false);
+                                    setAiTopLimit(Math.max(1, Math.min(200, Number(e.target.value) || 1)));
+                                  }}
+                                  className="w-20 saas-input py-1.5 text-xs font-mono tabular-nums text-center"
+                                />
                                 <button
                                   type="button"
-                                  onClick={() => setScreenAllCvs(true)}
+                                  onClick={() => setScreenAllCvs((prev) => !prev)}
                                   className={`px-2.5 py-1.5 text-xs font-medium rounded-md border transition-colors ${
                                     screenAllCvs
                                       ? 'bg-neutral-950 text-white border-neutral-950'
                                       : 'bg-white text-neutral-700 border-black/[0.1] hover:bg-neutral-50'
                                   }`}
                                 >
-                                  All
+                                  All ({cvRankStageApps.length})
                                 </button>
-                                <input
-                                  type="number"
-                                  min={1}
-                                  max={200}
-                                  aria-label="Custom AI screen count"
-                                  value={screenAllCvs ? Math.max(1, applications.length) : aiTopLimit}
-                                  onChange={(e) => {
-                                    setScreenAllCvs(false);
-                                    setAiTopLimit(Math.max(1, Math.min(200, Number(e.target.value) || 1)));
-                                  }}
-                                  className="w-16 saas-input py-1.5 text-xs font-mono tabular-nums text-center"
-                                />
                               </div>
                             </div>
                             <div className="xl:col-span-2">
                               <label className="block text-[11px] font-medium text-neutral-500 mb-1">
                                 Shortlist Cutoff %
                               </label>
-                              <div className="flex items-center gap-1">
-                                {[60, 70, 80].map((thr) => (
-                                  <button
-                                    key={thr}
-                                    type="button"
-                                    onClick={() => setShortlistThreshold(thr)}
-                                    className={`px-1.5 py-1.5 text-[11px] font-mono tabular-nums rounded-md border transition-colors ${
-                                      shortlistThreshold === thr
-                                        ? 'bg-neutral-950 text-white border-neutral-950 font-semibold'
-                                        : 'bg-white text-neutral-700 border-black/[0.1] hover:bg-neutral-50'
-                                    }`}
-                                  >
-                                    {thr}
-                                  </button>
-                                ))}
-                                <input
-                                  type="number"
-                                  min={30}
-                                  max={95}
-                                  aria-label="Shortlist cutoff percentage"
-                                  value={shortlistThreshold}
-                                  onChange={(e) =>
-                                    setShortlistThreshold(Math.max(30, Math.min(95, Number(e.target.value) || 70)))
-                                  }
-                                  className="w-14 saas-input py-1.5 text-xs font-mono tabular-nums text-center"
-                                />
-                              </div>
+                              <input
+                                type="number"
+                                min={30}
+                                max={95}
+                                aria-label="Shortlist cutoff percentage"
+                                value={shortlistThreshold}
+                                onChange={(e) =>
+                                  setShortlistThreshold(Math.max(30, Math.min(95, Number(e.target.value) || 70)))
+                                }
+                                className="w-full saas-input py-1.5 text-xs font-mono tabular-nums text-center"
+                              />
                             </div>
                           </div>
 
                           <div className="flex flex-wrap items-center justify-between gap-3">
                             <p className="text-[11px] text-neutral-500">
-                              Screen exact batch size ({screenAllCvs ? `All ${applications.length}` : `Top ${aiTopLimit}`}) · Auto-shortlist at &ge;{shortlistThreshold}% match
+                              Active queue: <strong className="text-neutral-800">{cvRankStageApps.length}</strong> CV(s) · Screen{' '}
+                              {screenAllCvs ? `All ${cvRankStageApps.length}` : `Top ${Math.min(aiTopLimit, Math.max(1, cvRankStageApps.length))}`} · Auto-shortlist at &ge;{shortlistThreshold}%
                             </p>
                             <button
                               type="button"
                               disabled={
                                 screeningLoading ||
-                                applications.length === 0 ||
+                                cvRankStageApps.length === 0 ||
                                 !canRunScreening(selectedJob.status)
                               }
                               onClick={() => void handleRunAiScreening()}
@@ -4054,12 +4168,10 @@ export const CompanyDashboard: React.FC<CompanyDashboardProps> = ({
                                 : !canRunScreening(selectedJob.status)
                                   ? 'Screening Locked'
                                   : selectedJob.status === 'published'
-                                    ? `Close Intake & AI Screen (${screenAllCvs ? `All ${applications.length}` : `Top ${Math.min(aiTopLimit, applications.length)}`})`
+                                    ? `Close Intake & AI Rank (${screenAllCvs ? `All ${cvRankStageApps.length}` : `Top ${Math.min(aiTopLimit, cvRankStageApps.length)}`})`
                                     : screenAllCvs
-                                      ? `AI Screen All (${applications.length}) CVs`
-                                      : strictPassGate
-                                        ? `Stage-1 Pass (${applications.length}) → AI Top ${aiTopLimit}`
-                                        : `Pre-filter ${applications.length} → AI Top ${aiTopLimit}`}
+                                      ? `Run AI Rank (All ${cvRankStageApps.length})`
+                                      : `Run AI Rank (Top ${Math.min(aiTopLimit, cvRankStageApps.length)})`}
                             </button>
                           </div>
                         </div>
@@ -4086,48 +4198,35 @@ export const CompanyDashboard: React.FC<CompanyDashboardProps> = ({
                         )}
                       </div>
 
-                      {/* Step 4 · Independent Bulk Mock Interview Scheduler (Supports Selected Rows OR Custom Count / All) */}
-                      {applications.length > 0 && (
+                      {/* Step 3 -> Step 4 Handoff: Advance Validated Candidates to Mock Interviews */}
+                      {cvRankStageApps.length > 0 && (
                         <div className="saas-surface rounded-xl px-5 py-3.5 flex flex-col lg:flex-row lg:items-center justify-between gap-3">
                           <div className="text-xs">
                             <p className="font-medium text-neutral-900">
-                              Step 4 · Mock Exam &amp; Invite (
-                              {mockSendAll
-                                ? `${shortlistedPendingMock.length} All`
-                                : `${Math.min(shortlistedPendingMock.length, mockCap)} of ${shortlistedPendingMock.length}`}{' '}
-                              ready)
+                              Advance to Mock Interview ({shortlistedPendingMock.length} qualified ready)
                             </p>
                             <p className="text-neutral-500 mt-0.5">
-                              {!canCreateMockInterviews(selectedJob.status)
-                                ? selectedJob.status === 'published'
-                                  ? 'Close CV intake and run Step 3 (AI Screening) first so new CVs stop before mock interviews begin.'
-                                  : `Mock interview issuance is closed in "${getJobStageMeta(selectedJob.status).shortLabel}" stage.`
-                                : 'Pick any batch count (e.g. 3, 4, 5, All) or select specific candidates in the table below.'}
+                              Moved candidates leave CV Rank and enter the Mock Interviews queue immediately.
                             </p>
                           </div>
                           <div className="flex flex-wrap items-center gap-2 shrink-0">
                             <div className="flex items-center gap-1">
-                              {[3, 4, 5, 10].map((preset) => (
-                                <button
-                                  key={preset}
-                                  type="button"
-                                  onClick={() => {
-                                    setMockSendAll(false);
-                                    setMockCap(preset);
-                                  }}
-                                  className={`px-2 py-1 text-xs font-mono tabular-nums rounded-md border transition-colors ${
-                                    !mockSendAll && mockCap === preset
-                                      ? 'bg-neutral-950 text-white border-neutral-950 font-semibold'
-                                      : 'bg-white text-neutral-700 border-black/[0.1] hover:bg-neutral-50'
-                                  }`}
-                                >
-                                  {preset}
-                                </button>
-                              ))}
+                              <input
+                                type="number"
+                                min={1}
+                                max={100}
+                                aria-label="Mock exam batch count"
+                                value={mockSendAll ? Math.max(1, shortlistedPendingMock.length) : mockCap}
+                                onChange={(e) => {
+                                  setMockSendAll(false);
+                                  setMockCap(Math.max(1, Math.min(100, Number(e.target.value) || 1)));
+                                }}
+                                className="w-16 rounded-md border border-black/[0.1] bg-white px-2 py-1 text-xs font-mono tabular-nums text-center"
+                              />
                               <button
                                 type="button"
-                                onClick={() => setMockSendAll(true)}
-                                className={`px-2 py-1 text-xs font-medium rounded-md border transition-colors ${
+                                onClick={() => setMockSendAll((prev) => !prev)}
+                                className={`px-2.5 py-1 text-xs font-medium rounded-md border transition-colors ${
                                   mockSendAll
                                     ? 'bg-neutral-950 text-white border-neutral-950'
                                     : 'bg-white text-neutral-700 border-black/[0.1] hover:bg-neutral-50'
@@ -4135,18 +4234,6 @@ export const CompanyDashboard: React.FC<CompanyDashboardProps> = ({
                               >
                                 All
                               </button>
-                              <input
-                                type="number"
-                                min={1}
-                                max={100}
-                                aria-label="Custom mock exam batch count"
-                                value={mockSendAll ? Math.max(1, shortlistedPendingMock.length) : mockCap}
-                                onChange={(e) => {
-                                  setMockSendAll(false);
-                                  setMockCap(Math.max(1, Math.min(100, Number(e.target.value) || 1)));
-                                }}
-                                className="w-14 rounded-md border border-black/[0.1] bg-white px-2 py-1 text-xs font-mono tabular-nums text-center"
-                              />
                             </div>
                             <select
                               value={mockScheduleMode}
@@ -4174,21 +4261,19 @@ export const CompanyDashboard: React.FC<CompanyDashboardProps> = ({
                                 !canCreateMockInterviews(selectedJob.status)
                               }
                               onClick={() => void handleBulkCreateMockInterviews()}
-                              className="px-3 py-1.5 text-xs font-medium text-neutral-900 bg-neutral-100 hover:bg-neutral-200 rounded-lg disabled:opacity-40 whitespace-nowrap transition-colors"
+                              className="px-3.5 py-1.5 text-xs font-medium text-white bg-neutral-950 hover:bg-neutral-800 rounded-lg disabled:opacity-40 whitespace-nowrap transition-colors"
                             >
                               {bulkCreatingMocks
-                                ? 'Creating Exams...'
-                                : !canCreateMockInterviews(selectedJob.status)
-                                  ? 'Close Intake First'
-                                  : mockSendAll
-                                    ? `Send Mock Exams (${shortlistedPendingMock.length})`
-                                    : `Send Mock Exams (${Math.min(shortlistedPendingMock.length, mockCap)})`}
+                                ? 'Moving & Creating...'
+                                : mockSendAll
+                                  ? `Move to Mock Interview (${shortlistedPendingMock.length})`
+                                  : `Move Top ${Math.min(shortlistedPendingMock.length, mockCap)} to Mock`}
                             </button>
                           </div>
                         </div>
                       )}
 
-                      {/* Search & Status Filters */}
+                      {/* Search & Moved Queue Summary */}
                       <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
                         <div className="relative flex-1 max-w-sm">
                           <Search className="w-3.5 h-3.5 text-neutral-400 absolute left-3 top-1/2 -translate-y-1/2" />
@@ -4196,35 +4281,29 @@ export const CompanyDashboard: React.FC<CompanyDashboardProps> = ({
                             type="text"
                             value={searchQuery}
                             onChange={(e) => setSearchQuery(e.target.value)}
-                            placeholder="Search candidate name, email, or skill..."
+                            placeholder="Search active CV Rank queue..."
                             className="saas-input pl-8 py-1.5 text-xs"
                           />
                         </div>
 
-                        <div className="flex items-center gap-1 p-0.5 bg-neutral-200/60 rounded-lg overflow-x-auto">
-                          {(
-                            [
-                              ['all', `All (${statusCounts.all})`],
-                              ['submitted', `Submitted (${statusCounts.submitted})`],
-                              ['shortlisted', `Shortlisted (${statusCounts.shortlisted})`],
-                              ['interview_sent', `Mock Sent (${statusCounts.interview_sent})`],
-                              ['invited_main', `Invited (${statusCounts.invited_main})`],
-                              ['rejected', `Rejected (${statusCounts.rejected})`],
-                            ] as const
-                          ).map(([val, label]) => (
+                        <div className="flex flex-wrap items-center gap-3 text-xs text-neutral-500">
+                          <span className="font-mono tabular-nums text-neutral-700">
+                            Active in CV Rank: <strong>{cvRankStageApps.length}</strong>
+                          </span>
+                          {cvMovedToMockCount > 0 && (
                             <button
-                              key={val}
                               type="button"
-                              onClick={() => setStatusFilter(val)}
-                              className={`px-2.5 py-1 text-xs font-medium rounded-md transition-colors whitespace-nowrap shrink-0 ${
-                                statusFilter === val
-                                  ? 'bg-white text-neutral-950 shadow-2xs'
-                                  : 'text-neutral-600 hover:text-neutral-950'
-                              }`}
+                              onClick={() => setActiveTab('interviews')}
+                              className="font-medium text-blue-700 hover:underline whitespace-nowrap"
                             >
-                              {label}
+                              {cvMovedToMockCount} moved to Mock Interviews →
                             </button>
-                          ))}
+                          )}
+                          {cvRejectedCount > 0 && (
+                            <span className="font-mono tabular-nums text-neutral-400">
+                              {cvRejectedCount} rejected
+                            </span>
+                          )}
                         </div>
                       </div>
 
@@ -4241,15 +4320,7 @@ export const CompanyDashboard: React.FC<CompanyDashboardProps> = ({
                               onClick={() => void handleBulkUpdateAppStatus('shortlisted')}
                               className="px-2.5 py-1 font-medium text-emerald-800 bg-emerald-50 border border-emerald-200/80 rounded-md hover:bg-emerald-100 disabled:opacity-50"
                             >
-                              Shortlist Selected
-                            </button>
-                            <button
-                              type="button"
-                              disabled={bulkAppActionBusy}
-                              onClick={() => void handleBulkUpdateAppStatus('rejected')}
-                              className="px-2.5 py-1 font-medium text-red-700 bg-red-50 border border-red-200/80 rounded-md hover:bg-red-100 disabled:opacity-50"
-                            >
-                              Reject Selected
+                              Shortlist
                             </button>
                             {selectedPendingMockApps.length > 0 && selectedJob && canCreateMockInterviews(selectedJob.status) && (
                               <button
@@ -4258,9 +4329,17 @@ export const CompanyDashboard: React.FC<CompanyDashboardProps> = ({
                                 onClick={() => void handleBulkCreateMockInterviews(selectedPendingMockApps)}
                                 className="px-2.5 py-1 font-medium text-white bg-neutral-950 rounded-md hover:bg-neutral-800 disabled:opacity-50"
                               >
-                                Send Mock Exam ({selectedPendingMockApps.length})
+                                Move to Mock Interview ({selectedPendingMockApps.length})
                               </button>
                             )}
+                            <button
+                              type="button"
+                              disabled={bulkAppActionBusy}
+                              onClick={() => void handleBulkUpdateAppStatus('rejected')}
+                              className="px-2.5 py-1 font-medium text-red-700 bg-red-50 border border-red-200/80 rounded-md hover:bg-red-100 disabled:opacity-50"
+                            >
+                              Reject
+                            </button>
                             <button
                               type="button"
                               onClick={() => setSelectedAppIds([])}
@@ -4272,25 +4351,40 @@ export const CompanyDashboard: React.FC<CompanyDashboardProps> = ({
                         </div>
                       )}
 
-                      {/* High-Density Candidate Data Grid */}
+                      {/* High-Density Candidate Data Grid (Active CV Rank Queue Only) */}
                       <div className="saas-surface rounded-xl overflow-hidden">
                         {loadingApps ? (
                           <div className="p-8 text-center text-xs text-neutral-500">Loading CVs...</div>
                         ) : filteredApplications.length === 0 ? (
-                          <div className="p-12 text-center">
-                            <p className="text-sm font-medium text-neutral-900">{t(lang, 'noCvsYet')}</p>
-                            <p className="mt-1 text-xs text-neutral-500">
-                              {t(lang, 'noCvsHint')}
+                          <div className="p-12 text-center space-y-2">
+                            <p className="text-sm font-medium text-neutral-900">
+                              {applications.length === 0 ? t(lang, 'noCvsYet') : 'All candidates in CV Rank have been processed'}
                             </p>
-                            {selectedJob.status === 'published' && (
-                              <button
-                                type="button"
-                                onClick={() => onNavigate(`/apply/${selectedJob.id}`)}
-                                className="mt-4 px-4 py-2 text-xs font-medium text-white bg-neutral-950 rounded-lg"
-                              >
-                                Open Public CV Drop Page
-                              </button>
-                            )}
+                            <p className="text-xs text-neutral-500">
+                              {applications.length === 0
+                                ? t(lang, 'noCvsHint')
+                                : `${cvMovedToMockCount} candidate(s) moved to Mock Interviews${cvRejectedCount > 0 ? ` · ${cvRejectedCount} rejected` : ''}.`}
+                            </p>
+                            <div className="pt-2 flex flex-wrap items-center justify-center gap-2">
+                              {selectedJob.status === 'published' && (
+                                <button
+                                  type="button"
+                                  onClick={() => onNavigate(`/apply/${selectedJob.id}`)}
+                                  className="px-4 py-2 text-xs font-medium text-white bg-neutral-950 rounded-lg"
+                                >
+                                  Open Public CV Drop Page
+                                </button>
+                              )}
+                              {cvMovedToMockCount > 0 && (
+                                <button
+                                  type="button"
+                                  onClick={() => setActiveTab('interviews')}
+                                  className="px-4 py-2 text-xs font-medium text-white bg-neutral-950 rounded-lg hover:bg-neutral-800"
+                                >
+                                  Continue to Mock Interviews ({cvMovedToMockCount}) →
+                                </button>
+                              )}
+                            </div>
                           </div>
                         ) : (
                           <div className="overflow-x-auto">
@@ -4318,7 +4412,6 @@ export const CompanyDashboard: React.FC<CompanyDashboardProps> = ({
                                   <th className="py-2.5 px-3">Rank</th>
                                   <th className="py-2.5 px-4">Candidate</th>
                                   <th className="py-2.5 px-4 text-right">AI Match</th>
-                                  <th className="py-2.5 px-4 text-right">Mock / Integrity</th>
                                   <th className="py-2.5 px-4">Status</th>
                                   <th className="py-2.5 px-4 text-right">Actions</th>
                                 </tr>
@@ -4376,23 +4469,10 @@ export const CompanyDashboard: React.FC<CompanyDashboardProps> = ({
                                         {app.aiScore > 0 ? `${app.aiScore}%` : 'Pending'}
                                       </span>
                                     </td>
-                                    <td className="py-3 px-4 text-right font-mono text-xs tabular-nums text-neutral-600">
-                                      {app.mockScore > 0
-                                        ? `${app.mockScore}% / ${app.integrityScore}%`
-                                        : app.interviewId
-                                          ? 'Link Sent'
-                                          : '—'}
-                                    </td>
                                     <td className="py-3 px-4 whitespace-nowrap text-xs font-medium">
                                       <span
                                         className={`capitalize ${
-                                          app.status === 'invited_main' || app.status === 'shortlisted'
-                                            ? 'text-emerald-700'
-                                            : app.status === 'interview_sent'
-                                              ? 'text-blue-700'
-                                              : app.status === 'rejected'
-                                                ? 'text-red-600'
-                                                : 'text-neutral-600'
+                                          app.status === 'shortlisted' ? 'text-emerald-700' : 'text-neutral-600'
                                         }`}
                                       >
                                         {app.status.replace('_', ' ')}
@@ -4407,107 +4487,36 @@ export const CompanyDashboard: React.FC<CompanyDashboardProps> = ({
                                         >
                                           Inspect CV
                                         </button>
-                                        {app.status === 'submitted' && (
-                                          <button
-                                            type="button"
-                                            onClick={() => void handleUpdateAppStatus(app, 'shortlisted')}
-                                            className="text-emerald-700 hover:underline"
-                                          >
-                                            Shortlist
-                                          </button>
-                                        )}
-                                        {app.status !== 'rejected' && (
-                                          <button
-                                            type="button"
-                                            onClick={() => void handleUpdateAppStatus(app, 'rejected')}
-                                            className="text-neutral-500 hover:text-red-600 hover:underline"
-                                          >
-                                            Reject
-                                          </button>
-                                        )}
-                                        {!app.interviewId ? (
-                                          <button
-                                            type="button"
-                                            disabled={
-                                              creatingInterviewFor === app.id ||
-                                              !canCreateMockInterviews(selectedJob.status)
-                                            }
-                                            title={
-                                              !canCreateMockInterviews(selectedJob.status)
-                                                ? 'Close CV intake (Step 3: Screening) before issuing mock exams'
-                                                : 'Create mock exam & lock CV intake'
-                                            }
-                                            onClick={() => void handleCreateMockInterview(app)}
-                                            className="font-medium text-neutral-800 hover:text-neutral-950 hover:underline disabled:opacity-40"
-                                          >
-                                            {creatingInterviewFor === app.id ? 'Creating...' : 'Send Mock Exam'}
-                                          </button>
-                                        ) : (
-                                          (() => {
-                                            const linkedInt = interviewById.get(app.interviewId);
-                                            return (
-                                              <>
-                                                {linkedInt?.aiReport && (
-                                                  <button
-                                                    type="button"
-                                                    onClick={() => {
-                                                      setSelectedInterviewReport(linkedInt);
-                                                      setActiveTab('interviews');
-                                                    }}
-                                                    className="font-medium text-neutral-900 hover:underline"
-                                                  >
-                                                    Report
-                                                  </button>
-                                                )}
-                                                {linkedInt?.status === 'submitted' && !linkedInt.aiReport && (
-                                                  <button
-                                                    type="button"
-                                                    disabled={evaluatingInterviewId === linkedInt.id}
-                                                    onClick={() => void handleEvaluateInterview(linkedInt)}
-                                                    className="font-medium text-blue-600 hover:underline disabled:opacity-50"
-                                                  >
-                                                    {evaluatingInterviewId === linkedInt.id ? 'Grading...' : 'Grade Exam'}
-                                                  </button>
-                                                )}
-                                                <button
-                                                  type="button"
-                                                  onClick={() => onNavigate(`/interview/${app.interviewId}`)}
-                                                  className="hover:text-neutral-950 hover:underline"
-                                                >
-                                                  Open Exam
-                                                </button>
-                                              </>
-                                            );
-                                          })()
-                                        )}
-                                        {confirmDeleteAppId === app.id ? (
-                                          <span className="inline-flex items-center gap-1">
-                                            <button
-                                              type="button"
-                                              disabled={busyAppId === app.id}
-                                              onClick={() => void handleDeleteApplication(app)}
-                                              className="font-medium text-red-700 hover:underline"
-                                            >
-                                              Confirm?
-                                            </button>
-                                            <button
-                                              type="button"
-                                              onClick={() => setConfirmDeleteAppId('')}
-                                              className="text-neutral-400"
-                                            >
-                                              Cancel
-                                            </button>
-                                          </span>
-                                        ) : (
-                                          <button
-                                            type="button"
-                                            onClick={() => setConfirmDeleteAppId(app.id)}
-                                            className="text-neutral-400 hover:text-red-600"
-                                            aria-label={`Delete ${app.fullName}`}
-                                          >
-                                            <Trash2 className="w-3.5 h-3.5" />
-                                          </button>
-                                        )}
+                                        <button
+                                          type="button"
+                                          onClick={() =>
+                                            void handleUpdateAppStatus(
+                                              app,
+                                              app.status === 'shortlisted' ? 'submitted' : 'shortlisted'
+                                            )
+                                          }
+                                          className="text-emerald-700 hover:underline"
+                                        >
+                                          {app.status === 'shortlisted' ? 'Unshortlist' : 'Shortlist'}
+                                        </button>
+                                        <button
+                                          type="button"
+                                          disabled={
+                                            creatingInterviewFor === app.id ||
+                                            !canCreateMockInterviews(selectedJob.status)
+                                          }
+                                          onClick={() => void handleCreateMockInterview(app)}
+                                          className="font-medium text-neutral-900 hover:underline disabled:opacity-40"
+                                        >
+                                          {creatingInterviewFor === app.id ? 'Moving...' : 'Send Mock →'}
+                                        </button>
+                                        <button
+                                          type="button"
+                                          onClick={() => void handleUpdateAppStatus(app, 'rejected')}
+                                          className="text-neutral-500 hover:text-red-600 hover:underline"
+                                        >
+                                          Reject
+                                        </button>
                                       </div>
                                     </td>
                                   </tr>
@@ -4522,21 +4531,30 @@ export const CompanyDashboard: React.FC<CompanyDashboardProps> = ({
                 </div>
               )}
 
-              {/* TAB 4: MOCK INTERVIEWS & PROCTORING SECURITY REPORTS */}
+              {/* TAB 4: MOCK INTERVIEWS & PROCTORING SECURITY REPORTS (Active Mock Queue Only) */}
               {activeTab === 'interviews' && (
                 <div className="space-y-6">
                   <div className="saas-surface rounded-xl overflow-hidden">
                     <div className="px-5 py-4 border-b border-black/[0.06] flex flex-wrap items-center justify-between gap-3">
-                      <div className="flex items-center gap-3">
+                      <div className="flex flex-wrap items-center gap-3">
                         <h2 className="font-display text-sm font-semibold text-neutral-950">
                           AI Mock Interviews & Proctoring
                         </h2>
                         <span className="font-mono text-xs text-neutral-400 tabular-nums shrink-0">
-                          {jobInterviews.length} sessions
+                          {activeJobInterviews.length} active
                         </span>
+                        {movedToMailerCount > 0 && (
+                          <button
+                            type="button"
+                            onClick={() => setActiveTab('mailer')}
+                            className="text-xs font-medium text-blue-700 hover:underline whitespace-nowrap"
+                          >
+                            {movedToMailerCount} moved to Top-N Mail →
+                          </button>
+                        )}
                       </div>
                       <div className="flex flex-wrap items-center gap-2">
-                        {jobInterviews.some((i) => i.status === 'submitted') && (
+                        {activeJobInterviews.some((i) => i.status === 'submitted') && (
                           <button
                             type="button"
                             disabled={bulkEvaluatingMocks}
@@ -4547,8 +4565,19 @@ export const CompanyDashboard: React.FC<CompanyDashboardProps> = ({
                             <span>
                               {bulkEvaluatingMocks
                                 ? 'Grading Submitted...'
-                                : `Grade All Submitted (${jobInterviews.filter((i) => i.status === 'submitted').length})`}
+                                : `Grade All Submitted (${activeJobInterviews.filter((i) => i.status === 'submitted').length})`}
                             </span>
+                          </button>
+                        )}
+                        {evaluatedMockSessions.length > 0 && (
+                          <button
+                            type="button"
+                            disabled={bulkEvaluatingMocks}
+                            onClick={() => void handleBulkAdvanceEvaluatedToMailer()}
+                            className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium text-white bg-neutral-950 rounded-lg hover:bg-neutral-800 disabled:opacity-50 transition-colors whitespace-nowrap"
+                          >
+                            <span>Advance Evaluated to Top-N Mail ({evaluatedMockSessions.length})</span>
+                            <ArrowRight className="w-3.5 h-3.5" />
                           </button>
                         )}
                         {pendingMockInviteSessions.length > 0 && (
@@ -4562,19 +4591,43 @@ export const CompanyDashboard: React.FC<CompanyDashboardProps> = ({
                             <span>
                               {bulkResendingMockEmails
                                 ? 'Sending Invite Emails...'
-                                : `Email Invited Candidates (${pendingMockInviteSessions.length})`}
+                                : `Email Pending Invites (${pendingMockInviteSessions.length})`}
                             </span>
                           </button>
                         )}
                       </div>
                     </div>
 
-                    {jobInterviews.length === 0 ? (
-                      <div className="p-12 text-center">
-                        <p className="text-sm font-medium text-neutral-900">{t(lang, 'noMocksYet')}</p>
-                        <p className="mt-1 text-xs text-neutral-500">
-                          {t(lang, 'noMocksHint')}
+                    {activeJobInterviews.length === 0 ? (
+                      <div className="p-12 text-center space-y-2">
+                        <p className="text-sm font-medium text-neutral-900">
+                          {jobInterviews.length === 0 ? t(lang, 'noMocksYet') : 'All mock interview candidates have been processed'}
                         </p>
+                        <p className="text-xs text-neutral-500">
+                          {jobInterviews.length === 0
+                            ? t(lang, 'noMocksHint')
+                            : `${movedToMailerCount} candidate(s) moved to Top-N Mail.`}
+                        </p>
+                        <div className="pt-2 flex flex-wrap items-center justify-center gap-2">
+                          {jobInterviews.length === 0 && (
+                            <button
+                              type="button"
+                              onClick={() => setActiveTab('candidates')}
+                              className="px-4 py-2 text-xs font-medium text-white bg-neutral-950 rounded-lg"
+                            >
+                              Go to CV Rank →
+                            </button>
+                          )}
+                          {movedToMailerCount > 0 && (
+                            <button
+                              type="button"
+                              onClick={() => setActiveTab('mailer')}
+                              className="px-4 py-2 text-xs font-medium text-white bg-neutral-950 rounded-lg hover:bg-neutral-800"
+                            >
+                              Continue to Top-N Mail ({movedToMailerCount}) →
+                            </button>
+                          )}
+                        </div>
                       </div>
                     ) : (
                       <div className="overflow-x-auto">
@@ -4589,7 +4642,7 @@ export const CompanyDashboard: React.FC<CompanyDashboardProps> = ({
                             </tr>
                           </thead>
                           <tbody className="divide-y divide-black/[0.05] text-sm">
-                            {jobInterviews.map((item) => (
+                            {activeJobInterviews.map((item) => (
                               <tr key={item.id} className="group hover:bg-neutral-50/70 transition-colors">
                                 <td className="py-3 px-5">
                                   <p className="font-medium text-neutral-950 text-[13px]">{item.candidateFirstName}</p>
@@ -4628,97 +4681,113 @@ export const CompanyDashboard: React.FC<CompanyDashboardProps> = ({
                                 </td>
                                 <td className="py-3 px-5 text-right whitespace-nowrap">
                                   <div className="inline-flex items-center gap-2.5 text-xs text-neutral-500">
-                                    {applicationById.get(item.applicationId)?.email && (
-                                      <button
-                                        type="button"
-                                        disabled={resendingMockEmailId === item.id}
-                                        onClick={() => void handleSendExistingMockInvite(item)}
-                                        className="inline-flex items-center gap-1 font-medium text-neutral-800 hover:text-neutral-950 disabled:opacity-50 transition-colors"
-                                      >
-                                        <Mail className="w-3 h-3" />
-                                        <span>{resendingMockEmailId === item.id ? 'Sending...' : 'Send Email'}</span>
-                                      </button>
-                                    )}
-                                    <button
-                                      type="button"
-                                      onClick={() => setPreviewInterviewQuestions(item)}
-                                      className="inline-flex items-center gap-1 hover:text-neutral-950 transition-colors"
-                                    >
-                                      <Eye className="w-3 h-3" />
-                                      <span>Questions</span>
-                                    </button>
-                                    <button
-                                      type="button"
-                                      onClick={() => void copyToClipboard(getInterviewUrl(item.id), `int-${item.id}`)}
-                                      className="hover:text-neutral-950 transition-colors"
-                                    >
-                                      {copiedId === `int-${item.id}` ? 'Copied Link' : 'Copy URL'}
-                                    </button>
-                                    <button
-                                      type="button"
-                                      onClick={() => onNavigate(`/interview/${item.id}`)}
-                                      className="hover:text-neutral-950 hover:underline transition-colors"
-                                    >
-                                      Open Exam
-                                    </button>
-                                    {item.status === 'submitted' && (
-                                      <button
-                                        type="button"
-                                        disabled={evaluatingInterviewId === item.id}
-                                        onClick={() => void handleEvaluateInterview(item)}
-                                        className="px-2.5 py-1 font-medium text-white bg-neutral-950 rounded-md hover:bg-neutral-800 disabled:opacity-50"
-                                      >
-                                        {evaluatingInterviewId === item.id ? 'Grading...' : 'Run AI Report'}
-                                      </button>
-                                    )}
-                                    {item.status === 'evaluated' && (
-                                      <button
-                                        type="button"
-                                        disabled={evaluatingInterviewId === item.id}
-                                        onClick={() => void handleEvaluateInterview(item)}
-                                        className="inline-flex items-center gap-1 hover:text-neutral-950 disabled:opacity-50"
-                                      >
-                                        <RotateCcw className="w-3 h-3" />
-                                        <span>{evaluatingInterviewId === item.id ? 'Re-grading...' : 'Re-evaluate'}</span>
-                                      </button>
-                                    )}
-                                    {item.aiReport && (
-                                      <button
-                                        type="button"
-                                        onClick={() => setSelectedInterviewReport(item)}
-                                        className="font-medium text-neutral-950 hover:underline"
-                                      >
-                                        View Report →
-                                      </button>
-                                    )}
-                                    {(item.status === 'pending' || item.status === 'in_progress') &&
-                                      (confirmResetInterviewId === item.id ? (
-                                        <span className="inline-flex items-center gap-1">
+                                    {(item.status === 'pending' || item.status === 'in_progress') && (
+                                      <>
+                                        {applicationById.get(item.applicationId)?.email && (
                                           <button
                                             type="button"
-                                            disabled={busyResetInterviewId === item.id}
-                                            onClick={() => void handleResetInterview(item)}
-                                            className="font-medium text-red-700 hover:underline"
+                                            disabled={resendingMockEmailId === item.id}
+                                            onClick={() => void handleSendExistingMockInvite(item)}
+                                            className="inline-flex items-center gap-1 font-medium text-neutral-800 hover:text-neutral-950 disabled:opacity-50 transition-colors"
                                           >
-                                            Confirm Reset?
+                                            <Mail className="w-3 h-3" />
+                                            <span>{resendingMockEmailId === item.id ? 'Sending...' : 'Send Email'}</span>
                                           </button>
-                                          <button
-                                            type="button"
-                                            onClick={() => setConfirmResetInterviewId('')}
-                                            className="text-neutral-400"
-                                          >
-                                            Cancel
-                                          </button>
-                                        </span>
-                                      ) : (
+                                        )}
                                         <button
                                           type="button"
-                                          onClick={() => setConfirmResetInterviewId(item.id)}
-                                          className="text-red-600 hover:underline"
+                                          onClick={() => void copyToClipboard(getInterviewUrl(item.id), `int-${item.id}`)}
+                                          className="hover:text-neutral-950 transition-colors"
                                         >
-                                          Reset
+                                          {copiedId === `int-${item.id}` ? 'Copied Link' : 'Copy URL'}
                                         </button>
-                                      ))}
+                                        <button
+                                          type="button"
+                                          onClick={() => onNavigate(`/interview/${item.id}`)}
+                                          className="hover:text-neutral-950 hover:underline transition-colors"
+                                        >
+                                          Open Exam
+                                        </button>
+                                        {confirmResetInterviewId === item.id ? (
+                                          <span className="inline-flex items-center gap-1">
+                                            <button
+                                              type="button"
+                                              disabled={busyResetInterviewId === item.id}
+                                              onClick={() => void handleResetInterview(item)}
+                                              className="font-medium text-red-700 hover:underline"
+                                            >
+                                              Confirm Reset?
+                                            </button>
+                                            <button
+                                              type="button"
+                                              onClick={() => setConfirmResetInterviewId('')}
+                                              className="text-neutral-400"
+                                            >
+                                              Cancel
+                                            </button>
+                                          </span>
+                                        ) : (
+                                          <button
+                                            type="button"
+                                            onClick={() => setConfirmResetInterviewId(item.id)}
+                                            className="text-red-600 hover:underline"
+                                          >
+                                            Reset
+                                          </button>
+                                        )}
+                                      </>
+                                    )}
+
+                                    {item.status === 'submitted' && (
+                                      <>
+                                        <button
+                                          type="button"
+                                          onClick={() => setPreviewInterviewQuestions(item)}
+                                          className="inline-flex items-center gap-1 hover:text-neutral-950 transition-colors"
+                                        >
+                                          <Eye className="w-3 h-3" />
+                                          <span>Questions</span>
+                                        </button>
+                                        <button
+                                          type="button"
+                                          disabled={evaluatingInterviewId === item.id}
+                                          onClick={() => void handleEvaluateInterview(item)}
+                                          className="px-2.5 py-1 font-medium text-white bg-neutral-950 rounded-md hover:bg-neutral-800 disabled:opacity-50"
+                                        >
+                                          {evaluatingInterviewId === item.id ? 'Grading...' : 'Grade Exam'}
+                                        </button>
+                                      </>
+                                    )}
+
+                                    {item.status === 'evaluated' && (
+                                      <>
+                                        {item.aiReport && (
+                                          <button
+                                            type="button"
+                                            onClick={() => setSelectedInterviewReport(item)}
+                                            className="font-medium text-neutral-950 hover:underline"
+                                          >
+                                            View Report
+                                          </button>
+                                        )}
+                                        <button
+                                          type="button"
+                                          disabled={evaluatingInterviewId === item.id}
+                                          onClick={() => void handleAdvanceSessionToMailer(item)}
+                                          className="px-2.5 py-1 font-medium text-white bg-neutral-950 rounded-md hover:bg-neutral-800 disabled:opacity-50"
+                                        >
+                                          {evaluatingInterviewId === item.id ? 'Moving...' : 'Move to Top-N Mail →'}
+                                        </button>
+                                        <button
+                                          type="button"
+                                          disabled={evaluatingInterviewId === item.id}
+                                          onClick={() => void handleRejectFromMock(item)}
+                                          className="text-neutral-500 hover:text-red-600 hover:underline disabled:opacity-50"
+                                        >
+                                          Reject
+                                        </button>
+                                      </>
+                                    )}
                                   </div>
                                 </td>
                               </tr>
@@ -4760,10 +4829,22 @@ export const CompanyDashboard: React.FC<CompanyDashboardProps> = ({
                       {selectedJob.status !== 'purged' && (
                         <button
                           type="button"
-                          onClick={() => setActiveTab(selectedJob.status === 'draft' ? 'jobs' : 'candidates')}
+                          onClick={() =>
+                            setActiveTab(
+                              selectedJob.status === 'draft'
+                                ? 'jobs'
+                                : selectedJob.status === 'mock_interview'
+                                  ? 'interviews'
+                                  : 'candidates'
+                            )
+                          }
                           className="px-3 py-1.5 text-xs font-medium text-white bg-neutral-950 rounded-lg hover:bg-neutral-800 whitespace-nowrap shrink-0"
                         >
-                          {selectedJob.status === 'draft' ? 'Go to Step 1 (Job Studio)' : 'Go to Step 3–4 (Applicants)'}
+                          {selectedJob.status === 'draft'
+                            ? 'Go to Job Studio'
+                            : selectedJob.status === 'mock_interview'
+                              ? 'Go to Mock Interviews'
+                              : 'Go to CV Rank'}
                         </button>
                       )}
                     </div>
@@ -4802,49 +4883,39 @@ export const CompanyDashboard: React.FC<CompanyDashboardProps> = ({
                         Final Interview Invitation Mailer
                       </h2>
                       <p className="mt-0.5 text-xs text-neutral-500">
-                        Uses saved Template #1 — structured final interview invitation.
+                        Dispatched candidates are moved to Invited and removed from this queue.
                       </p>
                     </div>
 
                     <div>
                       <label className="block text-xs font-medium text-neutral-600 mb-1.5">
-                        Select Top Candidates (Pick Any Count or All)
+                        Top Candidates Count (max 50 per dispatch)
                       </label>
-                      <div className="flex flex-wrap items-center gap-1.5">
-                        {[3, 4, 5, 10].map((preset) => (
-                          <button
-                            key={preset}
-                            type="button"
-                            onClick={() => setTopN(preset)}
-                            className={`px-2.5 py-1.5 text-xs font-medium rounded-lg border font-mono tabular-nums transition-colors ${
-                              topN === preset
-                                ? 'bg-neutral-950 text-white border-neutral-950'
-                                : 'bg-white text-neutral-700 border-black/[0.1] hover:bg-neutral-50'
-                            }`}
-                          >
-                            Top {preset}
-                          </button>
-                        ))}
+                      <div className="flex items-center gap-2">
+                        <input
+                          type="number"
+                          min={1}
+                          max={50}
+                          aria-label="Custom top candidate count"
+                          value={topN}
+                          onChange={(e) => setTopN(Math.max(1, Math.min(50, Number(e.target.value) || 1)))}
+                          className="w-24 saas-input py-1.5 text-xs font-mono tabular-nums text-center"
+                        />
                         <button
                           type="button"
-                          onClick={() => setTopN(Math.max(1, applications.length))}
-                          className={`px-2.5 py-1.5 text-xs font-medium rounded-lg border transition-colors ${
-                            applications.length > 0 && topN >= applications.length
+                          disabled={finalReviewEligibleApps.length === 0}
+                          onClick={() => {
+                            setExcludedMailerIds([]);
+                            setTopN(Math.min(50, Math.max(1, finalReviewEligibleApps.length)));
+                          }}
+                          className={`px-3 py-1.5 text-xs font-medium rounded-lg border transition-colors disabled:opacity-40 ${
+                            finalReviewEligibleApps.length > 0 && topN >= Math.min(50, finalReviewEligibleApps.length)
                               ? 'bg-neutral-950 text-white border-neutral-950'
                               : 'bg-white text-neutral-700 border-black/[0.1] hover:bg-neutral-50'
                           }`}
                         >
-                          All
+                          Select All ({finalReviewEligibleApps.length})
                         </button>
-                        <input
-                          type="number"
-                          min={1}
-                          max={200}
-                          aria-label="Custom top candidate count"
-                          value={topN}
-                          onChange={(e) => setTopN(Math.max(1, Math.min(200, Number(e.target.value) || 1)))}
-                          className="w-16 saas-input py-1.5 text-xs font-mono tabular-nums text-center"
-                        />
                       </div>
                     </div>
 
@@ -4905,7 +4976,7 @@ export const CompanyDashboard: React.FC<CompanyDashboardProps> = ({
                         className="mt-0.5 rounded border-neutral-300 text-neutral-950"
                       />
                       <span>
-                        Complete hiring cycle after dispatch &amp; start {platformRetentionHours}h dashboard cleanup (compact summary preserved in Hiring History).
+                        Also close hiring cycle immediately after invite dispatch (skip Polite Notices and start {platformRetentionHours}h dashboard cleanup).
                       </span>
                     </label>
 
@@ -4959,8 +5030,22 @@ export const CompanyDashboard: React.FC<CompanyDashboardProps> = ({
                         </div>
                       </div>
                       {rankedForMailer.length === 0 ? (
-                        <div className="p-8 text-center text-xs text-neutral-500">
-                          No eligible candidates in this job yet.
+                        <div className="p-8 text-center space-y-2.5 text-xs text-neutral-500">
+                          <p>
+                            {evaluatedMockSessions.length > 0
+                              ? `${evaluatedMockSessions.length} graded candidate(s) are waiting in Mock Interviews.`
+                              : 'No candidates waiting in the Top-N Mail queue right now.'}
+                          </p>
+                          {evaluatedMockSessions.length > 0 && (
+                            <button
+                              type="button"
+                              disabled={bulkEvaluatingMocks}
+                              onClick={() => void handleBulkAdvanceEvaluatedToMailer()}
+                              className="px-3.5 py-1.5 text-xs font-medium text-white bg-neutral-950 rounded-lg hover:bg-neutral-800 disabled:opacity-50"
+                            >
+                              Pull Evaluated Candidates from Mock Interviews ({evaluatedMockSessions.length})
+                            </button>
+                          )}
                         </div>
                       ) : (
                         <div className="divide-y divide-black/[0.05]">
@@ -5015,10 +5100,10 @@ export const CompanyDashboard: React.FC<CompanyDashboardProps> = ({
                       <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
                         <div>
                           <h3 className="font-display text-sm font-semibold text-neutral-950">
-                            Not Selected After Mock Interview ({activeNotSelectedRecipients.length})
+                            Not Selected (Polite Update) ({activeNotSelectedRecipients.length})
                           </h3>
                           <p className="text-xs text-neutral-500 mt-0.5">
-                            Uses saved Template #3 — short, polite, and professional update for candidates not advancing to the final interview.
+                            Remaining candidates outside Final Interview Selection — cleared after notice dispatch.
                           </p>
                         </div>
                         <button
@@ -5038,42 +5123,9 @@ export const CompanyDashboard: React.FC<CompanyDashboardProps> = ({
                         </button>
                       </div>
 
-                      <div className="flex flex-wrap items-center gap-2 text-xs">
-                        <button
-                          type="button"
-                          onClick={() => {
-                            setNotSelectedScope('mock_completed');
-                            setExcludedNotSelectedIds([]);
-                          }}
-                          className={`px-2.5 py-1 rounded-md border transition-colors ${
-                            notSelectedScope === 'mock_completed'
-                              ? 'bg-neutral-950 text-white border-neutral-950 font-medium'
-                              : 'bg-white text-neutral-600 border-black/[0.1] hover:bg-neutral-50'
-                          }`}
-                        >
-                          Mock Interviewed ({mockCompletedNotSelected.length})
-                        </button>
-                        <button
-                          type="button"
-                          onClick={() => {
-                            setNotSelectedScope('all_non_selected');
-                            setExcludedNotSelectedIds([]);
-                          }}
-                          className={`px-2.5 py-1 rounded-md border transition-colors ${
-                            notSelectedScope === 'all_non_selected'
-                              ? 'bg-neutral-950 text-white border-neutral-950 font-medium'
-                              : 'bg-white text-neutral-600 border-black/[0.1] hover:bg-neutral-50'
-                          }`}
-                        >
-                          All Non-Selected ({allNonSelectedCandidates.length})
-                        </button>
-                      </div>
-
                       {nonSelectedForFeedback.length === 0 ? (
                         <p className="text-xs text-neutral-500 py-2">
-                          {notSelectedScope === 'mock_completed'
-                            ? 'No completed mock interview candidates outside the selected Final Interview list yet.'
-                            : 'No non-selected candidates in this job.'}
+                          No remaining un-notified candidates outside the Final Interview list.
                         </p>
                       ) : (
                         <>
@@ -5494,21 +5546,31 @@ export const CompanyDashboard: React.FC<CompanyDashboardProps> = ({
 
             <div className="px-6 py-4 border-t border-black/[0.06] bg-[#FAFAFA] flex flex-wrap items-center justify-between gap-2.5">
               <div className="flex flex-wrap items-center gap-2">
-                <button
-                  type="button"
-                  onClick={() => void handleUpdateAppStatus(inspectedApp, 'shortlisted')}
-                  className="px-3.5 py-2 text-xs font-medium text-white bg-neutral-950 rounded-lg hover:bg-neutral-800"
-                >
-                  Shortlist
-                </button>
-                <button
-                  type="button"
-                  onClick={() => void handleUpdateAppStatus(inspectedApp, 'rejected')}
-                  className="px-3.5 py-2 text-xs font-medium text-red-700 bg-white border border-red-200 rounded-lg hover:bg-red-50"
-                >
-                  Reject
-                </button>
-                {!inspectedApp.interviewId ? (
+                {(inspectedApp.status === 'submitted' || inspectedApp.status === 'shortlisted') && (
+                  <button
+                    type="button"
+                    onClick={() =>
+                      void handleUpdateAppStatus(
+                        inspectedApp,
+                        inspectedApp.status === 'shortlisted' ? 'submitted' : 'shortlisted'
+                      )
+                    }
+                    className="px-3.5 py-2 text-xs font-medium text-white bg-neutral-950 rounded-lg hover:bg-neutral-800"
+                  >
+                    {inspectedApp.status === 'shortlisted' ? 'Unshortlist' : 'Shortlist'}
+                  </button>
+                )}
+                {inspectedApp.status !== 'rejected' && (
+                  <button
+                    type="button"
+                    onClick={() => void handleUpdateAppStatus(inspectedApp, 'rejected')}
+                    className="px-3.5 py-2 text-xs font-medium text-red-700 bg-white border border-red-200 rounded-lg hover:bg-red-50"
+                  >
+                    Reject
+                  </button>
+                )}
+                {!inspectedApp.interviewId &&
+                (inspectedApp.status === 'submitted' || inspectedApp.status === 'shortlisted') ? (
                   <button
                     type="button"
                     disabled={
@@ -5516,40 +5578,23 @@ export const CompanyDashboard: React.FC<CompanyDashboardProps> = ({
                       !selectedJob ||
                       !canCreateMockInterviews(selectedJob.status)
                     }
-                    title={
-                      selectedJob && !canCreateMockInterviews(selectedJob.status)
-                        ? 'Close CV intake (Step 3: Screening) before generating mock exams'
-                        : 'Generate mock exam & lock CV intake'
-                    }
                     onClick={() => void handleCreateMockInterview(inspectedApp)}
                     className="px-3.5 py-2 text-xs font-medium text-neutral-800 bg-white border border-black/[0.1] rounded-lg hover:bg-neutral-100 disabled:opacity-40"
                   >
-                    {creatingInterviewFor === inspectedApp.id
-                      ? 'Generating...'
-                      : selectedJob && !canCreateMockInterviews(selectedJob.status)
-                        ? 'Close Intake First'
-                        : 'Generate Mock Exam'}
+                    {creatingInterviewFor === inspectedApp.id ? 'Moving...' : 'Send Mock →'}
                   </button>
-                ) : (
-                  <>
-                    <button
-                      type="button"
-                      onClick={() =>
-                        void copyToClipboard(getInterviewUrl(inspectedApp.interviewId), `draw-int-${inspectedApp.id}`)
-                      }
-                      className="px-3 py-2 text-xs font-medium text-neutral-800 bg-white border border-black/[0.1] rounded-lg hover:bg-neutral-100"
-                    >
-                      {copiedId === `draw-int-${inspectedApp.id}` ? 'Copied Exam Link' : 'Copy Exam Link'}
-                    </button>
-                    <button
-                      type="button"
-                      onClick={() => onNavigate(`/interview/${inspectedApp.interviewId}`)}
-                      className="px-3 py-2 text-xs font-medium text-neutral-800 bg-white border border-black/[0.1] rounded-lg hover:bg-neutral-100"
-                    >
-                      Open Exam
-                    </button>
-                  </>
-                )}
+                ) : inspectedApp.interviewId ? (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setInspectedApp(null);
+                      setActiveTab('interviews');
+                    }}
+                    className="px-3 py-2 text-xs font-medium text-neutral-800 bg-white border border-black/[0.1] rounded-lg hover:bg-neutral-100"
+                  >
+                    View in Mock Interviews →
+                  </button>
+                ) : null}
               </div>
 
               {confirmDeleteAppId === inspectedApp.id ? (
@@ -5742,6 +5787,38 @@ export const CompanyDashboard: React.FC<CompanyDashboardProps> = ({
                 })}
               </div>
             </div>
+
+            {selectedInterviewReport.status === 'evaluated' && (
+              <div className="px-6 py-4 border-t border-black/[0.06] bg-[#FAFAFA] flex flex-wrap items-center justify-between gap-2.5">
+                <button
+                  type="button"
+                  disabled={evaluatingInterviewId === selectedInterviewReport.id}
+                  onClick={() => void handleEvaluateInterview(selectedInterviewReport)}
+                  className="inline-flex items-center gap-1.5 px-3 py-2 text-xs font-medium text-neutral-700 bg-white border border-black/[0.1] rounded-lg hover:bg-neutral-100 disabled:opacity-50"
+                >
+                  <RotateCcw className="w-3.5 h-3.5" />
+                  <span>{evaluatingInterviewId === selectedInterviewReport.id ? 'Re-grading...' : 'Re-evaluate'}</span>
+                </button>
+                <div className="flex items-center gap-2">
+                  <button
+                    type="button"
+                    disabled={evaluatingInterviewId === selectedInterviewReport.id}
+                    onClick={() => void handleRejectFromMock(selectedInterviewReport)}
+                    className="px-3.5 py-2 text-xs font-medium text-red-700 bg-white border border-red-200 rounded-lg hover:bg-red-50 disabled:opacity-50"
+                  >
+                    Reject
+                  </button>
+                  <button
+                    type="button"
+                    disabled={evaluatingInterviewId === selectedInterviewReport.id}
+                    onClick={() => void handleAdvanceSessionToMailer(selectedInterviewReport)}
+                    className="px-3.5 py-2 text-xs font-medium text-white bg-neutral-950 rounded-lg hover:bg-neutral-800 disabled:opacity-50"
+                  >
+                    Move to Top-N Mail →
+                  </button>
+                </div>
+              </div>
+            )}
           </aside>
         </div>
       )}
@@ -5832,15 +5909,23 @@ export const CompanyDashboard: React.FC<CompanyDashboardProps> = ({
                       key={a.id}
                       type="button"
                       onClick={() => {
-                        setActiveTab('candidates');
-                        setInspectedApp(a);
+                        const targetTab: TabKey =
+                          a.status === 'final_review' || a.status === 'invited_main'
+                            ? 'mailer'
+                            : a.interviewId || a.status === 'interview_sent'
+                              ? 'interviews'
+                              : 'candidates';
+                        setActiveTab(targetTab);
+                        if (targetTab === 'candidates') {
+                          setInspectedApp(a);
+                        }
                         setCommandOpen(false);
                       }}
                       className="w-full flex items-center justify-between gap-3 px-2.5 py-2 rounded-lg text-neutral-700 hover:bg-neutral-100 hover:text-neutral-950 text-left"
                     >
                       <span className="truncate font-medium">{a.fullName}</span>
                       <span className="font-mono text-[11px] text-neutral-400 shrink-0">
-                        {a.aiScore > 0 ? `${a.aiScore}%` : a.status}
+                        {a.aiScore > 0 ? `${a.aiScore}%` : a.status.replace('_', ' ')}
                       </span>
                     </button>
                   ))}

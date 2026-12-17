@@ -207,7 +207,7 @@ service cloud.firestore {
         && isValidString(data.summary, 0, 1000)
         && isValidString(data.cvText, 0, 12000)
         && isValidString(data.cvFileName, 0, 140)
-        && data.status in ['submitted', 'shortlisted', 'interview_sent', 'invited_main', 'rejected']
+        && data.status in ['submitted', 'shortlisted', 'interview_sent', 'final_review', 'invited_main', 'rejected']
         && data.aiScore is number && data.aiScore >= 0 && data.aiScore <= 100
         && data.skillMatchScore is number && data.skillMatchScore >= 0 && data.skillMatchScore <= 100
         && data.responsibilityMatchScore is number && data.responsibilityMatchScore >= 0 && data.responsibilityMatchScore <= 100

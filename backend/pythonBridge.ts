@@ -6,6 +6,7 @@ const ALLOWED_ACTIONS = new Set([
   'health',
   'parse_document',
   'build_job_prompt',
+  'build_fallback_job_post',
   'finalize_job_post',
   'compute_baseline_match',
   'merge_and_rank',
@@ -36,7 +37,9 @@ const agentTelemetry: Record<string, PythonAgentStats> = {
 
 function mapActionToAgent(action: string): string | null {
   if (action === 'parse_document') return 'document_parser';
-  if (action === 'build_job_prompt' || action === 'finalize_job_post') return 'job_post_agent';
+  if (action === 'build_job_prompt' || action === 'build_fallback_job_post' || action === 'finalize_job_post') {
+    return 'job_post_agent';
+  }
   if (action === 'compute_baseline_match' || action === 'merge_and_rank') return 'cv_screening_agent';
   if (
     action === 'evaluate_security' ||

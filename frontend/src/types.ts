@@ -90,7 +90,7 @@ export interface CandidateApplication {
   summary: string;
   cvText: string;
   cvFileName: string;
-  status: 'submitted' | 'shortlisted' | 'interview_sent' | 'invited_main' | 'rejected';
+  status: 'submitted' | 'shortlisted' | 'interview_sent' | 'final_review' | 'invited_main' | 'rejected';
   aiScore: number;
   skillMatchScore: number;
   responsibilityMatchScore: number;

@@ -103,7 +103,7 @@
         "summary": { "type": "string", "maxLength": 1000 },
         "cvText": { "type": "string", "maxLength": 12000 },
         "cvFileName": { "type": "string", "maxLength": 140 },
-        "status": { "type": "string", "enum": ["submitted", "shortlisted", "interview_sent", "invited_main", "rejected"] },
+        "status": { "type": "string", "enum": ["submitted", "shortlisted", "interview_sent", "final_review", "invited_main", "rejected"] },
         "aiScore": { "type": "number" },
         "skillMatchScore": { "type": "number" },
         "responsibilityMatchScore": { "type": "number" },
