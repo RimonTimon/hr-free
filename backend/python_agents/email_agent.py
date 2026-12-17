@@ -1,26 +1,23 @@
-"""Built-in Python Email Delivery Agent (Stdlib smtplib + Free HTTPS APIs).
+"""Built-in Python Google Mail SMTP Email Agent (Stdlib smtplib).
 
 Supports zero-dependency transactional email delivery using Python's built-in
-`smtplib`, `ssl`, `email.message.EmailMessage`, and `urllib.request`:
-  1. Brevo Transactional API (300 free emails/day over HTTPS port 443)
-  2. Resend API (100 free emails/day over HTTPS port 443)
-  3. Built-in Python `smtplib` (Gmail App Password, Outlook, Zoho, custom SMTP)
-  4. Safe `queued_ready` fallback when server credentials are not configured
+`smtplib`, `ssl`, and `email.message.EmailMessage`:
+  1. Google Mail SMTP (`smtp.gmail.com` on port 587 STARTTLS or 465 SSL with App Password)
+  2. Live SMTP credential verification (`verify_smtp`)
+  3. Safe `queued_ready` fallback when Gmail SMTP is not yet configured
 """
 
 from __future__ import annotations
 
-import json
 import os
 import re
 import smtplib
 import ssl
-import urllib.error
-import urllib.request
 from email.message import EmailMessage
-from email.utils import formataddr, parseaddr
+from email.utils import formataddr, formatdate, make_msgid, parseaddr
 from typing import Any
 
+DEFAULT_GMAIL_HOST = "smtp.gmail.com"
 STRICT_EMAIL_RE = re.compile(
     r"^[^\s@,;<>()[\]\\]{1,64}@[^\s@,;<>()[\]\\]{1,190}\.[^\s@,;<>()[\]\\]{2,24}$"
 )
@@ -39,105 +36,115 @@ def _is_valid_email(email: str) -> bool:
 
 
 def _sanitize_error(raw: str) -> str:
-    msg = re.sub(r"xkeysib-[0-9A-Za-z_-]{12,}", "[REDACTED_KEY]", raw)
-    msg = re.sub(r"re_[0-9A-Za-z_-]{12,}", "[REDACTED_KEY]", msg)
-    msg = re.sub(r"AIza[0-9A-Za-z_-]{20,}", "[REDACTED_KEY]", msg)
+    msg = re.sub(r"AIza[0-9A-Za-z_-]{20,}", "[REDACTED_KEY]", raw)
     msg = re.sub(r"gsk_[0-9A-Za-z_-]{16,}", "[REDACTED_KEY]", msg)
     msg = re.sub(r"sk-[0-9A-Za-z_-]{16,}", "[REDACTED_KEY]", msg)
-    return msg[:220] or "Email delivery failed"
+    return msg[:260] or "Google Mail SMTP delivery failed"
 
 
-def _detect_smtp_host(smtp_user: str, explicit_host: str, explicit_port: str) -> tuple[str, int]:
-    host = explicit_host.strip()
-    domain = smtp_user.split("@")[1].lower() if "@" in smtp_user else ""
+def _format_smtp_error(exc: Exception) -> tuple[str, bool]:
+    raw = str(exc or "")
+    lower = raw.lower()
+    if (
+        isinstance(exc, smtplib.SMTPAuthenticationError)
+        or "535" in raw
+        or "5.7.8" in raw
+        or "username and password not accepted" in lower
+        or "invalid credentials" in lower
+    ):
+        return (
+            "Gmail rejected the email or App Password (535). Enable 2-Step Verification on your Google Account and use a 16-character App Password (not your regular Gmail login password).",
+            True,
+        )
+    if "534" in raw or "5.7.9" in raw or "application-specific password required" in lower:
+        return (
+            "Google requires a 16-character App Password for SMTP access. Generate one at myaccount.google.com/apppasswords.",
+            True,
+        )
+    return (_sanitize_error(raw), False)
 
-    if not host and domain:
-        if domain in ("gmail.com", "googlemail.com"):
-            host = "smtp.gmail.com"
-        elif domain in ("outlook.com", "hotmail.com", "live.com"):
-            host = "smtp-mail.outlook.com"
-        elif domain in ("yahoo.com", "yahoo.co.uk"):
-            host = "smtp.mail.yahoo.com"
-        elif domain in ("zoho.com", "zohomail.com"):
-            host = "smtp.zoho.com"
 
+def _normalize_google_host(explicit_host: str) -> str:
+    raw = explicit_host.strip().lower()
+    if not raw:
+        return DEFAULT_GMAIL_HOST
+    if raw in ("smtp.gmail.com", "smtp-relay.gmail.com", "localhost", "127.0.0.1"):
+        return raw
+    return DEFAULT_GMAIL_HOST
+
+
+def _normalize_google_pass(smtp_host: str, raw_pass: str) -> str:
+    cleaned = raw_pass.replace("\r", "").replace("\n", "").replace("\0", "").strip()
+    if not cleaned:
+        return ""
+    if "gmail.com" in smtp_host.lower():
+        return re.sub(r"\s+", "", cleaned)[:200]
+    return cleaned[:200]
+
+
+def _normalize_port(explicit_port: str | int) -> int:
     try:
-        port = int(explicit_port) if explicit_port.strip() else 587
+        port = int(str(explicit_port).strip() or "587")
     except ValueError:
         port = 587
     if port <= 0 or port > 65535:
-        port = 587
+        return 587
+    return port
 
-    return host, port
 
+def get_email_config(override: dict[str, Any] | None = None) -> dict[str, Any]:
+    ovr = override or {}
+    raw_user = str(ovr.get("smtpUser") or os.environ.get("SMTP_USER", "")).strip()
+    _, parsed_user = parseaddr(raw_user)
+    smtp_user = (parsed_user or raw_user).strip().lower()
 
-def get_email_config() -> dict[str, Any]:
-    brevo_key = os.environ.get("BREVO_API_KEY", "").strip()
-    brevo_sender_raw = (
-        os.environ.get("BREVO_SENDER_EMAIL", "")
-        or os.environ.get("SMTP_FROM", "")
-        or os.environ.get("SMTP_USER", "")
-    ).strip()
-    _, brevo_sender_addr = parseaddr(brevo_sender_raw)
+    raw_host = str(ovr.get("smtpHost") or os.environ.get("SMTP_HOST", "")).strip()
+    smtp_host = _normalize_google_host(raw_host) if (raw_host or smtp_user) else ""
 
-    resend_key = os.environ.get("RESEND_API_KEY", "").strip()
-    resend_from = (
-        os.environ.get("RESEND_FROM", "")
-        or os.environ.get("SMTP_FROM", "")
-        or os.environ.get("SMTP_USER", "")
-        or "HireMe <onboarding@resend.dev>"
-    ).strip()
-    _, resend_from_addr = parseaddr(resend_from)
+    smtp_port = _normalize_port(ovr.get("smtpPort") or os.environ.get("SMTP_PORT", "587"))
+    raw_pass = str(ovr.get("smtpPass") or os.environ.get("SMTP_PASS", ""))
+    smtp_pass = _normalize_google_pass(smtp_host or DEFAULT_GMAIL_HOST, raw_pass)
 
-    smtp_user = os.environ.get("SMTP_USER", "").strip()
-    smtp_pass = os.environ.get("SMTP_PASS", "").strip()
-    smtp_host, smtp_port = _detect_smtp_host(
-        smtp_user,
-        os.environ.get("SMTP_HOST", ""),
-        os.environ.get("SMTP_PORT", ""),
+    sender_name = _sanitize_header(
+        ovr.get("senderName") or os.environ.get("SMTP_SENDER_NAME") or "HireMe",
+        80,
+    ) or "HireMe"
+
+    raw_from = str(ovr.get("smtpFrom") or os.environ.get("SMTP_FROM") or smtp_user).strip()
+    parsed_from_name, parsed_from_addr = parseaddr(raw_from)
+    smtp_from_addr = (parsed_from_addr or smtp_user).strip().lower()
+    if parsed_from_name and not ovr.get("senderName") and not os.environ.get("SMTP_SENDER_NAME"):
+        sender_name = _sanitize_header(parsed_from_name, 80) or sender_name
+
+    configured = bool(
+        smtp_host
+        and smtp_user
+        and smtp_pass
+        and _is_valid_email(smtp_user)
+        and _is_valid_email(smtp_from_addr)
     )
-    smtp_from = (os.environ.get("SMTP_FROM", "") or smtp_user).strip()
-    _, smtp_from_addr = parseaddr(smtp_from)
 
-    available: list[str] = []
-    if brevo_key and _is_valid_email(brevo_sender_addr):
-        available.append("brevo")
-    if resend_key and _is_valid_email(resend_from_addr):
-        available.append("resend")
-    if smtp_host and smtp_user and smtp_pass and _is_valid_email(smtp_from_addr):
-        available.append("python_smtp")
-
-    primary = available[0] if available else "manual"
-    if primary == "brevo":
-        label = "Brevo Free API (300/day)"
-        host_display = "api.brevo.com"
-    elif primary == "resend":
-        label = "Resend Free API (100/day)"
-        host_display = "api.resend.com"
-    elif primary == "python_smtp":
-        label = f"Python smtplib ({smtp_host}:{smtp_port})"
+    if configured:
+        primary = "python_smtp"
+        label = f"Google Mail SMTP ({smtp_host}:{smtp_port})"
         host_display = f"{smtp_host}:{smtp_port}"
     else:
-        label = "Free Browser Dispatch (Gmail Web / .eml)"
+        primary = "manual"
+        label = "Not Configured (Browser Dispatch Fallback)"
         host_display = ""
 
     return {
-        "configured": len(available) > 0,
+        "configured": configured,
         "primaryProvider": primary,
         "providerLabel": label,
-        "availableProviders": available,
         "hostDisplay": host_display,
         "_internal": {
-            "brevoKey": brevo_key,
-            "brevoSenderName": _sanitize_header(parseaddr(brevo_sender_raw)[0] or "HireMe", 80),
-            "brevoSenderEmail": brevo_sender_addr,
-            "resendKey": resend_key,
-            "resendFrom": resend_from,
-            "smtpHost": smtp_host,
+            "smtpHost": smtp_host or DEFAULT_GMAIL_HOST,
             "smtpPort": smtp_port,
             "smtpUser": smtp_user,
             "smtpPass": smtp_pass,
-            "smtpFrom": smtp_from,
+            "smtpFromAddr": smtp_from_addr,
+            "senderName": sender_name,
         },
     }
 
@@ -149,88 +156,71 @@ def email_health(_payload: dict[str, Any]) -> dict[str, Any]:
         "smtpConfigured": cfg["configured"],
         "emailProvider": cfg["primaryProvider"],
         "emailProviderLabel": cfg["providerLabel"],
-        "availableProviders": cfg["availableProviders"],
         "smtpHost": cfg["hostDisplay"],
     }
 
 
-def _send_via_brevo(
-    internal: dict[str, Any],
-    to_name: str,
-    to_email: str,
-    subject: str,
-    text_body: str,
-    html_body: str = "",
-) -> None:
-    payload: dict[str, Any] = {
-        "sender": {
-            "name": internal["brevoSenderName"] or "HireMe",
-            "email": internal["brevoSenderEmail"],
-        },
-        "to": [{"email": to_email, "name": to_name or "Candidate"}],
-        "subject": subject,
-        "textContent": text_body,
-    }
-    if html_body:
-        payload["htmlContent"] = html_body
-    req = urllib.request.Request(
-        "https://api.brevo.com/v3/smtp/email",
-        data=json.dumps(payload).encode("utf-8"),
-        headers={
-            "accept": "application/json",
-            "content-type": "application/json",
-            "api-key": internal["brevoKey"],
-        },
-        method="POST",
-    )
-    with urllib.request.urlopen(req, timeout=10) as resp:
-        if resp.status >= 400:
-            raise RuntimeError(f"Brevo returned HTTP {resp.status}")
-
-
-def _send_via_resend(
-    internal: dict[str, Any],
-    to_email: str,
-    subject: str,
-    text_body: str,
-    html_body: str = "",
-) -> None:
-    payload: dict[str, Any] = {
-        "from": internal["resendFrom"],
-        "to": [to_email],
-        "subject": subject,
-        "text": text_body,
-    }
-    if html_body:
-        payload["html"] = html_body
-    req = urllib.request.Request(
-        "https://api.resend.com/emails",
-        data=json.dumps(payload).encode("utf-8"),
-        headers={
-            "Content-Type": "application/json",
-            "Authorization": f"Bearer {internal['resendKey']}",
-        },
-        method="POST",
-    )
-    with urllib.request.urlopen(req, timeout=10) as resp:
-        if resp.status >= 400:
-            raise RuntimeError(f"Resend returned HTTP {resp.status}")
-
-
-def _open_python_smtp(internal: dict[str, Any]) -> smtplib.SMTP:
+def _open_python_smtp(internal: dict[str, Any], allow_local_insecure: bool = False) -> smtplib.SMTP:
     host = internal["smtpHost"]
     port = int(internal["smtpPort"])
     ctx = ssl.create_default_context()
     if port == 465:
-        conn: smtplib.SMTP = smtplib.SMTP_SSL(host, port, timeout=12, context=ctx)
+        conn: smtplib.SMTP = smtplib.SMTP_SSL(host, port, timeout=15, context=ctx)
+        conn.ehlo()
     else:
-        conn = smtplib.SMTP(host, port, timeout=12)
+        conn = smtplib.SMTP(host, port, timeout=15)
         conn.ehlo()
         if conn.has_extn("starttls"):
             conn.starttls(context=ctx)
             conn.ehlo()
+        elif not (allow_local_insecure and host in ("localhost", "127.0.0.1")):
+            conn.quit()
+            raise RuntimeError("SMTP server does not support STARTTLS encryption.")
+
+    auth_mechs = str(conn.esmtp_features.get("auth", "")).upper().split()
+    if "PLAIN" in auth_mechs:
+        conn.esmtp_features["auth"] = "PLAIN"
+    elif "LOGIN" in auth_mechs:
+        conn.esmtp_features["auth"] = "LOGIN"
+
     conn.login(internal["smtpUser"], internal["smtpPass"])
     return conn
+
+
+def verify_smtp(payload: dict[str, Any]) -> dict[str, Any]:
+    cfg = get_email_config(payload if isinstance(payload, dict) else None)
+    internal = cfg["_internal"]
+    if not cfg["configured"]:
+        return {
+            "ok": False,
+            "authError": False,
+            "error": "Enter a valid Gmail address and 16-character Google App Password.",
+        }
+
+    allow_local = internal["smtpHost"] in ("localhost", "127.0.0.1")
+    conn: smtplib.SMTP | None = None
+    try:
+        conn = _open_python_smtp(internal, allow_local_insecure=allow_local)
+        conn.noop()
+        return {
+            "ok": True,
+            "host": internal["smtpHost"],
+            "port": internal["smtpPort"],
+            "user": internal["smtpUser"],
+        }
+    except Exception as exc:
+        err_msg, auth_err = _format_smtp_error(exc)
+        return {
+            "ok": False,
+            "authError": auth_err,
+            "error": err_msg,
+        }
+    finally:
+        if conn is not None:
+            try:
+                conn.quit()
+            except Exception:
+                pass
 
 
 def _send_via_python_smtp(
@@ -241,12 +231,21 @@ def _send_via_python_smtp(
     subject: str,
     text_body: str,
     html_body: str = "",
+    sender_display_name: str = "",
+    reply_to: str = "",
 ) -> None:
     msg = EmailMessage()
-    sender_name, sender_addr = parseaddr(internal["smtpFrom"])
-    msg["From"] = formataddr((sender_name or "HireMe", sender_addr))
+    sender_addr = internal["smtpFromAddr"] or internal["smtpUser"]
+    display_name = _sanitize_header(sender_display_name or internal["senderName"] or "HireMe", 80) or "HireMe"
+    domain = sender_addr.split("@")[1] if "@" in sender_addr else "gmail.com"
+
+    msg["From"] = formataddr((display_name, sender_addr))
     msg["To"] = formataddr((to_name, to_email)) if to_name else to_email
+    if reply_to and _is_valid_email(reply_to) and reply_to.lower() != sender_addr.lower():
+        msg["Reply-To"] = reply_to
     msg["Subject"] = subject
+    msg["Date"] = formatdate(localtime=True)
+    msg["Message-ID"] = make_msgid(domain=domain)
     msg.set_content(text_body, subtype="plain", charset="utf-8")
     if html_body:
         msg.add_alternative(html_body, subtype="html", charset="utf-8")
@@ -258,14 +257,13 @@ def send_emails(payload: dict[str, Any]) -> dict[str, Any]:
     if not isinstance(raw_recipients, list):
         raw_recipients = []
 
-    cfg = get_email_config()
+    cfg = get_email_config(payload.get("smtpConfig") if isinstance(payload.get("smtpConfig"), dict) else None)
     internal = cfg["_internal"]
-    available: list[str] = cfg["availableProviders"]
     primary: str = cfg["primaryProvider"]
+    allow_local = internal["smtpHost"] in ("localhost", "127.0.0.1")
 
     smtp_conn: smtplib.SMTP | None = None
     smtp_connect_err = ""
-
     results: list[dict[str, Any]] = []
 
     try:
@@ -278,6 +276,8 @@ def send_emails(payload: dict[str, Any]) -> dict[str, Any]:
             subject = _sanitize_header(raw.get("subject", "HireMe Update"), 200) or "HireMe Update"
             text_body = str(raw.get("textBody", "")).replace("\r\n", "\n").strip()[:6000]
             html_body = str(raw.get("htmlBody", "")).strip()[:16000]
+            reply_to = _sanitize_header(raw.get("replyTo", ""), 140).lower()
+            sender_display_name = _sanitize_header(raw.get("senderName", ""), 80)
 
             if not _is_valid_email(email_addr):
                 results.append(
@@ -294,7 +294,7 @@ def send_emails(payload: dict[str, Any]) -> dict[str, Any]:
                 )
                 continue
 
-            if not available:
+            if not cfg["configured"]:
                 results.append(
                     {
                         "candidateId": cand_id,
@@ -308,56 +308,55 @@ def send_emails(payload: dict[str, Any]) -> dict[str, Any]:
                 )
                 continue
 
-            delivered_by = ""
+            delivered = False
             last_error = ""
 
-            for provider in available:
+            for attempt in range(2):
                 try:
-                    if provider == "brevo":
-                        _send_via_brevo(internal, full_name, email_addr, subject, text_body, html_body)
-                        delivered_by = "brevo"
-                        break
-                    if provider == "resend":
-                        _send_via_resend(internal, email_addr, subject, text_body, html_body)
-                        delivered_by = "resend"
-                        break
-                    if provider == "python_smtp":
-                        if smtp_conn is None and not smtp_connect_err:
-                            try:
-                                smtp_conn = _open_python_smtp(internal)
-                            except Exception as conn_exc:
-                                smtp_connect_err = _sanitize_error(str(conn_exc))
-                        if smtp_conn is None:
-                            raise RuntimeError(smtp_connect_err or "SMTP connection failed")
-                        _send_via_python_smtp(
-                            smtp_conn, internal, full_name, email_addr, subject, text_body, html_body
-                        )
-                        delivered_by = "python_smtp"
-                        break
-                except urllib.error.HTTPError as http_exc:
-                    err_body = ""
-                    try:
-                        err_body = http_exc.read().decode("utf-8", errors="ignore")
-                    except Exception:
-                        pass
-                    last_error = _sanitize_error(f"HTTP {http_exc.code}: {err_body or http_exc.reason}")
+                    if smtp_conn is None:
+                        if smtp_connect_err and attempt == 0:
+                            raise RuntimeError(smtp_connect_err)
+                        smtp_conn = _open_python_smtp(internal, allow_local_insecure=allow_local)
+                        smtp_connect_err = ""
+                    _send_via_python_smtp(
+                        smtp_conn,
+                        internal,
+                        full_name,
+                        email_addr,
+                        subject,
+                        text_body,
+                        html_body,
+                        sender_display_name=sender_display_name,
+                        reply_to=reply_to,
+                    )
+                    delivered = True
+                    break
+                except smtplib.SMTPServerDisconnected as disc_exc:
+                    last_error = _sanitize_error(str(disc_exc))
+                    smtp_conn = None
+                    if attempt == 0:
+                        continue
                 except Exception as exc:
-                    last_error = _sanitize_error(str(exc))
-                    if provider == "python_smtp" and smtp_conn is not None:
+                    formatted_err, auth_err = _format_smtp_error(exc)
+                    last_error = formatted_err
+                    if smtp_conn is None and auth_err:
+                        smtp_connect_err = formatted_err
+                    if smtp_conn is not None:
                         try:
                             smtp_conn.quit()
                         except Exception:
                             pass
                         smtp_conn = None
+                    break
 
-            if delivered_by:
+            if delivered:
                 results.append(
                     {
                         "candidateId": cand_id,
                         "fullName": full_name,
                         "email": email_addr,
                         "status": "sent_smtp",
-                        "provider": delivered_by,
+                        "provider": "python_smtp",
                         "subject": subject,
                         "bodyPreview": text_body,
                     }
@@ -369,10 +368,10 @@ def send_emails(payload: dict[str, Any]) -> dict[str, Any]:
                         "fullName": full_name,
                         "email": email_addr,
                         "status": "failed",
-                        "provider": primary,
+                        "provider": "python_smtp",
                         "subject": subject,
                         "bodyPreview": text_body,
-                        "error": last_error or "Email delivery failed",
+                        "error": last_error or "Google Mail SMTP delivery failed",
                     }
                 )
     finally:

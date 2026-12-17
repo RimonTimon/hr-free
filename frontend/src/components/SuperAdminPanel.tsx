@@ -17,6 +17,8 @@ import {
 import {
   ArrowLeft,
   ExternalLink,
+  Eye,
+  EyeOff,
   KeyRound,
   Mail,
   RefreshCw,
@@ -56,7 +58,6 @@ import {
   type AdminAgentConfig,
   type AdminAgentStatusResponse,
   type AgentId,
-  type EmailProviderChoice,
   type RotationScope,
 } from '../lib/api';
 import {
@@ -192,14 +193,12 @@ export const SuperAdminPanel: React.FC<SuperAdminPanelProps> = ({
   const [savingSlotId, setSavingSlotId] = useState<string | null>(null);
   const [deletingSlotId, setDeletingSlotId] = useState<string | null>(null);
 
-  const [emailProviderChoice, setEmailProviderChoice] = useState<EmailProviderChoice>('brevo');
-  const [emailApiKeyInput, setEmailApiKeyInput] = useState('');
-  const [emailSenderInput, setEmailSenderInput] = useState('');
   const [emailSenderNameInput, setEmailSenderNameInput] = useState('HireMe');
-  const [emailSmtpHostInput, setEmailSmtpHostInput] = useState('');
+  const [emailSmtpHostInput, setEmailSmtpHostInput] = useState('smtp.gmail.com');
   const [emailSmtpPortInput, setEmailSmtpPortInput] = useState(587);
-  const [emailSmtpUserInput, setEmailSmtpUserInput] = useState('');
+  const [emailSmtpUserInput, setEmailSmtpUserInput] = useState(currentEmail);
   const [emailSmtpPassInput, setEmailSmtpPassInput] = useState('');
+  const [showSmtpPass, setShowSmtpPass] = useState(false);
   const [emailTestRecipient, setEmailTestRecipient] = useState(currentEmail);
   const [savingEmailConfig, setSavingEmailConfig] = useState(false);
   const [testingEmailConfig, setTestingEmailConfig] = useState(false);
@@ -301,17 +300,10 @@ export const SuperAdminPanel: React.FC<SuperAdminPanelProps> = ({
         }
         if (statusData.emailConfig) {
           const ec = statusData.emailConfig;
-          if (ec.primaryProvider === 'brevo' || ec.primaryProvider === 'resend') {
-            setEmailProviderChoice(ec.primaryProvider);
-            setEmailSenderInput(ec.senderEmail || '');
-            setEmailSenderNameInput(ec.senderName || 'HireMe');
-          } else if (ec.primaryProvider === 'python_smtp') {
-            setEmailProviderChoice('smtp');
-            setEmailSmtpHostInput(ec.smtpHost || '');
-            setEmailSmtpPortInput(ec.smtpPort || 587);
-            setEmailSmtpUserInput(ec.smtpUser || '');
-            setEmailSenderInput(ec.senderEmail || '');
-          }
+          setEmailSmtpHostInput(ec.smtpHost || 'smtp.gmail.com');
+          setEmailSmtpPortInput(ec.smtpPort === 465 ? 465 : 587);
+          setEmailSmtpUserInput(ec.smtpUser || currentEmail || '');
+          setEmailSenderNameInput(ec.senderName || 'HireMe');
         }
       }
 
@@ -870,23 +862,16 @@ export const SuperAdminPanel: React.FC<SuperAdminPanelProps> = ({
     setSavingEmailConfig(true);
     setEmailTestResult(null);
     try {
-      const res = await apiSaveAdminEmailConfig(
-        emailProviderChoice === 'smtp'
-          ? {
-              provider: 'smtp',
-              smtpHost: emailSmtpHostInput.trim(),
-              smtpPort: Number(emailSmtpPortInput) || 587,
-              smtpUser: emailSmtpUserInput.trim(),
-              smtpPass: emailSmtpPassInput,
-              smtpFrom: emailSenderInput.trim() || emailSmtpUserInput.trim(),
-            }
-          : {
-              provider: emailProviderChoice,
-              apiKey: emailApiKeyInput.trim(),
-              senderEmail: emailSenderInput.trim(),
-              senderName: emailSenderNameInput.trim() || 'HireMe',
-            }
-      );
+      const gmailUser = emailSmtpUserInput.trim();
+      const res = await apiSaveAdminEmailConfig({
+        provider: 'smtp',
+        smtpHost: emailSmtpHostInput.trim() || 'smtp.gmail.com',
+        smtpPort: Number(emailSmtpPortInput) || 587,
+        smtpUser: gmailUser,
+        smtpPass: emailSmtpPassInput,
+        smtpFrom: gmailUser,
+        senderName: emailSenderNameInput.trim() || 'HireMe',
+      });
       setAgentStatus((prev) =>
         prev
           ? {
@@ -900,16 +885,18 @@ export const SuperAdminPanel: React.FC<SuperAdminPanelProps> = ({
             }
           : prev
       );
-      setEmailApiKeyInput('');
       setEmailSmtpPassInput('');
+      setShowSmtpPass(false);
       setNotice({
         type: 'info',
-        text: `Email delivery configured: ${res.emailConfig.providerLabel}. Run "Send Test Email" to verify live delivery.`,
+        text: res.verified
+          ? `Google Mail SMTP verified & activated (${res.emailConfig.senderEmail}). You can send a test email below to verify inbox delivery.`
+          : `Google Mail SMTP saved: ${res.emailConfig.providerLabel}.`,
       });
     } catch (err) {
       setNotice({
         type: 'error',
-        text: err instanceof Error ? err.message : 'Unable to save email API configuration.',
+        text: err instanceof Error ? err.message : 'Unable to verify or save Google Mail SMTP configuration.',
       });
     } finally {
       setSavingEmailConfig(false);
@@ -2764,14 +2751,14 @@ export const SuperAdminPanel: React.FC<SuperAdminPanelProps> = ({
                   </div>
                 </div>
 
-                {/* Free Email Delivery API Configuration (Brevo / Resend / SMTP) */}
+                {/* Google Mail (Gmail SMTP) Configuration */}
                 <div className="bg-white border border-black/[0.07] rounded-xl p-6 space-y-5">
                   <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
                     <div>
                       <div className="flex items-center gap-2">
                         <Mail className="w-4 h-4 text-neutral-700" />
                         <h2 className="font-display text-sm font-semibold text-neutral-950">
-                          Automatic Email Delivery API
+                          Google Mail (Gmail SMTP) Delivery
                         </h2>
                         <span className="text-neutral-300">·</span>
                         <span
@@ -2780,12 +2767,12 @@ export const SuperAdminPanel: React.FC<SuperAdminPanelProps> = ({
                           }`}
                         >
                           {agentStatus?.smtpConfigured
-                            ? `Active (${agentStatus.emailConfig?.providerLabel || agentStatus.emailProviderLabel || 'Email API'})`
-                            : 'Browser Dispatch Only'}
+                            ? `Active (${agentStatus.emailConfig?.providerLabel || agentStatus.emailProviderLabel || 'Gmail SMTP'})`
+                            : 'Browser Fallback Only'}
                         </span>
                       </div>
                       <p className="text-xs text-neutral-500 mt-1">
-                        Configure free Brevo (300/day), Resend (100/day), or Gmail App Password SMTP for 1-click candidate emails.
+                        Connect your Gmail or Google Workspace account with a 16-character Google App Password for automatic candidate emails.
                       </p>
                     </div>
                     <button
@@ -2793,7 +2780,7 @@ export const SuperAdminPanel: React.FC<SuperAdminPanelProps> = ({
                       onClick={() => setShowEmailForm((prev) => !prev)}
                       className="px-3 py-1.5 rounded-lg border border-black/[0.08] bg-neutral-50 hover:bg-neutral-100 text-xs font-medium text-neutral-800 whitespace-nowrap shrink-0 transition-colors"
                     >
-                      {showEmailForm ? 'Hide Email Setup' : 'Configure / Test Email'}
+                      {showEmailForm ? 'Hide Gmail Setup' : 'Configure / Test Gmail'}
                     </button>
                   </div>
 
@@ -2802,10 +2789,13 @@ export const SuperAdminPanel: React.FC<SuperAdminPanelProps> = ({
                       <div className="flex flex-wrap items-center gap-x-4 gap-y-1 text-neutral-600 font-mono">
                         <span>Driver: {agentStatus.emailConfig.providerLabel}</span>
                         {agentStatus.emailConfig.senderEmail && (
-                          <span>Sender: {agentStatus.emailConfig.senderEmail}</span>
+                          <span>Gmail: {agentStatus.emailConfig.senderEmail}</span>
+                        )}
+                        {agentStatus.emailConfig.senderName && (
+                          <span>From Name: {agentStatus.emailConfig.senderName}</span>
                         )}
                         {agentStatus.emailConfig.keyHint && (
-                          <span>Secret: {agentStatus.emailConfig.keyHint}</span>
+                          <span>App Passkey: {agentStatus.emailConfig.keyHint}</span>
                         )}
                       </div>
                       {agentStatus.emailConfig.source === 'admin' && (
@@ -2815,7 +2805,7 @@ export const SuperAdminPanel: React.FC<SuperAdminPanelProps> = ({
                           onClick={() => void handleClearEmailConfig()}
                           className="text-xs font-medium text-neutral-500 hover:text-red-600 transition-colors"
                         >
-                          Clear Admin Override
+                          Disconnect Gmail SMTP
                         </button>
                       )}
                     </div>
@@ -2824,150 +2814,103 @@ export const SuperAdminPanel: React.FC<SuperAdminPanelProps> = ({
                   {showEmailForm && (
                   <div className="grid grid-cols-1 lg:grid-cols-12 gap-6 items-start border-t border-black/[0.06] pt-5">
                     <form onSubmit={handleSaveEmailConfig} className="lg:col-span-7 space-y-4">
-                      <div className="grid grid-cols-3 gap-2">
-                        {(
-                          [
-                            ['brevo', 'Brevo Free API', '300 emails/day'],
-                            ['resend', 'Resend Free API', '100 emails/day'],
-                            ['smtp', 'Gmail / Custom SMTP', 'App Password'],
-                          ] as const
-                        ).map(([id, title, sub]) => {
-                          const selected = emailProviderChoice === id;
-                          return (
-                            <button
-                              key={id}
-                              type="button"
-                              onClick={() => setEmailProviderChoice(id)}
-                              className={`text-left px-3 py-2 rounded-lg border text-xs transition-colors ${
-                                selected
-                                  ? 'bg-neutral-950 border-neutral-950 text-white'
-                                  : 'bg-white border-black/[0.08] text-neutral-700 hover:bg-neutral-50'
-                              }`}
-                            >
-                              <div className="font-medium truncate">{title}</div>
-                              <div
-                                className={`text-[10px] mt-0.5 ${
-                                  selected ? 'text-neutral-300' : 'text-neutral-400'
-                                }`}
-                              >
-                                {sub}
-                              </div>
-                            </button>
-                          );
-                        })}
+                      <div className="rounded-lg border border-black/[0.07] bg-neutral-50/70 px-3.5 py-2.5 flex flex-wrap items-center justify-between gap-2 text-xs">
+                        <div>
+                          <p className="font-medium text-neutral-900">Google Mail SMTP Server</p>
+                          <p className="text-[11px] text-neutral-500 mt-0.5">
+                            Credentials are verified live against <span className="font-mono">smtp.gmail.com</span> before saving.
+                          </p>
+                        </div>
+                        <a
+                          href="https://myaccount.google.com/apppasswords"
+                          target="_blank"
+                          rel="noopener noreferrer"
+                          className="inline-flex items-center gap-1 text-[11px] font-medium text-neutral-900 hover:underline shrink-0"
+                        >
+                          <span>Create Google App Password</span>
+                          <ExternalLink className="w-3 h-3" />
+                        </a>
                       </div>
 
-                      {emailProviderChoice === 'smtp' ? (
-                        <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-                          <div>
-                            <label className="block text-[11px] font-medium text-neutral-600 mb-1">
-                              SMTP Username / Gmail Address *
-                            </label>
+                      <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                        <div>
+                          <label className="block text-[11px] font-medium text-neutral-600 mb-1">
+                            Gmail Address *
+                          </label>
+                          <input
+                            type="email"
+                            required
+                            value={emailSmtpUserInput}
+                            onChange={(e) => setEmailSmtpUserInput(e.target.value)}
+                            placeholder="yourname@gmail.com"
+                            className="saas-input text-xs font-mono"
+                          />
+                        </div>
+                        <div>
+                          <label className="block text-[11px] font-medium text-neutral-600 mb-1">
+                            Google App Password (16-char Passkey) {agentStatus?.emailConfig?.configured ? '' : '*'}
+                          </label>
+                          <div className="relative">
                             <input
-                              type="text"
-                              value={emailSmtpUserInput}
-                              onChange={(e) => setEmailSmtpUserInput(e.target.value)}
-                              placeholder="you@gmail.com"
-                              className="saas-input text-xs font-mono"
-                            />
-                          </div>
-                          <div>
-                            <label className="block text-[11px] font-medium text-neutral-600 mb-1">
-                              SMTP Password / App Password *
-                            </label>
-                            <input
-                              type="password"
+                              type={showSmtpPass ? 'text' : 'password'}
                               value={emailSmtpPassInput}
                               onChange={(e) => setEmailSmtpPassInput(e.target.value)}
-                              placeholder="16-character App Password"
-                              autoComplete="off"
-                              className="saas-input text-xs font-mono"
+                              placeholder={
+                                agentStatus?.emailConfig?.configured
+                                  ? 'Saved (leave blank to keep current passkey)'
+                                  : 'abcd efgh ijkl mnop'
+                              }
+                              autoComplete="new-password"
+                              className="saas-input text-xs font-mono pr-9"
                             />
+                            <button
+                              type="button"
+                              onClick={() => setShowSmtpPass((prev) => !prev)}
+                              aria-label={showSmtpPass ? 'Hide App Password' : 'Show App Password'}
+                              className="absolute right-2.5 top-1/2 -translate-y-1/2 text-neutral-400 hover:text-neutral-700"
+                            >
+                              {showSmtpPass ? <EyeOff className="w-3.5 h-3.5" /> : <Eye className="w-3.5 h-3.5" />}
+                            </button>
                           </div>
-                          <div>
-                            <label className="block text-[11px] font-medium text-neutral-600 mb-1">
-                              SMTP Host (auto-detected for Gmail/Outlook)
-                            </label>
+                          <p className="text-[10px] text-neutral-400 mt-1">
+                            Spaces are removed automatically. Requires 2-Step Verification enabled on your Google Account.
+                          </p>
+                        </div>
+                        <div>
+                          <label className="block text-[11px] font-medium text-neutral-600 mb-1">
+                            Sender Display Name
+                          </label>
+                          <input
+                            type="text"
+                            value={emailSenderNameInput}
+                            onChange={(e) => setEmailSenderNameInput(e.target.value)}
+                            placeholder="HireMe"
+                            className="saas-input text-xs"
+                          />
+                        </div>
+                        <div>
+                          <label className="block text-[11px] font-medium text-neutral-600 mb-1">
+                            SMTP Host & Port
+                          </label>
+                          <div className="flex gap-2">
                             <input
                               type="text"
                               value={emailSmtpHostInput}
                               onChange={(e) => setEmailSmtpHostInput(e.target.value)}
                               placeholder="smtp.gmail.com"
-                              className="saas-input text-xs font-mono"
+                              className="saas-input text-xs font-mono flex-1"
                             />
-                          </div>
-                          <div>
-                            <label className="block text-[11px] font-medium text-neutral-600 mb-1">
-                              SMTP Port & From Address
-                            </label>
-                            <div className="flex gap-2">
-                              <input
-                                type="number"
-                                value={emailSmtpPortInput}
-                                onChange={(e) => setEmailSmtpPortInput(Number(e.target.value) || 587)}
-                                className="saas-input text-xs font-mono w-24"
-                              />
-                              <input
-                                type="text"
-                                value={emailSenderInput}
-                                onChange={(e) => setEmailSenderInput(e.target.value)}
-                                placeholder="From email (optional)"
-                                className="saas-input text-xs flex-1"
-                              />
-                            </div>
+                            <select
+                              value={emailSmtpPortInput}
+                              onChange={(e) => setEmailSmtpPortInput(Number(e.target.value) || 587)}
+                              className="saas-input text-xs font-mono w-32"
+                            >
+                              <option value={587}>587 (TLS)</option>
+                              <option value={465}>465 (SSL)</option>
+                            </select>
                           </div>
                         </div>
-                      ) : (
-                        <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-                          <div className="sm:col-span-2">
-                            <label className="block text-[11px] font-medium text-neutral-600 mb-1">
-                              {emailProviderChoice === 'brevo'
-                                ? 'Brevo API Key (xkeysib-...) *'
-                                : 'Resend API Key (re_...) *'}
-                            </label>
-                            <input
-                              type="password"
-                              value={emailApiKeyInput}
-                              onChange={(e) => setEmailApiKeyInput(e.target.value)}
-                              placeholder={emailProviderChoice === 'brevo' ? 'xkeysib-...' : 're_...'}
-                              autoComplete="off"
-                              className="saas-input text-xs font-mono"
-                            />
-                          </div>
-                          <div>
-                            <label className="block text-[11px] font-medium text-neutral-600 mb-1">
-                              {emailProviderChoice === 'brevo'
-                                ? 'Verified Sender Email *'
-                                : 'Sender Email (or onboarding@resend.dev)'}
-                            </label>
-                            <input
-                              type="text"
-                              value={emailSenderInput}
-                              onChange={(e) => setEmailSenderInput(e.target.value)}
-                              placeholder={
-                                emailProviderChoice === 'brevo'
-                                  ? 'hr@yourcompany.com'
-                                  : 'HireMe <onboarding@resend.dev>'
-                              }
-                              className="saas-input text-xs"
-                            />
-                          </div>
-                          {emailProviderChoice === 'brevo' && (
-                            <div>
-                              <label className="block text-[11px] font-medium text-neutral-600 mb-1">
-                                Sender Display Name
-                              </label>
-                              <input
-                                type="text"
-                                value={emailSenderNameInput}
-                                onChange={(e) => setEmailSenderNameInput(e.target.value)}
-                                placeholder="HireMe"
-                                className="saas-input text-xs"
-                              />
-                            </div>
-                          )}
-                        </div>
-                      )}
+                      </div>
 
                       <button
                         type="submit"
@@ -2975,17 +2918,21 @@ export const SuperAdminPanel: React.FC<SuperAdminPanelProps> = ({
                         className="inline-flex items-center gap-1.5 py-2 px-4 text-xs font-medium text-white bg-neutral-950 rounded-lg hover:bg-neutral-800 disabled:opacity-50 transition-colors"
                       >
                         {savingEmailConfig && <Loader2 className="w-3.5 h-3.5 animate-spin" />}
-                        <span>{savingEmailConfig ? 'Saving Email Config...' : 'Save & Activate Email API'}</span>
+                        <span>
+                          {savingEmailConfig
+                            ? 'Verifying & Saving Gmail SMTP...'
+                            : 'Save & Verify Gmail SMTP'}
+                        </span>
                       </button>
                     </form>
 
                     {/* Live Test Delivery Box */}
                     <div className="lg:col-span-5 rounded-xl border border-black/[0.06] bg-neutral-50/70 p-4 space-y-3">
                       <h3 className="text-xs font-semibold text-neutral-900">
-                        Verify Live Email Delivery
+                        Verify Live Gmail Delivery
                       </h3>
                       <p className="text-[11px] text-neutral-500 leading-relaxed">
-                        Send a real test email through Python <span className="font-mono">email_agent.py</span> to confirm your API key & verified sender work end-to-end.
+                        Send a real test email through Python <span className="font-mono">email_agent.py</span> via Google SMTP to verify inbox delivery end-to-end.
                       </p>
                       <div>
                         <label className="block text-[11px] font-medium text-neutral-600 mb-1">
@@ -2995,7 +2942,7 @@ export const SuperAdminPanel: React.FC<SuperAdminPanelProps> = ({
                           type="email"
                           value={emailTestRecipient}
                           onChange={(e) => setEmailTestRecipient(e.target.value)}
-                          placeholder={currentEmail || 'admin@example.com'}
+                          placeholder={currentEmail || 'admin@gmail.com'}
                           className="saas-input text-xs"
                         />
                       </div>
@@ -3010,7 +2957,7 @@ export const SuperAdminPanel: React.FC<SuperAdminPanelProps> = ({
                         ) : (
                           <Send className="w-3.5 h-3.5" />
                         )}
-                        <span>{testingEmailConfig ? 'Sending Test...' : 'Send Test Email'}</span>
+                        <span>{testingEmailConfig ? 'Sending via Gmail SMTP...' : 'Send Test Email'}</span>
                       </button>
                       {emailTestResult && (
                         <p

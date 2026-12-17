@@ -297,7 +297,7 @@ export async function apiEvaluateInterview(payload: {
   }>(res);
 }
 
-export type EmailDeliveryProvider = 'brevo' | 'resend' | 'python_smtp' | 'manual';
+export type EmailDeliveryProvider = 'python_smtp' | 'manual';
 
 export interface EmailDispatchItemResult {
   candidateId: string;
@@ -502,7 +502,7 @@ export interface AdminAgentConfig {
   lastError: string | null;
 }
 
-export type EmailProviderChoice = 'brevo' | 'resend' | 'smtp';
+export type EmailProviderChoice = 'smtp';
 
 export interface EmailConfigPublicStatus {
   source: 'admin' | 'env' | 'none';
@@ -734,23 +734,23 @@ export async function apiTestRotationPing(testAll = false) {
 }
 
 export async function apiSaveAdminEmailConfig(payload: {
-  provider: EmailProviderChoice;
-  apiKey?: string;
-  senderEmail?: string;
+  provider?: EmailProviderChoice;
   senderName?: string;
   smtpHost?: string;
   smtpPort?: number;
-  smtpUser?: string;
+  smtpUser: string;
   smtpPass?: string;
   smtpFrom?: string;
+  skipVerify?: boolean;
 }) {
   const headers = await getAuthHeaders();
   const res = await fetch(apiUrl('/api/admin/email-config'), {
     method: 'POST',
     headers,
-    body: JSON.stringify(payload),
+    body: JSON.stringify({ provider: 'smtp', ...payload }),
   });
   return parseResponse<{
+    verified?: boolean;
     emailConfig: EmailConfigPublicStatus;
     smtpConfigured: boolean;
     emailProvider: EmailDeliveryProvider;

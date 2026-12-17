@@ -17,6 +17,7 @@ const ALLOWED_ACTIONS = new Set([
   'fallback_evaluate_answers',
   'build_retention_plan',
   'email_health',
+  'verify_smtp',
   'send_emails',
 ]);
 
@@ -51,7 +52,7 @@ function mapActionToAgent(action: string): string | null {
     return 'mock_interview_agent';
   }
   if (action === 'build_retention_plan') return 'retention_cleanup_agent';
-  if (action === 'email_health' || action === 'send_emails') return 'email_agent';
+  if (action === 'email_health' || action === 'verify_smtp' || action === 'send_emails') return 'email_agent';
   return null;
 }
 
@@ -71,7 +72,7 @@ export async function runPythonAgent<T = Record<string, unknown>>(
   const scriptPath = path.resolve(import.meta.dirname, 'python_agents', 'runner.py');
   const agentKey = mapActionToAgent(action);
   const childEnv =
-    action === 'email_health' || action === 'send_emails'
+    action === 'email_health' || action === 'verify_smtp' || action === 'send_emails'
       ? { ...process.env, ...emailConfigManager.getEffectiveEmailEnv() }
       : process.env;
 

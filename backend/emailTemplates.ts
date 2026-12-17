@@ -214,8 +214,9 @@ export function renderMockInterviewInviteTemplate(
 
   const subject = cleanSingleLine(`Mock Interview Invitation — ${role} | ${company}`, 200);
   const scheduleDisplay = schedule
-    ? `Opens at ${schedule}`
+    ? `Scheduled start: ${schedule}`
     : 'Available now (please complete in one sitting)';
+  const safeInterviewLinkText = interviewUrl || 'Interview link will be shared separately.';
 
   const textLines: string[] = [
     `Dear ${fullName},`,
@@ -225,7 +226,7 @@ export function renderMockInterviewInviteTemplate(
     'MOCK INTERVIEW ACCESS',
     '--------------------------------------------------',
     `• Position: ${role}`,
-    `• Interview Link: ${interviewUrl}`,
+    `• Interview Link: ${safeInterviewLinkText}`,
     `• Schedule: ${scheduleDisplay}`,
     '--------------------------------------------------',
     '',
@@ -250,7 +251,7 @@ export function renderMockInterviewInviteTemplate(
 
   const safeButtonHtml = isSafeHttpUrl(interviewUrl)
     ? `<div style="margin:14px 0 8px;"><a href="${escapeHtml(interviewUrl)}" style="display:inline-block;padding:10px 18px;background-color:#111827;color:#ffffff;text-decoration:none;font-weight:600;border-radius:6px;font-size:13px;">Start Mock Interview</a></div><div style="font-size:12px;color:#525252;word-break:break-all;">Direct link: <a href="${escapeHtml(interviewUrl)}" style="color:#111827;">${escapeHtml(interviewUrl)}</a></div>`
-    : `<div style="font-size:13px;word-break:break-all;">${escapeHtml(interviewUrl)}</div>`;
+    : `<div style="font-size:13px;word-break:break-all;">${escapeHtml(safeInterviewLinkText)}</div>`;
 
   const noteHtml = note
     ? `<div style="margin:18px 0;padding:12px 14px;background-color:#f9fafb;border-left:3px solid #111827;border-radius:4px;"><div style="font-size:12px;font-weight:700;text-transform:uppercase;color:#404040;margin-bottom:4px;">Additional Note</div><div style="white-space:pre-wrap;">${escapeHtml(note)}</div></div>`
@@ -315,13 +316,16 @@ export function renderMockNotSelectedTemplate(
   const openingText = hadMockInterview
     ? `Thank you for taking the time to complete the mock interview for the ${role} position at ${company}. We truly appreciate your effort and interest in joining our team.`
     : `Thank you for applying for the ${role} position at ${company}. We truly appreciate your time and interest in joining our team.`;
+  const decisionText = hadMockInterview
+    ? 'After careful review, we regret to inform you that we will not be moving forward with your application to the final interview stage for this role. This was a difficult decision given the strong group of candidates we evaluated.'
+    : 'After careful review of your application, we regret to inform you that we will not be moving forward with your candidacy for this role at this time. This was a difficult decision given the strong group of applicants we reviewed.';
 
   const textLines: string[] = [
     `Dear ${fullName},`,
     '',
     openingText,
     '',
-    'After careful review, we regret to inform you that we will not be moving forward with your application to the final interview stage for this role. This was a difficult decision given the strong group of candidates we evaluated.',
+    decisionText,
     '',
     'We would be happy to keep your profile in mind for future opportunities that match your background.',
   ];
@@ -350,7 +354,7 @@ export function renderMockNotSelectedTemplate(
   const htmlInner = `
     <p style="margin:0 0 14px;">Dear <strong>${escapeHtml(fullName)}</strong>,</p>
     <p style="margin:0 0 14px;">${openingHtml}</p>
-    <p style="margin:0 0 14px;">After careful review, we regret to inform you that we will not be moving forward with your application to the final interview stage for this role. This was a difficult decision given the strong group of candidates we evaluated.</p>
+    <p style="margin:0 0 14px;">${escapeHtml(decisionText)}</p>
     <p style="margin:0 0 14px;">We would be happy to keep your profile in mind for future opportunities that match your background.</p>
     ${noteHtml}
     <p style="margin:0 0 14px;">Thank you once again for your time, and we wish you every success in your career ahead.</p>
@@ -418,9 +422,9 @@ export function getEmailTemplateCatalog(sample?: {
     },
     {
       id: 'mock_not_selected',
-      title: '3. Not Selected After Mock Interview',
-      audience: 'Candidates who took the mock interview but were not selected for the final round',
-      summary: 'Short, warm, professional, and polite update thanking the candidate for their mock interview time.',
+      title: '3. Rejection / Not Selected Notice',
+      audience: 'Candidates not selected for the next stage (after mock interview or screening)',
+      summary: 'Short, warm, professional, and polite update customized for whether the candidate completed a mock interview.',
       subject: notSelectedSample.subject,
       bodyPreview: notSelectedSample.textBody,
     },

@@ -186,12 +186,10 @@ function downloadEmlFile(res: EmailDispatchItemResult): void {
 
 function formatEmailStatusMeta(res: EmailDispatchItemResult): { label: string; className: string } {
   if (res.status === 'sent_smtp') {
-    if (res.provider === 'brevo') return { label: 'Sent (Brevo)', className: 'text-emerald-700' };
-    if (res.provider === 'resend') return { label: 'Sent (Resend)', className: 'text-emerald-700' };
-    return { label: 'Sent (Python SMTP)', className: 'text-emerald-700' };
+    return { label: 'Sent (Gmail SMTP)', className: 'text-emerald-700' };
   }
   if (res.status === 'queued_ready') {
-    return { label: 'Ready (Free Send)', className: 'text-blue-600' };
+    return { label: 'Ready (Browser Send)', className: 'text-blue-600' };
   }
   return { label: 'Failed', className: 'text-red-700' };
 }
@@ -1799,11 +1797,20 @@ export const CompanyDashboard: React.FC<CompanyDashboardProps> = ({
         ],
       });
       setMockInviteResults(inviteRes.results);
-      showBanner(
-        inviteRes.smtpConfigured
-          ? `Sent Mock Interview Invitation email (with link & rules) to ${app.fullName} via ${inviteRes.emailProviderLabel || 'Email Agent'}.`
-          : `Prepared Mock Interview Invitation email for ${app.fullName}. Send via Gmail Web, .eml, or Open Mail below.`
-      );
+      const sentCount = inviteRes.results.filter((r) => r.status === 'sent_smtp').length;
+      const failedItem = inviteRes.results.find((r) => r.status === 'failed');
+      if (failedItem && sentCount === 0) {
+        showBanner(
+          failedItem.error || `Unable to send mock interview invitation to ${app.fullName}.`,
+          'error'
+        );
+      } else {
+        showBanner(
+          sentCount > 0
+            ? `Sent Mock Interview Invitation email (with link & rules) to ${app.fullName} via Gmail SMTP.`
+            : `Prepared Mock Interview Invitation email for ${app.fullName}. Send via Gmail Web, .eml, or Open Mail below.`
+        );
+      }
     } catch (err) {
       showBanner(err instanceof Error ? err.message : 'Unable to send mock interview invitation email.', 'error');
     } finally {
@@ -1839,11 +1846,18 @@ export const CompanyDashboard: React.FC<CompanyDashboardProps> = ({
         recipients,
       });
       setMockInviteResults(inviteRes.results);
-      showBanner(
-        inviteRes.smtpConfigured
-          ? `Sent Mock Interview Invitation emails to ${inviteRes.dispatchedCount} candidate(s) via ${inviteRes.emailProviderLabel || 'Email Agent'}.`
-          : `Prepared ${inviteRes.dispatchedCount} Mock Interview Invitation email(s). Use Gmail Web, .eml, or Open Mail below.`
-      );
+      const sentCount = inviteRes.results.filter((r) => r.status === 'sent_smtp').length;
+      const failedCount = inviteRes.results.filter((r) => r.status === 'failed').length;
+      const firstErr = inviteRes.results.find((r) => r.status === 'failed')?.error;
+      if (failedCount > 0 && sentCount === 0) {
+        showBanner(firstErr || 'Gmail SMTP failed to send mock interview invitations.', 'error');
+      } else {
+        showBanner(
+          sentCount > 0
+            ? `Sent Mock Interview Invitation emails to ${sentCount} candidate(s) via Gmail SMTP${failedCount > 0 ? ` (${failedCount} failed)` : ''}.`
+            : `Prepared ${inviteRes.dispatchedCount} Mock Interview Invitation email(s). Use Gmail Web, .eml, or Open Mail below.`
+        );
+      }
     } catch (err) {
       showBanner(err instanceof Error ? err.message : 'Unable to send mock interview emails.', 'error');
     } finally {
@@ -1927,31 +1941,49 @@ export const CompanyDashboard: React.FC<CompanyDashboardProps> = ({
 
       await batch.commit();
 
-      const inviteRes = await apiSendMockInvites({
-        jobId: selectedJob.id,
-        companyName: selectedJob.companyName,
-        jobTitle: selectedJob.title,
-        scheduledAtText: scheduledAtIso ? new Date(scheduledAtIso).toLocaleString() : '',
-        recipients: [
-          {
-            id: app.id,
-            fullName: app.fullName,
-            email: app.email,
-            interviewUrl: getInterviewUrl(interviewId),
-          },
-        ],
-      }).catch(() => null);
+      let inviteRes: Awaited<ReturnType<typeof apiSendMockInvites>> | null = null;
+      let emailDispatchError = '';
+      try {
+        inviteRes = await apiSendMockInvites({
+          jobId: selectedJob.id,
+          companyName: selectedJob.companyName,
+          jobTitle: selectedJob.title,
+          scheduledAtText: scheduledAtIso ? new Date(scheduledAtIso).toLocaleString() : '',
+          recipients: [
+            {
+              id: app.id,
+              fullName: app.fullName,
+              email: app.email,
+              interviewUrl: getInterviewUrl(interviewId),
+            },
+          ],
+        });
+      } catch (emailErr) {
+        emailDispatchError = emailErr instanceof Error ? emailErr.message : 'Email dispatch failed';
+      }
+
       if (inviteRes?.results) {
         setMockInviteResults(inviteRes.results);
       }
 
       await Promise.all([loadWorkspaceData(), loadApplicationsForJob(selectedJob.id, true)]);
       setInspectedApp(null);
-      showBanner(
-        inviteRes?.smtpConfigured
-          ? `Moved ${app.fullName} to Mock Interviews (removed from CV Rank) & sent invitation email.`
-          : `Moved ${app.fullName} to Mock Interviews (removed from CV Rank). Open Mock Interviews tab to copy or send the exam link.`
-      );
+
+      const firstItem = inviteRes?.results?.[0];
+      if (emailDispatchError || firstItem?.status === 'failed') {
+        showBanner(
+          `Moved ${app.fullName} to Mock Interviews, but email failed: ${firstItem?.error || emailDispatchError}`,
+          'error'
+        );
+      } else if (firstItem?.status === 'sent_smtp') {
+        showBanner(
+          `Moved ${app.fullName} to Mock Interviews (removed from CV Rank) & sent invitation via Gmail SMTP.`
+        );
+      } else {
+        showBanner(
+          `Moved ${app.fullName} to Mock Interviews (removed from CV Rank). Open Mock Interviews tab to copy or send the exam link.`
+        );
+      }
     } catch (err) {
       showBanner(err instanceof Error ? err.message : 'Unable to create mock interview.', 'error');
     } finally {
@@ -2089,11 +2121,23 @@ export const CompanyDashboard: React.FC<CompanyDashboardProps> = ({
 
       await Promise.all([loadWorkspaceData(), loadApplicationsForJob(selectedJob.id)]);
       setActiveTab('interviews');
-      showBanner(
-        inviteRes.smtpConfigured
-          ? `CV intake permanently locked · Created & emailed ${recipients.length} mock interview room(s) via ${inviteRes.emailProviderLabel || 'Email Agent'}.`
-          : `CV intake permanently locked · Created ${recipients.length} mock interview room(s). Send invite emails below via Gmail Web, .eml, or Open Mail.`
-      );
+      const sentCount = inviteRes.results.filter((r) => r.status === 'sent_smtp').length;
+      const failedCount = inviteRes.results.filter((r) => r.status === 'failed').length;
+      const firstErr = inviteRes.results.find((r) => r.status === 'failed')?.error;
+      if (failedCount > 0 && sentCount === 0) {
+        showBanner(
+          `Created ${recipients.length} mock interview room(s), but Gmail SMTP failed: ${firstErr || 'Check Gmail App Password config.'}`,
+          'error'
+        );
+      } else if (sentCount > 0) {
+        showBanner(
+          `CV intake permanently locked · Created & emailed ${sentCount} mock interview room(s) via Gmail SMTP${failedCount > 0 ? ` (${failedCount} failed)` : ''}.`
+        );
+      } else {
+        showBanner(
+          `CV intake permanently locked · Created ${recipients.length} mock interview room(s). Send invite emails below via Gmail Web, .eml, or Open Mail.`
+        );
+      }
     } catch (err) {
       showBanner(err instanceof Error ? err.message : 'Unable to send bulk mock interviews.', 'error');
     } finally {
@@ -2303,7 +2347,11 @@ export const CompanyDashboard: React.FC<CompanyDashboardProps> = ({
       setFeedbackResults(res.results);
 
       if (res.dispatchedCount === 0) {
-        showBanner('No polite update emails could be dispatched. Check recipient email addresses or SMTP setup.', 'error');
+        const firstErr = res.results.find((r) => r.status === 'failed')?.error;
+        showBanner(
+          firstErr || 'No polite update emails could be dispatched. Check recipient email addresses or Gmail SMTP setup.',
+          'error'
+        );
         return;
       }
 
@@ -2319,9 +2367,11 @@ export const CompanyDashboard: React.FC<CompanyDashboardProps> = ({
       await batch.commit();
       await loadApplicationsForJob(selectedJob.id, true);
 
+      const sentCount = res.results.filter((r) => r.status === 'sent_smtp').length;
+      const failedCount = res.results.filter((r) => r.status === 'failed').length;
       showBanner(
-        res.smtpConfigured
-          ? `Sent polite update emails to ${res.dispatchedCount} candidate(s) and cleared them from the pending list.`
+        sentCount > 0
+          ? `Sent polite update emails to ${sentCount} candidate(s) via Gmail SMTP${failedCount > 0 ? ` (${failedCount} failed)` : ''} and cleared them from the pending list.`
           : `Prepared ${res.dispatchedCount} polite update email(s) and cleared them from the pending list. Send via Gmail Web or .eml below.`
       );
     } catch (err) {
@@ -2373,7 +2423,11 @@ export const CompanyDashboard: React.FC<CompanyDashboardProps> = ({
       setLastDispatchResults(res.results);
 
       if (res.dispatchedCount === 0) {
-        showBanner('No final interview invites could be dispatched. Check email addresses or SMTP configuration.', 'error');
+        const firstErr = res.results.find((r) => r.status === 'failed')?.error;
+        showBanner(
+          firstErr || 'No final interview invites could be dispatched. Check email addresses or Gmail SMTP configuration.',
+          'error'
+        );
         return;
       }
 
@@ -2397,6 +2451,8 @@ export const CompanyDashboard: React.FC<CompanyDashboardProps> = ({
         }
       }
       const dispatchId = generateSafeId('mail');
+      const sentCount = res.results.filter((r) => r.status === 'sent_smtp').length;
+      const failedCount = res.results.filter((r) => r.status === 'failed').length;
       batch.set(doc(db, 'email_dispatches', dispatchId), {
         jobId: selectedJob.id,
         companyId: user.uid,
@@ -2406,7 +2462,7 @@ export const CompanyDashboard: React.FC<CompanyDashboardProps> = ({
         interviewTime: interviewTime.slice(0, 60),
         meetingLink: meetingLink.slice(0, 300),
         recipientCount: res.dispatchedCount,
-        deliveryMode: res.smtpConfigured ? 'smtp' : 'queued_ready',
+        deliveryMode: sentCount > 0 ? 'smtp' : 'queued_ready',
         createdAt: serverTimestamp(),
       });
       await batch.commit();
@@ -2428,14 +2484,14 @@ export const CompanyDashboard: React.FC<CompanyDashboardProps> = ({
           { silentTabSwitch: true }
         );
         showBanner(
-          res.smtpConfigured
-            ? `Sent ${res.dispatchedCount} final interview invite(s) and closed hiring cycle — compact history saved, dashboard clears in ${platformRetentionHours}h.`
+          sentCount > 0
+            ? `Sent ${sentCount} final interview invite(s) via Gmail SMTP${failedCount > 0 ? ` (${failedCount} failed)` : ''} and closed hiring cycle — dashboard clears in ${platformRetentionHours}h.`
             : `Prepared ${res.dispatchedCount} final interview invite(s) and closed hiring cycle — send below via Gmail Web or .eml.`
         );
       } else {
         showBanner(
-          res.smtpConfigured
-            ? `Sent ${res.dispatchedCount} final interview invite(s) and removed them from the pending Top-N list.`
+          sentCount > 0
+            ? `Sent ${sentCount} final interview invite(s) via Gmail SMTP${failedCount > 0 ? ` (${failedCount} failed)` : ''} and removed them from the pending Top-N list.`
             : `Prepared ${res.dispatchedCount} final interview invite(s) and removed them from the pending Top-N list.`
         );
       }

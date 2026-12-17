@@ -1741,7 +1741,7 @@ type EmailDispatchResultItem = {
   fullName: string;
   email: string;
   status: 'sent_smtp' | 'queued_ready' | 'failed';
-  provider?: 'brevo' | 'resend' | 'python_smtp' | 'manual';
+  provider?: 'python_smtp' | 'manual';
   subject: string;
   bodyPreview: string;
   error?: string;
@@ -1754,14 +1754,43 @@ type PreparedEmailItem = {
   subject: string;
   textBody: string;
   htmlBody?: string;
+  replyTo?: string;
+  senderName?: string;
 };
 
-function buildSmtpTransporter() {
+function formatSmtpAuthError(err: unknown, fallback = 'Google Mail SMTP delivery failed'): string {
+  const raw = err instanceof Error ? err.message : String(err || fallback);
+  const lower = raw.toLowerCase();
+  if (
+    lower.includes('535') ||
+    lower.includes('5.7.8') ||
+    lower.includes('username and password not accepted') ||
+    lower.includes('invalid login') ||
+    lower.includes('eauth')
+  ) {
+    return 'Gmail rejected the email or App Password (535). Enable 2-Step Verification on your Google Account and generate a 16-character App Password at myaccount.google.com/apppasswords.';
+  }
+  if (lower.includes('534') || lower.includes('application-specific password required')) {
+    return 'Google requires a 16-character App Password for SMTP access (regular Gmail password is blocked).';
+  }
+  return sanitizeServerError(err, fallback);
+}
+
+function buildSmtpTransporter(override?: {
+  smtpHost?: string;
+  smtpPort?: number;
+  smtpUser?: string;
+  smtpPass?: string;
+  smtpFrom?: string;
+  senderName?: string;
+}) {
   const emailEnv = emailConfigManager.getEffectiveEmailEnv();
-  const smtpHost = emailEnv.SMTP_HOST || '';
-  const smtpUser = emailEnv.SMTP_USER || '';
-  const smtpPass = emailEnv.SMTP_PASS || '';
-  const smtpPort = Number(emailEnv.SMTP_PORT || 587);
+  const smtpHost = override?.smtpHost || emailEnv.SMTP_HOST || '';
+  const smtpUser = override?.smtpUser || emailEnv.SMTP_USER || '';
+  const smtpPass = override?.smtpPass || emailEnv.SMTP_PASS || '';
+  const smtpPort = Number(override?.smtpPort || emailEnv.SMTP_PORT || 587);
+  const smtpFrom = override?.smtpFrom || emailEnv.SMTP_FROM || smtpUser;
+  const senderName = override?.senderName || emailEnv.SMTP_SENDER_NAME || 'HireMe';
   const smtpConfigured = Boolean(smtpHost && smtpUser && smtpPass);
   const transporter = smtpConfigured
     ? nodemailer.createTransport({
@@ -1772,19 +1801,24 @@ function buildSmtpTransporter() {
           user: smtpUser,
           pass: smtpPass,
         },
+        connectionTimeout: 15000,
+        greetingTimeout: 15000,
+        socketTimeout: 20000,
       })
     : null;
   return {
     smtpConfigured,
     transporter,
     smtpHost,
-    smtpFrom: emailEnv.SMTP_FROM || smtpUser,
+    smtpPort,
+    smtpFrom,
+    senderName,
   };
 }
 
-async function dispatchEmailBatch(recipients: PreparedEmailItem[]): Promise<{
+export async function dispatchEmailBatch(recipients: PreparedEmailItem[]): Promise<{
   smtpConfigured: boolean;
-  emailProvider: 'brevo' | 'resend' | 'python_smtp' | 'manual';
+  emailProvider: 'python_smtp' | 'manual';
   emailProviderLabel: string;
   dispatchedCount: number;
   results: EmailDispatchResultItem[];
@@ -1792,7 +1826,7 @@ async function dispatchEmailBatch(recipients: PreparedEmailItem[]): Promise<{
   try {
     const pyResult = await runPythonAgent<{
       smtpConfigured?: boolean;
-      emailProvider?: 'brevo' | 'resend' | 'python_smtp' | 'manual';
+      emailProvider?: 'python_smtp' | 'manual';
       emailProviderLabel?: string;
       dispatchedCount?: number;
       results?: EmailDispatchResultItem[];
@@ -1802,10 +1836,10 @@ async function dispatchEmailBatch(recipients: PreparedEmailItem[]): Promise<{
       const results = pyResult.results;
       return {
         smtpConfigured: Boolean(pyResult.smtpConfigured),
-        emailProvider: pyResult.emailProvider || (pyResult.smtpConfigured ? 'python_smtp' : 'manual'),
+        emailProvider: pyResult.emailProvider === 'python_smtp' || pyResult.smtpConfigured ? 'python_smtp' : 'manual',
         emailProviderLabel:
           pyResult.emailProviderLabel ||
-          (pyResult.smtpConfigured ? 'Python Email Agent' : 'Free Browser Dispatch (Gmail Web / .eml)'),
+          (pyResult.smtpConfigured ? 'Google Mail SMTP' : 'Not Configured (Browser Dispatch Fallback)'),
         dispatchedCount:
           typeof pyResult.dispatchedCount === 'number'
             ? pyResult.dispatchedCount
@@ -1817,8 +1851,8 @@ async function dispatchEmailBatch(recipients: PreparedEmailItem[]): Promise<{
     console.warn('Python email_agent unavailable, falling back:', sanitizeServerError(pyErr, 'python_email_error'));
   }
 
-  // Fallback to Node SMTP transporter if Python runner failed while SMTP env vars are set
-  const { smtpConfigured, transporter, smtpHost, smtpFrom } = buildSmtpTransporter();
+  // Fallback to Node SMTP transporter if Python runner failed while Google SMTP is configured
+  const { smtpConfigured, transporter, smtpHost, smtpPort, smtpFrom, senderName } = buildSmtpTransporter();
   const results: EmailDispatchResultItem[] = [];
   for (const r of recipients) {
     if (!isStrictSingleEmail(r.email)) {
@@ -1837,9 +1871,14 @@ async function dispatchEmailBatch(recipients: PreparedEmailItem[]): Promise<{
 
     if (transporter) {
       try {
+        const displayName = sanitizeEmailHeaderValue(r.senderName || senderName || 'HireMe', 80) || 'HireMe';
+        const replyTo = r.replyTo && isStrictSingleEmail(r.replyTo) && r.replyTo.toLowerCase() !== smtpFrom.toLowerCase()
+          ? r.replyTo
+          : undefined;
         await transporter.sendMail({
-          from: smtpFrom,
+          from: `"${displayName.replace(/"/g, '')}" <${smtpFrom}>`,
           to: r.email,
+          ...(replyTo ? { replyTo } : {}),
           subject: r.subject,
           text: r.textBody,
           ...(r.htmlBody ? { html: r.htmlBody } : {}),
@@ -1862,7 +1901,7 @@ async function dispatchEmailBatch(recipients: PreparedEmailItem[]): Promise<{
           provider: 'python_smtp',
           subject: r.subject,
           bodyPreview: r.textBody,
-          error: sanitizeServerError(sendErr, 'SMTP delivery failed'),
+          error: formatSmtpAuthError(sendErr, 'Google Mail SMTP delivery failed'),
         });
       }
     } else {
@@ -1882,8 +1921,8 @@ async function dispatchEmailBatch(recipients: PreparedEmailItem[]): Promise<{
     smtpConfigured,
     emailProvider: smtpConfigured ? 'python_smtp' : 'manual',
     emailProviderLabel: smtpConfigured
-      ? `SMTP (${smtpHost})`
-      : 'Free Browser Dispatch (Gmail Web / .eml)',
+      ? `Google Mail SMTP (${smtpHost}:${smtpPort})`
+      : 'Not Configured (Browser Dispatch Fallback)',
     dispatchedCount: results.filter((r) => r.status !== 'failed').length,
     results,
   };
@@ -1940,13 +1979,15 @@ app.post('/api/agents/send-invites', requireActiveCompanyAuth, async (req, res) 
     }
 
     const boundedRecipients = recipients.slice(0, 50);
+    const cleanCompany = sanitizeEmailHeaderValue(companyName || 'Our Company', 80) || 'Our Company';
+    const recruiterReplyTo = sanitizeEmailHeaderValue(req.firebaseUser?.email || '', 140);
 
     const prepared: PreparedEmailItem[] = boundedRecipients.map((r) => {
       const fullName = sanitizeEmailHeaderValue(r.fullName || 'Candidate', 100) || 'Candidate';
       const email = sanitizeEmailHeaderValue(r.email || '', 140);
       const rendered = renderFinalInterviewTemplate({
         fullName,
-        companyName: String(companyName || 'Our Company'),
+        companyName: cleanCompany,
         jobTitle: String(jobTitle || 'Open Position'),
         interviewDate: String(interviewDate || 'To be confirmed'),
         interviewTime: String(interviewTime || 'To be confirmed'),
@@ -1963,6 +2004,8 @@ app.post('/api/agents/send-invites', requireActiveCompanyAuth, async (req, res) 
         subject: rendered.subject,
         textBody: rendered.textBody,
         htmlBody: rendered.htmlBody,
+        replyTo: isStrictSingleEmail(recruiterReplyTo) ? recruiterReplyTo : undefined,
+        senderName: `${cleanCompany} · HireMe`,
       };
     });
 
@@ -2003,6 +2046,8 @@ app.post('/api/agents/send-mock-invites', requireActiveCompanyAuth, async (req, 
     }
 
     const boundedRecipients = recipients.slice(0, 50);
+    const cleanCompany = sanitizeEmailHeaderValue(companyName || 'Our Company', 80) || 'Our Company';
+    const recruiterReplyTo = sanitizeEmailHeaderValue(req.firebaseUser?.email || '', 140);
 
     const prepared: PreparedEmailItem[] = boundedRecipients.map((r) => {
       const fullName = sanitizeEmailHeaderValue(r.fullName || 'Candidate', 100) || 'Candidate';
@@ -2010,7 +2055,7 @@ app.post('/api/agents/send-mock-invites', requireActiveCompanyAuth, async (req, 
       const interviewUrl = sanitizeEmailHeaderValue(r.interviewUrl || '', 300);
       const rendered = renderMockInterviewInviteTemplate({
         fullName,
-        companyName: String(companyName || 'Our Company'),
+        companyName: cleanCompany,
         jobTitle: String(jobTitle || 'Open Position'),
         interviewUrl,
         scheduledAtText: String(scheduledAtText || ''),
@@ -2024,6 +2069,8 @@ app.post('/api/agents/send-mock-invites', requireActiveCompanyAuth, async (req, 
         subject: rendered.subject,
         textBody: rendered.textBody,
         htmlBody: rendered.htmlBody,
+        replyTo: isStrictSingleEmail(recruiterReplyTo) ? recruiterReplyTo : undefined,
+        senderName: `${cleanCompany} · HireMe`,
       };
     });
 
@@ -2063,13 +2110,15 @@ app.post('/api/agents/send-feedback', requireActiveCompanyAuth, async (req, res)
     }
 
     const boundedRecipients = recipients.slice(0, 50);
+    const cleanCompany = sanitizeEmailHeaderValue(companyName || 'Our Company', 80) || 'Our Company';
+    const recruiterReplyTo = sanitizeEmailHeaderValue(req.firebaseUser?.email || '', 140);
 
     const prepared: PreparedEmailItem[] = boundedRecipients.map((r) => {
       const fullName = sanitizeEmailHeaderValue(r.fullName || 'Candidate', 100) || 'Candidate';
       const email = sanitizeEmailHeaderValue(r.email || '', 140);
       const rendered = renderMockNotSelectedTemplate({
         fullName,
-        companyName: String(companyName || 'Our Company'),
+        companyName: cleanCompany,
         jobTitle: String(jobTitle || 'Open Position'),
         customMessage: String(customMessage || ''),
         hadMockInterview:
@@ -2083,6 +2132,8 @@ app.post('/api/agents/send-feedback', requireActiveCompanyAuth, async (req, res)
         subject: rendered.subject,
         textBody: rendered.textBody,
         htmlBody: rendered.htmlBody,
+        replyTo: isStrictSingleEmail(recruiterReplyTo) ? recruiterReplyTo : undefined,
+        senderName: `${cleanCompany} · HireMe`,
       };
     });
 
@@ -2134,13 +2185,14 @@ async function hydrateSecretsFromFirestore(req: express.Request): Promise<Firest
     const needEmail = !emailConfigManager.hasAdminConfig() && Boolean(loaded.data.emailConfig);
 
     let aiHealed = false;
+    let emailHealed = false;
     if (needAi) {
       aiHealed = geminiRotator.importPersistentSnapshot(loaded.data.aiPool);
     }
     if (needEmail && loaded.data.emailConfig) {
-      emailConfigManager.importPersistentSnapshot(loaded.data.emailConfig);
+      emailHealed = emailConfigManager.importPersistentSnapshot(loaded.data.emailConfig);
     }
-    if (aiHealed) {
+    if (aiHealed || emailHealed) {
       return persistSecretsToFirestore(req);
     }
     return getFirestoreSyncStatus();
@@ -2161,7 +2213,7 @@ app.get('/api/admin/agent-status', requireSuperAdmin, async (req, res) => {
       runPythonAgent<{ ok: boolean; runtime: string; agents: string[] }>('health'),
       runPythonAgent<{
         smtpConfigured: boolean;
-        emailProvider: 'brevo' | 'resend' | 'python_smtp' | 'manual';
+        emailProvider: 'python_smtp' | 'manual';
         emailProviderLabel: string;
         smtpHost: string;
       }>('email_health').catch(() => ({
@@ -2409,10 +2461,8 @@ app.post('/api/admin/test-rotation', requireSuperAdmin, async (req, res) => {
 app.post('/api/admin/email-config', requireSuperAdmin, async (req, res) => {
   try {
     const body = req.body || {};
-    const emailConfig = emailConfigManager.setRuntimeConfig({
-      provider: body.provider as EmailProviderChoice,
-      apiKey: typeof body.apiKey === 'string' ? body.apiKey : undefined,
-      senderEmail: typeof body.senderEmail === 'string' ? body.senderEmail : undefined,
+    const prepared = emailConfigManager.prepareRuntimeConfig({
+      provider: typeof body.provider === 'string' ? (body.provider as EmailProviderChoice) : 'smtp',
       senderName: typeof body.senderName === 'string' ? body.senderName : undefined,
       smtpHost: typeof body.smtpHost === 'string' ? body.smtpHost : undefined,
       smtpPort: typeof body.smtpPort === 'number' ? body.smtpPort : Number(body.smtpPort) || undefined,
@@ -2420,10 +2470,42 @@ app.post('/api/admin/email-config', requireSuperAdmin, async (req, res) => {
       smtpPass: typeof body.smtpPass === 'string' ? body.smtpPass : undefined,
       smtpFrom: typeof body.smtpFrom === 'string' ? body.smtpFrom : undefined,
     });
+
+    let verified = false;
+    if (body.skipVerify !== true) {
+      let verifyResult: { ok: boolean; error?: string } | null = null;
+      try {
+        verifyResult = await runPythonAgent<{ ok: boolean; authError?: boolean; error?: string }>(
+          'verify_smtp',
+          prepared as unknown as Record<string, unknown>,
+          15_000
+        );
+      } catch {
+        const { transporter } = buildSmtpTransporter(prepared);
+        if (transporter) {
+          try {
+            await transporter.verify();
+            verifyResult = { ok: true };
+          } catch (err) {
+            verifyResult = { ok: false, error: formatSmtpAuthError(err, 'Gmail SMTP verification failed.') };
+          }
+        }
+      }
+
+      if (verifyResult && !verifyResult.ok) {
+        res.status(400).json({
+          error: verifyResult.error || 'Google Mail SMTP rejected the provided Gmail address or App Password.',
+        });
+        return;
+      }
+      verified = Boolean(verifyResult?.ok);
+    }
+
+    const emailConfig = emailConfigManager.commitRuntimeConfig(prepared);
     const firestoreSync = await persistSecretsToFirestore(req);
     const emailHealth = await runPythonAgent<{
       smtpConfigured: boolean;
-      emailProvider: 'brevo' | 'resend' | 'python_smtp' | 'manual';
+      emailProvider: 'python_smtp' | 'manual';
       emailProviderLabel: string;
       smtpHost: string;
     }>('email_health').catch(() => ({
@@ -2433,6 +2515,7 @@ app.post('/api/admin/email-config', requireSuperAdmin, async (req, res) => {
       smtpHost: emailConfig.smtpHost,
     }));
     res.json({
+      verified,
       emailConfig,
       smtpConfigured: emailHealth.smtpConfigured,
       emailProvider: emailHealth.emailProvider,
@@ -2441,7 +2524,7 @@ app.post('/api/admin/email-config', requireSuperAdmin, async (req, res) => {
       firestoreSync,
     });
   } catch (err) {
-    res.status(400).json({ error: sanitizeServerError(err, 'Failed to save email configuration') });
+    res.status(400).json({ error: sanitizeServerError(err, 'Failed to save Google Mail SMTP configuration') });
   }
 });
 
@@ -2450,7 +2533,7 @@ app.delete('/api/admin/email-config', requireSuperAdmin, async (req, res) => {
   const firestoreSync = await persistSecretsToFirestore(req);
   const emailHealth = await runPythonAgent<{
     smtpConfigured: boolean;
-    emailProvider: 'brevo' | 'resend' | 'python_smtp' | 'manual';
+    emailProvider: 'python_smtp' | 'manual';
     emailProviderLabel: string;
     smtpHost: string;
   }>('email_health').catch(() => ({
@@ -2481,7 +2564,7 @@ app.post('/api/admin/email-test', requireSuperAdmin, async (req, res) => {
     const emailConfig = emailConfigManager.getPublicStatus();
     if (!emailConfig.configured) {
       res.status(400).json({
-        error: 'Configure Brevo, Resend, or SMTP above before running a live email delivery test.',
+        error: 'Configure Google Mail (Gmail SMTP + App Password) above before sending a test email.',
       });
       return;
     }
@@ -2489,11 +2572,11 @@ app.post('/api/admin/email-test', requireSuperAdmin, async (req, res) => {
     const rendered = renderFinalInterviewTemplate({
       fullName: req.firebaseUser?.name || 'Admin',
       companyName: 'HireMe System Test',
-      jobTitle: 'Email Delivery Verification',
+      jobTitle: 'Google Mail SMTP Verification',
       interviewDate: new Date().toLocaleDateString(),
       interviewTime: new Date().toLocaleTimeString(),
-      meetingLink: 'https://hireme.local/test-ok',
-      customMessage: `This is an automated email configuration verification from HireMe Super Admin using ${emailConfig.providerLabel}.`,
+      meetingLink: 'https://hireme.local/smtp-verified',
+      customMessage: `This automated verification email confirms Google Mail SMTP (${emailConfig.smtpHost}:${emailConfig.smtpPort}) is live and delivering formatted HTML + plain-text emails from ${emailConfig.senderEmail}.`,
       hadMockInterview: false,
     });
 
@@ -2502,16 +2585,17 @@ app.post('/api/admin/email-test', requireSuperAdmin, async (req, res) => {
         candidateId: 'admin-test',
         fullName: req.firebaseUser?.name || 'Admin',
         email: requestedTo,
-        subject: `[Test] ${rendered.subject}`,
+        subject: `[Gmail SMTP Test OK] ${rendered.subject}`,
         textBody: rendered.textBody,
         htmlBody: rendered.htmlBody,
+        senderName: emailConfig.senderName || 'HireMe',
       },
     ]);
 
     const item = batch.results[0];
-    if (!item || item.status === 'failed') {
+    if (!item || item.status !== 'sent_smtp') {
       res.status(502).json({
-        error: item?.error || 'Test email failed to deliver.',
+        error: item?.error || 'Test email was not sent via Google Mail SMTP.',
         emailConfig,
         result: item || null,
       });
@@ -2519,7 +2603,7 @@ app.post('/api/admin/email-test', requireSuperAdmin, async (req, res) => {
     }
 
     res.json({
-      ok: item.status === 'sent_smtp',
+      ok: true,
       status: item.status,
       provider: batch.emailProvider,
       providerLabel: batch.emailProviderLabel,

@@ -218,13 +218,16 @@ export async function loadAdminSecretsFromFirestore(
       return { ok: true, found: false };
     }
 
+    const rawEmail = decoded.emailConfig as EmailRuntimeConfigStored | null | undefined;
+    const validEmail = rawEmail && rawEmail.provider === 'smtp' ? rawEmail : null;
+
     return {
       ok: true,
       found: true,
       data: {
         version: Number(decoded.version || 1),
         aiPool: decoded.aiPool as AIRouterPersistentSnapshot,
-        emailConfig: (decoded.emailConfig as EmailRuntimeConfigStored | null | undefined) ?? null,
+        emailConfig: validEmail,
         updatedAt: typeof decoded.updatedAt === 'string' ? decoded.updatedAt : undefined,
       },
     };
@@ -267,10 +270,11 @@ export async function saveAdminSecretsToFirestore(
     const fields: Record<string, FirestoreValue> = {
       version: { integerValue: '1' },
       aiPool: toFirestoreValue(cleanPool),
+      emailConfig:
+        payload.emailConfig && payload.emailConfig.provider === 'smtp'
+          ? toFirestoreValue(payload.emailConfig)
+          : { nullValue: null },
     };
-    if (payload.emailConfig) {
-      fields.emailConfig = toFirestoreValue(payload.emailConfig);
-    }
 
     const docName = `projects/${fb.projectId}/databases/${fb.databaseId}/documents/admin_secrets/runtime`;
     const commitUrl = `https://firestore.googleapis.com/v1/projects/${fb.projectId}/databases/${fb.databaseId}/documents:commit`;
