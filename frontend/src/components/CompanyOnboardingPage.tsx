@@ -258,28 +258,28 @@ export const CompanyOnboardingPage: React.FC<CompanyOnboardingPageProps> = ({
   };
 
   return (
-    <div className="min-h-screen bg-[#F8FAFC] text-slate-900 flex flex-col">
-      <header className="h-14 border-b border-slate-900/[0.07] bg-white/90 backdrop-blur-md px-4 sm:px-6 lg:px-8 flex items-center justify-between gap-6">
+    <div className="min-h-screen bg-[#FAFAFA] text-zinc-900 flex flex-col">
+      <header className="h-14 border-b border-zinc-950/[0.08] bg-white/90 backdrop-blur-md px-4 sm:px-6 lg:px-8 flex items-center justify-between gap-6">
         <button
           type="button"
           onClick={() => onNavigate('/')}
-          className="font-display text-sm font-bold tracking-tight text-slate-950 flex items-center gap-2 whitespace-nowrap shrink-0"
+          className="font-display text-sm font-bold tracking-tight text-zinc-950 flex items-center gap-2 whitespace-nowrap shrink-0"
         >
-          <span className="inline-flex h-6 w-6 items-center justify-center rounded-md bg-blue-600 text-[11px] font-bold text-white">
+          <span className="inline-flex h-6 w-6 items-center justify-center rounded-md bg-zinc-950 text-[11px] font-bold text-white">
             H
           </span>
           <span>HireMe</span>
         </button>
 
         <div className="flex items-center gap-4 text-xs shrink-0">
-          <span className="hidden sm:inline-flex items-center gap-1.5 text-slate-500">
-            <CheckCircle2 className="w-3.5 h-3.5 text-emerald-600" />
+          <span className="hidden sm:inline-flex items-center gap-1.5 text-zinc-500">
+            <CheckCircle2 className="w-3.5 h-3.5 text-zinc-900" />
             <span>{detectedEmail || contactEmail || 'Google Account'}</span>
           </span>
           <button
             type="button"
             onClick={() => void onSignOut()}
-            className="inline-flex items-center gap-1.5 font-medium text-slate-600 hover:text-slate-950 transition-colors whitespace-nowrap shrink-0"
+            className="inline-flex items-center gap-1.5 font-medium text-zinc-600 hover:text-zinc-950 transition-colors whitespace-nowrap shrink-0"
           >
             <LogOut className="w-3.5 h-3.5" />
             <span>Sign Out</span>
@@ -290,10 +290,10 @@ export const CompanyOnboardingPage: React.FC<CompanyOnboardingPageProps> = ({
       <main className="flex-1 flex items-center justify-center p-4 sm:p-8">
         <div className="w-full max-w-2xl grid grid-cols-1 gap-6">
           <div>
-            <h1 className="font-display text-2xl sm:text-3xl font-bold tracking-tight text-slate-950">
+            <h1 className="font-display text-2xl sm:text-3xl font-bold tracking-tight text-zinc-950">
               {existingProfile ? 'Update Company Profile' : 'Set Up Your Hiring Workspace'}
             </h1>
-            <p className="mt-1.5 text-sm text-slate-600">
+            <p className="mt-1.5 text-sm text-zinc-600">
               Submit your organization details for quick administrator review and workspace activation.
             </p>
           </div>
@@ -314,11 +314,11 @@ export const CompanyOnboardingPage: React.FC<CompanyOnboardingPageProps> = ({
 
             <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
               <div>
-                <label className="block text-xs font-medium text-slate-700 mb-1.5">
+                <label className="block text-xs font-medium text-zinc-700 mb-1.5">
                   Company / Organization Name *
                 </label>
                 <div className="relative">
-                  <Building2 className="w-3.5 h-3.5 text-slate-400 absolute left-3 top-1/2 -translate-y-1/2" />
+                  <Building2 className="w-3.5 h-3.5 text-zinc-400 absolute left-3 top-1/2 -translate-y-1/2" />
                   <input
                     type="text"
                     required
@@ -333,11 +333,11 @@ export const CompanyOnboardingPage: React.FC<CompanyOnboardingPageProps> = ({
               </div>
 
               <div>
-                <label className="block text-xs font-medium text-slate-700 mb-1.5">
+                <label className="block text-xs font-medium text-zinc-700 mb-1.5">
                   Company Website (Optional)
                 </label>
                 <div className="relative">
-                  <Globe className="w-3.5 h-3.5 text-slate-400 absolute left-3 top-1/2 -translate-y-1/2" />
+                  <Globe className="w-3.5 h-3.5 text-zinc-400 absolute left-3 top-1/2 -translate-y-1/2" />
                   <input
                     type="text"
                     maxLength={200}
@@ -352,7 +352,7 @@ export const CompanyOnboardingPage: React.FC<CompanyOnboardingPageProps> = ({
 
             <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">
               <div>
-                <label className="block text-xs font-medium text-slate-700 mb-1.5">
+                <label className="block text-xs font-medium text-zinc-700 mb-1.5">
                   Country / Region *
                 </label>
                 <select
@@ -369,7 +369,7 @@ export const CompanyOnboardingPage: React.FC<CompanyOnboardingPageProps> = ({
               </div>
 
               <div>
-                <label className="block text-xs font-medium text-slate-700 mb-1.5">
+                <label className="block text-xs font-medium text-zinc-700 mb-1.5">
                   Company Size *
                 </label>
                 <select
@@ -386,7 +386,7 @@ export const CompanyOnboardingPage: React.FC<CompanyOnboardingPageProps> = ({
               </div>
 
               <div>
-                <label className="block text-xs font-medium text-slate-700 mb-1.5">
+                <label className="block text-xs font-medium text-zinc-700 mb-1.5">
                   Industry *
                 </label>
                 <select
@@ -405,7 +405,7 @@ export const CompanyOnboardingPage: React.FC<CompanyOnboardingPageProps> = ({
 
             <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
               <div>
-                <label className="block text-xs font-medium text-slate-700 mb-1.5">
+                <label className="block text-xs font-medium text-zinc-700 mb-1.5">
                   Your Role / Designation *
                 </label>
                 <input
@@ -421,7 +421,7 @@ export const CompanyOnboardingPage: React.FC<CompanyOnboardingPageProps> = ({
               </div>
 
               <div>
-                <label className="block text-xs font-medium text-slate-700 mb-1.5">
+                <label className="block text-xs font-medium text-zinc-700 mb-1.5">
                   LinkedIn Company Page (Optional)
                 </label>
                 <input
@@ -437,7 +437,7 @@ export const CompanyOnboardingPage: React.FC<CompanyOnboardingPageProps> = ({
 
             {!detectedEmail && (
               <div>
-                <label className="block text-xs font-medium text-slate-700 mb-1.5">
+                <label className="block text-xs font-medium text-zinc-700 mb-1.5">
                   Account / Contact Email *
                 </label>
                 <input
@@ -459,27 +459,27 @@ export const CompanyOnboardingPage: React.FC<CompanyOnboardingPageProps> = ({
               </div>
             )}
 
-            <label className="flex items-start gap-2.5 pt-3 border-t border-slate-900/[0.07] cursor-pointer">
+            <label className="flex items-start gap-2.5 pt-3 border-t border-zinc-950/[0.08] cursor-pointer">
               <input
                 type="checkbox"
                 checked={confirmedAuthentic}
                 onChange={(e) => setConfirmedAuthentic(e.target.checked)}
-                className="mt-0.5 rounded border-slate-300 text-blue-600 focus:ring-blue-600"
+                className="mt-0.5 rounded border-zinc-300 accent-zinc-950 text-zinc-950 focus:ring-zinc-950"
               />
-              <span className="text-xs text-slate-600 leading-relaxed">
+              <span className="text-xs text-zinc-600 leading-relaxed">
                 I confirm that I represent an authentic organization hiring for real roles, and I understand spam or fraudulent listings result in workspace suspension.
               </span>
             </label>
 
             {errorMsg && (
-              <div className="rounded-lg border border-red-200 bg-red-50/80 px-3.5 py-2.5 text-xs text-red-700 font-medium">
+              <div className="rounded-lg border border-zinc-950/20 bg-zinc-100 px-3.5 py-2.5 text-xs text-zinc-950 font-medium">
                 {errorMsg}
               </div>
             )}
 
             <div className="pt-2 flex flex-col sm:flex-row sm:items-center justify-between gap-4">
-              <div className="flex items-center gap-1.5 text-xs text-slate-500">
-                <ShieldCheck className="w-4 h-4 text-blue-600 shrink-0" />
+              <div className="flex items-center gap-1.5 text-xs text-zinc-500">
+                <ShieldCheck className="w-4 h-4 text-zinc-900 shrink-0" />
                 <span>Administrators verify your profile before activating job publishing.</span>
               </div>
 

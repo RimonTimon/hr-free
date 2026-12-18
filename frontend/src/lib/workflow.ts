@@ -18,7 +18,7 @@ export const HIRING_WORKFLOW_STEPS: readonly WorkflowStepDef[] = [
     shortLabel: 'Draft',
     description: 'Refine your role specification and social copy before opening applications.',
     cvPortalOpen: false,
-    toneClass: 'text-slate-500',
+    toneClass: 'text-zinc-500',
   },
   {
     step: 2,
@@ -27,7 +27,7 @@ export const HIRING_WORKFLOW_STEPS: readonly WorkflowStepDef[] = [
     shortLabel: 'Accepting CVs',
     description: 'Your public application link is open. Collect resumes, then close intake to begin AI screening.',
     cvPortalOpen: true,
-    toneClass: 'text-emerald-700',
+    toneClass: 'text-zinc-950',
   },
   {
     step: 3,
@@ -36,7 +36,7 @@ export const HIRING_WORKFLOW_STEPS: readonly WorkflowStepDef[] = [
     shortLabel: 'Screening',
     description: 'Application intake is closed. Run two-stage AI screening and shortlist candidates for assessments.',
     cvPortalOpen: false,
-    toneClass: 'text-blue-700',
+    toneClass: 'text-zinc-800',
   },
   {
     step: 4,
@@ -45,7 +45,7 @@ export const HIRING_WORKFLOW_STEPS: readonly WorkflowStepDef[] = [
     shortLabel: 'Assessments',
     description: 'Application intake is locked. Issue timed assessment links and review integrity scores.',
     cvPortalOpen: false,
-    toneClass: 'text-indigo-700',
+    toneClass: 'text-zinc-900',
   },
   {
     step: 5,
@@ -54,7 +54,7 @@ export const HIRING_WORKFLOW_STEPS: readonly WorkflowStepDef[] = [
     shortLabel: 'Finalists',
     description: 'Sending final interview invitations completes the hiring cycle and schedules a 24-hour privacy purge.',
     cvPortalOpen: false,
-    toneClass: 'text-violet-700',
+    toneClass: 'text-zinc-950',
   },
   {
     step: 6,
@@ -63,7 +63,7 @@ export const HIRING_WORKFLOW_STEPS: readonly WorkflowStepDef[] = [
     shortLabel: '24h Purge',
     description: 'Hiring cycle complete. A compact audit record is saved while resumes and exams clear after 24 hours.',
     cvPortalOpen: false,
-    toneClass: 'text-amber-700',
+    toneClass: 'text-zinc-700',
   },
   {
     step: 7,
@@ -72,7 +72,7 @@ export const HIRING_WORKFLOW_STEPS: readonly WorkflowStepDef[] = [
     shortLabel: 'Cleared',
     description: 'Completed archive state. Personal applicant data has been removed and the summary remains.',
     cvPortalOpen: false,
-    toneClass: 'text-slate-400',
+    toneClass: 'text-zinc-400',
   },
 ] as const;
 

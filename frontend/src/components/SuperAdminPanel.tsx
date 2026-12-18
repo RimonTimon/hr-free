@@ -1626,10 +1626,10 @@ export const SuperAdminPanel: React.FC<SuperAdminPanelProps> = ({
 
   if (checkingAuthRole) {
     return (
-      <div className="min-h-screen bg-[#F8FAFC] flex items-center justify-center p-6">
+      <div className="min-h-screen bg-[#FAFAFA] flex items-center justify-center p-6">
         <div className="text-center">
-          <Loader2 className="w-5 h-5 animate-spin text-blue-600 mx-auto mb-2.5" />
-          <p className="text-xs font-medium text-slate-500">Verifying admin permissions...</p>
+          <Loader2 className="w-5 h-5 animate-spin text-zinc-950 mx-auto mb-2.5" />
+          <p className="text-xs font-medium text-zinc-500">Verifying admin permissions...</p>
         </div>
       </div>
     );
@@ -1637,12 +1637,12 @@ export const SuperAdminPanel: React.FC<SuperAdminPanelProps> = ({
 
   if (!isAuthorized) {
     return (
-      <div className="min-h-screen bg-[#F8FAFC] flex items-center justify-center p-6">
+      <div className="min-h-screen bg-[#FAFAFA] flex items-center justify-center p-6">
         <div className="max-w-md w-full saas-surface rounded-2xl p-8 text-center">
-          <h1 className="font-display text-xl font-bold tracking-tight text-slate-950">
+          <h1 className="font-display text-xl font-bold tracking-tight text-zinc-950">
             Admin Access Restricted
           </h1>
-          <p className="mt-2 text-sm text-slate-600">
+          <p className="mt-2 text-sm text-zinc-600">
             Reserved for verified platform Admins and Moderators.
           </p>
           <button
@@ -1665,8 +1665,8 @@ export const SuperAdminPanel: React.FC<SuperAdminPanelProps> = ({
   );
 
   return (
-    <div className="min-h-screen bg-[#F8FAFC] text-slate-900">
-      <header className="sticky top-0 z-20 h-14 bg-white/95 backdrop-blur-md border-b border-slate-900/[0.07] px-4 sm:px-6 lg:px-8 flex items-center justify-between gap-4">
+    <div className="min-h-screen bg-[#FAFAFA] text-zinc-900">
+      <header className="sticky top-0 z-20 h-14 bg-white/95 backdrop-blur-md border-b border-zinc-950/[0.08] px-4 sm:px-6 lg:px-8 flex items-center justify-between gap-4">
         <div className="flex items-center gap-3 text-[13px] min-w-0">
           <a
             href="/"
@@ -1674,21 +1674,21 @@ export const SuperAdminPanel: React.FC<SuperAdminPanelProps> = ({
               e.preventDefault();
               onNavigate('/');
             }}
-            className="flex items-center gap-2 font-display text-sm font-bold tracking-tight text-slate-950 whitespace-nowrap shrink-0"
+            className="flex items-center gap-2 font-display text-sm font-bold tracking-tight text-zinc-950 whitespace-nowrap shrink-0"
           >
-            <span className="inline-flex h-6 w-6 items-center justify-center rounded-md bg-blue-600 text-[11px] font-bold text-white">
+            <span className="inline-flex h-6 w-6 items-center justify-center rounded-md bg-zinc-950 text-[11px] font-bold text-white">
               H
             </span>
             <span className="hidden sm:inline">HireMe</span>
           </a>
-          <span className="text-slate-300">/</span>
-          <h1 className="font-display font-semibold text-slate-950 truncate">
+          <span className="text-zinc-300">/</span>
+          <h1 className="font-display font-semibold text-zinc-950 truncate">
             {isAdminUser ? 'Platform Control' : 'Moderation Console'}
           </h1>
-          <span className="hidden sm:inline text-slate-300">·</span>
+          <span className="hidden sm:inline text-zinc-300">·</span>
           <span
             className={`hidden sm:inline text-xs font-medium whitespace-nowrap ${
-              isAdminUser ? 'text-blue-600' : 'text-slate-600'
+              isAdminUser ? 'text-zinc-950 font-semibold' : 'text-zinc-600'
             }`}
           >
             {isAdminUser ? 'Super Admin' : 'Moderator'}
@@ -1696,7 +1696,7 @@ export const SuperAdminPanel: React.FC<SuperAdminPanelProps> = ({
         </div>
 
         <div className="flex items-center gap-2 shrink-0">
-          <span className="hidden md:inline text-xs font-mono text-slate-400 mr-1 truncate max-w-[200px]">
+          <span className="hidden md:inline text-xs font-mono text-zinc-400 mr-1 truncate max-w-[200px]">
             {currentEmail}
           </span>
           <button
@@ -1731,15 +1731,15 @@ export const SuperAdminPanel: React.FC<SuperAdminPanelProps> = ({
           <div
             className={`rounded-xl border px-4 py-2.5 flex items-center justify-between gap-4 text-[13px] ${
               notice.type === 'error'
-                ? 'bg-red-50/80 border-red-200/80 text-red-800'
-                : 'bg-white border-slate-900/[0.08] text-slate-800'
+                ? 'bg-zinc-100 border-zinc-950/25 text-zinc-950 font-medium'
+                : 'bg-white border-zinc-950/[0.08] text-zinc-800'
             }`}
           >
             <span>{notice.text}</span>
             <button
               type="button"
               onClick={() => setNotice(null)}
-              className="text-xs font-medium text-slate-500 hover:text-slate-950 shrink-0"
+              className="text-xs font-medium text-zinc-500 hover:text-zinc-950 shrink-0"
             >
               Dismiss
             </button>
@@ -1748,8 +1748,8 @@ export const SuperAdminPanel: React.FC<SuperAdminPanelProps> = ({
 
         {loading ? (
           <div className="saas-surface rounded-2xl p-12 text-center">
-            <Loader2 className="w-5 h-5 animate-spin text-blue-600 mx-auto mb-2.5" />
-            <p className="text-xs text-slate-500">Loading Platform Control...</p>
+            <Loader2 className="w-5 h-5 animate-spin text-zinc-950 mx-auto mb-2.5" />
+            <p className="text-xs text-zinc-500">Loading Platform Control...</p>
           </div>
         ) : (
           <>
@@ -1760,25 +1760,25 @@ export const SuperAdminPanel: React.FC<SuperAdminPanelProps> = ({
               } gap-px`}
             >
               <div className="bg-white p-4 sm:p-5">
-                <p className="text-xs font-medium text-slate-500">Companies &amp; Users</p>
-                <p className="mt-1 font-mono text-2xl font-bold text-slate-950 tabular-nums">
+                <p className="text-xs font-medium text-zinc-500">Companies &amp; Users</p>
+                <p className="mt-1 font-mono text-2xl font-bold text-zinc-950 tabular-nums">
                   {usersList.length}
                 </p>
-                <p className="mt-1 text-[11px] font-mono text-slate-400 tabular-nums">
+                <p className="mt-1 text-[11px] font-mono text-zinc-400 tabular-nums">
                   {userCounts.active} active · {userCounts.suspended} suspended · {userCounts.pending_review} pending
                 </p>
               </div>
               {isAdminUser && (
                 <div className="bg-white p-4 sm:p-5">
-                  <p className="text-xs font-medium text-slate-500">Unified AI Key Pool</p>
+                  <p className="text-xs font-medium text-zinc-500">Unified AI Key Pool</p>
                   <p
                     className={`mt-1 font-mono text-2xl font-bold tabular-nums ${
-                      activeProviderHasNoKeys ? 'text-amber-700' : 'text-emerald-700'
+                      activeProviderHasNoKeys ? 'text-zinc-500' : 'text-zinc-950'
                     }`}
                   >
                     {agentStatus?.keyRotation.activeSlots || 0} / {agentStatus?.keyRotation.totalConfiguredSlots || 0}
                   </p>
-                  <p className="mt-1 text-[11px] font-mono text-slate-400 truncate">
+                  <p className="mt-1 text-[11px] font-mono text-zinc-400 truncate">
                     {agentStatus?.keyRotation.rotationScope === 'unified'
                       ? 'All Providers Rotating'
                       : agentStatus?.keyRotation.provider.toUpperCase()}{' '}
@@ -1788,21 +1788,21 @@ export const SuperAdminPanel: React.FC<SuperAdminPanelProps> = ({
               )}
               {isAdminUser && (
                 <div className="bg-white p-4 sm:p-5">
-                  <p className="text-xs font-medium text-slate-500">Active AI Agents</p>
-                  <p className="mt-1 font-mono text-2xl font-bold text-slate-950 tabular-nums">
+                  <p className="text-xs font-medium text-zinc-500">Active AI Agents</p>
+                  <p className="mt-1 font-mono text-2xl font-bold text-zinc-950 tabular-nums">
                     {(agentStatus?.agentConfigs || []).filter((a) => a.enabled).length} / {(agentStatus?.agentConfigs || []).length}
                   </p>
-                  <p className="mt-1 text-[11px] font-mono text-slate-400 tabular-nums">
+                  <p className="mt-1 text-[11px] font-mono text-zinc-400 tabular-nums">
                     {(agentStatus?.agentConfigs || []).reduce((sum, a) => sum + (a.calls || 0), 0)} AI calls
                   </p>
                 </div>
               )}
               <div className="bg-white p-4 sm:p-5">
-                <p className="text-xs font-medium text-slate-500">Jobs / Archived</p>
-                <p className="mt-1 font-mono text-2xl font-bold text-slate-950 tabular-nums">
+                <p className="text-xs font-medium text-zinc-500">Jobs / Archived</p>
+                <p className="mt-1 font-mono text-2xl font-bold text-zinc-950 tabular-nums">
                   {allJobs.length} / {allHistories.length}
                 </p>
-                <p className="mt-1 text-[11px] font-mono text-slate-400 tabular-nums">
+                <p className="mt-1 text-[11px] font-mono text-zinc-400 tabular-nums">
                   {allJobs.filter((j) => isJobPipelineActive(j.status)).length} active
                   {isAdminUser
                     ? ` · ${
@@ -1816,7 +1816,7 @@ export const SuperAdminPanel: React.FC<SuperAdminPanelProps> = ({
             </div>
 
             {/* Clean Segmented Navigation Tabs */}
-            <div className="flex items-center gap-1 p-1 bg-slate-200/70 rounded-xl w-fit overflow-x-auto max-w-full">
+            <div className="flex items-center gap-1 p-1 bg-zinc-200/70 rounded-xl w-fit overflow-x-auto max-w-full">
               {(
                 isAdminUser
                   ? ([
@@ -1837,8 +1837,8 @@ export const SuperAdminPanel: React.FC<SuperAdminPanelProps> = ({
                   onClick={() => setActiveTab(tabKey)}
                   className={`px-3.5 py-1.5 text-xs font-medium rounded-lg transition-colors whitespace-nowrap shrink-0 ${
                     activeTab === tabKey
-                      ? 'bg-white text-slate-950 shadow-2xs'
-                      : 'text-slate-600 hover:text-slate-950'
+                      ? 'bg-zinc-950 text-white shadow-2xs'
+                      : 'text-zinc-600 hover:text-zinc-950'
                   }`}
                 >
                   {label}
@@ -1850,22 +1850,22 @@ export const SuperAdminPanel: React.FC<SuperAdminPanelProps> = ({
             {activeTab === 'users' && (
               <div className="saas-surface rounded-2xl overflow-hidden">
                 {userCounts.pending_review > 0 && (
-                  <div className="px-6 py-3 bg-amber-50/80 border-b border-amber-200/70 flex flex-wrap items-center justify-between gap-3 text-xs">
-                    <span className="font-medium text-amber-900">
+                  <div className="px-6 py-3 bg-zinc-100 border-b border-zinc-950/[0.08] flex flex-wrap items-center justify-between gap-3 text-xs">
+                    <span className="font-medium text-zinc-950">
                       {userCounts.pending_review} new company account(s) waiting for admin review &amp; approval.
                     </span>
                     <button
                       type="button"
                       onClick={() => setUserFilter('pending_review')}
-                      className="px-3 py-1 rounded-md bg-amber-900 text-white font-medium hover:bg-amber-950 transition-colors"
+                      className="px-3 py-1 rounded-md bg-zinc-950 text-white font-medium hover:bg-zinc-800 transition-colors"
                     >
                       Review Pending
                     </button>
                   </div>
                 )}
-                <div className="px-6 py-4 border-b border-slate-900/[0.07] flex flex-col md:flex-row md:items-center justify-between gap-3">
+                <div className="px-6 py-4 border-b border-zinc-950/[0.08] flex flex-col md:flex-row md:items-center justify-between gap-3">
                   <div className="relative flex-1 max-w-sm">
-                    <Search className="w-3.5 h-3.5 text-slate-400 absolute left-3 top-1/2 -translate-y-1/2" />
+                    <Search className="w-3.5 h-3.5 text-zinc-400 absolute left-3 top-1/2 -translate-y-1/2" />
                     <input
                       type="text"
                       value={userSearch}
@@ -1874,7 +1874,7 @@ export const SuperAdminPanel: React.FC<SuperAdminPanelProps> = ({
                       className="saas-input pl-8 text-xs"
                     />
                   </div>
-                  <div className="flex flex-wrap items-center gap-1 p-0.5 bg-slate-100 rounded-lg text-xs">
+                  <div className="flex flex-wrap items-center gap-1 p-0.5 bg-zinc-100 rounded-lg text-xs">
                     {(
                       [
                         ['all', `All (${userCounts.all})`],
@@ -1890,8 +1890,8 @@ export const SuperAdminPanel: React.FC<SuperAdminPanelProps> = ({
                         onClick={() => setUserFilter(val)}
                         className={`px-2.5 py-1 font-medium rounded-md transition-colors whitespace-nowrap ${
                           userFilter === val
-                            ? 'bg-white text-slate-950 shadow-2xs'
-                            : 'text-slate-500 hover:text-slate-950'
+                            ? 'bg-white text-zinc-950 shadow-2xs'
+                            : 'text-zinc-500 hover:text-zinc-950'
                         }`}
                       >
                         {label}
@@ -1900,7 +1900,7 @@ export const SuperAdminPanel: React.FC<SuperAdminPanelProps> = ({
                   </div>
                 </div>
 
-                <div className="divide-y divide-slate-900/[0.06] text-xs">
+                <div className="divide-y divide-zinc-950/[0.06] text-xs">
                   {filteredUsers.map((u) => {
                     const safeWebsite =
                       u.companyWebsite && /^https?:\/\//i.test(u.companyWebsite)
@@ -1922,7 +1922,7 @@ export const SuperAdminPanel: React.FC<SuperAdminPanelProps> = ({
                     return (
                       <div
                         key={u.uid}
-                        className="px-6 py-4 flex flex-col lg:flex-row lg:items-center justify-between gap-4 hover:bg-slate-50/70 transition-colors"
+                        className="px-6 py-4 flex flex-col lg:flex-row lg:items-center justify-between gap-4 hover:bg-zinc-50/70 transition-colors"
                       >
                         <div className="min-w-0 space-y-1">
                           <div className="flex flex-wrap items-center gap-2">
@@ -1932,21 +1932,21 @@ export const SuperAdminPanel: React.FC<SuperAdminPanelProps> = ({
                                 setInspectedUser(u);
                                 setEditCompanyName(u.companyName || '');
                               }}
-                              className="font-semibold text-slate-950 text-[13px] hover:text-blue-600 transition-colors truncate text-left"
+                              className="font-semibold text-zinc-950 text-[13px] hover:underline transition-colors truncate text-left"
                             >
                               {u.companyName || 'Unnamed Company'}
                             </button>
                             <span
                               className={`text-[11px] font-medium ${
-                                isSuspended ? 'text-red-600' : 'text-emerald-700'
+                                isSuspended ? 'text-zinc-500 line-through' : 'text-zinc-950'
                               }`}
                             >
                               {isSuspended ? 'Suspended' : 'Active'}
                             </span>
-                            <span className="text-slate-300">·</span>
+                            <span className="text-zinc-300">·</span>
                             <span
                               className={`text-[11px] font-medium ${
-                                vStatus === 'pending_review' ? 'text-amber-700' : 'text-slate-500'
+                                vStatus === 'pending_review' ? 'text-zinc-900 font-semibold' : 'text-zinc-500'
                               }`}
                             >
                               {vStatus === 'domain_verified'
@@ -1959,10 +1959,10 @@ export const SuperAdminPanel: React.FC<SuperAdminPanelProps> = ({
                             </span>
                             {userStaffBadge && (
                               <>
-                                <span className="text-slate-300">·</span>
+                                <span className="text-zinc-300">·</span>
                                 <span
                                   className={`inline-flex items-center gap-1 text-[11px] font-medium ${
-                                    userStaffBadge === 'admin' ? 'text-blue-700' : 'text-slate-700'
+                                    userStaffBadge === 'admin' ? 'text-zinc-950 font-semibold' : 'text-zinc-700'
                                   }`}
                                 >
                                   <Shield className="w-3 h-3" />
@@ -1972,18 +1972,18 @@ export const SuperAdminPanel: React.FC<SuperAdminPanelProps> = ({
                             )}
                             {u.onboardingCompleted === false && (
                               <>
-                                <span className="text-slate-300">·</span>
-                                <span className="text-[11px] font-medium text-amber-700">
+                                <span className="text-zinc-300">·</span>
+                                <span className="text-[11px] font-medium text-zinc-600">
                                   Onboarding Incomplete
                                 </span>
                               </>
                             )}
                           </div>
-                          <p className="text-slate-500 truncate">
+                          <p className="text-zinc-500 truncate">
                             {u.displayName}
                             {u.recruiterRole ? ` · ${u.recruiterRole}` : ''} · {u.email}
                           </p>
-                          <div className="flex flex-wrap items-center gap-x-2.5 text-[11px] text-slate-400">
+                          <div className="flex flex-wrap items-center gap-x-2.5 text-[11px] text-zinc-400">
                             <span className="font-mono tabular-nums">{userJobsCount} job(s)</span>
                             {u.country && <span>· {u.country}</span>}
                             {u.industry && <span>· {u.industry}</span>}
@@ -1992,7 +1992,7 @@ export const SuperAdminPanel: React.FC<SuperAdminPanelProps> = ({
                                 href={safeWebsite}
                                 target="_blank"
                                 rel="noopener noreferrer"
-                                className="inline-flex items-center gap-0.5 text-slate-600 hover:text-slate-950 underline"
+                                className="inline-flex items-center gap-0.5 text-zinc-600 hover:text-zinc-950 underline"
                               >
                                 <span>{safeWebsite.replace(/^https?:\/\//i, '')}</span>
                                 <ExternalLink className="w-2.5 h-2.5" />
@@ -2008,15 +2008,15 @@ export const SuperAdminPanel: React.FC<SuperAdminPanelProps> = ({
                               setInspectedUser(u);
                               setEditCompanyName(u.companyName || '');
                             }}
-                            className="px-2.5 py-1.5 rounded-lg border border-slate-900/[0.1] text-slate-600 hover:text-slate-950 hover:bg-slate-50 transition-colors whitespace-nowrap"
+                            className="px-2.5 py-1.5 rounded-lg border border-zinc-950/[0.1] text-zinc-600 hover:text-zinc-950 hover:bg-zinc-50 transition-colors whitespace-nowrap"
                           >
                             {vStatus === 'pending_review' ? 'Preview' : 'Details'}
                           </button>
 
                           {isSelf ? (
-                            <span className="text-[11px] font-mono text-slate-400 pl-1">Your Account</span>
+                            <span className="text-[11px] font-mono text-zinc-400 pl-1">Your Account</span>
                           ) : !canModifyTarget ? (
-                            <span className="text-[11px] font-mono text-slate-400 pl-1">Protected Admin</span>
+                            <span className="text-[11px] font-mono text-zinc-400 pl-1">Protected Admin</span>
                           ) : (
                             <>
                               {needsApproval && (
@@ -2024,7 +2024,7 @@ export const SuperAdminPanel: React.FC<SuperAdminPanelProps> = ({
                                   type="button"
                                   disabled={rowBusy}
                                   onClick={() => void handleApproveUser(u)}
-                                  className="px-3 py-1.5 rounded-lg bg-emerald-700 text-white font-medium hover:bg-emerald-800 disabled:opacity-50 transition-colors whitespace-nowrap"
+                                  className="px-3 py-1.5 rounded-lg bg-zinc-950 text-white font-medium hover:bg-zinc-800 disabled:opacity-50 transition-colors whitespace-nowrap"
                                 >
                                   Approve
                                 </button>
@@ -2034,7 +2034,7 @@ export const SuperAdminPanel: React.FC<SuperAdminPanelProps> = ({
                                   type="button"
                                   disabled={rowBusy}
                                   onClick={() => void handleFlagPendingUser(u)}
-                                  className="px-2.5 py-1.5 rounded-lg border border-slate-900/[0.1] text-slate-600 hover:text-amber-700 hover:bg-slate-50 disabled:opacity-50 transition-colors whitespace-nowrap"
+                                  className="px-2.5 py-1.5 rounded-lg border border-zinc-950/[0.1] text-zinc-600 hover:text-zinc-950 hover:bg-zinc-50 disabled:opacity-50 transition-colors whitespace-nowrap"
                                 >
                                   Mark Pending
                                 </button>
@@ -2045,8 +2045,8 @@ export const SuperAdminPanel: React.FC<SuperAdminPanelProps> = ({
                                 onClick={() => void handleToggleUserStatus(u)}
                                 className={`px-3 py-1.5 rounded-lg font-medium border transition-colors disabled:opacity-50 whitespace-nowrap ${
                                   isSuspended
-                                    ? 'border-emerald-200 bg-emerald-50 text-emerald-800 hover:bg-emerald-100'
-                                    : 'border-red-200 bg-red-50/70 text-red-700 hover:bg-red-100'
+                                    ? 'border-zinc-950 bg-zinc-950 text-white hover:bg-zinc-800'
+                                    : 'border-zinc-950/20 bg-zinc-100 text-zinc-900 hover:bg-zinc-200'
                                 }`}
                               >
                                 {isSuspended ? 'Activate' : 'Suspend'}
@@ -2058,14 +2058,14 @@ export const SuperAdminPanel: React.FC<SuperAdminPanelProps> = ({
                                       type="button"
                                       disabled={rowBusy}
                                       onClick={() => void handleRemoveUser(u)}
-                                      className="font-medium text-red-600 hover:text-red-800 whitespace-nowrap"
+                                      className="font-semibold text-zinc-950 underline hover:text-zinc-700 whitespace-nowrap"
                                     >
                                       Confirm Remove
                                     </button>
                                     <button
                                       type="button"
                                       onClick={() => setConfirmRemoveUid(null)}
-                                      className="font-medium text-slate-400 hover:text-slate-700 whitespace-nowrap"
+                                      className="font-medium text-zinc-400 hover:text-zinc-700 whitespace-nowrap"
                                     >
                                       Cancel
                                     </button>
@@ -2075,7 +2075,7 @@ export const SuperAdminPanel: React.FC<SuperAdminPanelProps> = ({
                                     type="button"
                                     disabled={rowBusy}
                                     onClick={() => setConfirmRemoveUid(u.uid)}
-                                    className="px-2.5 py-1.5 rounded-lg text-slate-400 hover:text-red-600 transition-colors whitespace-nowrap"
+                                    className="px-2.5 py-1.5 rounded-lg text-zinc-500 hover:text-zinc-950 transition-colors whitespace-nowrap"
                                   >
                                     Remove
                                   </button>
@@ -2088,7 +2088,7 @@ export const SuperAdminPanel: React.FC<SuperAdminPanelProps> = ({
                     );
                   })}
                   {filteredUsers.length === 0 && (
-                    <p className="p-10 text-slate-500 text-center">No matching users found.</p>
+                    <p className="p-10 text-zinc-500 text-center">No matching users found.</p>
                   )}
                 </div>
               </div>
@@ -2103,18 +2103,18 @@ export const SuperAdminPanel: React.FC<SuperAdminPanelProps> = ({
                 >
                   <div>
                     <div className="flex items-center gap-2">
-                      <Shield className="w-4 h-4 text-blue-600" />
-                      <h2 className="font-display text-sm font-bold text-slate-950">
+                      <Shield className="w-4 h-4 text-zinc-950" />
+                      <h2 className="font-display text-sm font-bold text-zinc-950">
                         Add Admin or Moderator by Gmail
                       </h2>
                     </div>
-                    <p className="text-[11px] text-slate-500 mt-1 leading-relaxed">
+                    <p className="text-[11px] text-zinc-500 mt-1 leading-relaxed">
                       Enter any Gmail address to grant Admin or Moderator access. Works immediately for existing accounts and activates automatically on first Google sign-in for new accounts.
                     </p>
                   </div>
 
                   <div>
-                    <label className="block text-[11px] font-medium text-slate-600 mb-1">
+                    <label className="block text-[11px] font-medium text-zinc-600 mb-1">
                       Gmail / Google Email Address *
                     </label>
                     <input
@@ -2128,7 +2128,7 @@ export const SuperAdminPanel: React.FC<SuperAdminPanelProps> = ({
                   </div>
 
                   <div>
-                    <label className="block text-[11px] font-medium text-slate-600 mb-1.5">
+                    <label className="block text-[11px] font-medium text-zinc-600 mb-1.5">
                       Access Role *
                     </label>
                     <div className="grid grid-cols-2 gap-2">
@@ -2137,14 +2137,14 @@ export const SuperAdminPanel: React.FC<SuperAdminPanelProps> = ({
                         onClick={() => setNewStaffRole('moderator')}
                         className={`text-left px-3 py-2.5 rounded-lg border text-xs transition-colors ${
                           newStaffRole === 'moderator'
-                            ? 'bg-slate-900 border-slate-900 text-white'
-                            : 'bg-white border-slate-900/[0.1] text-slate-700 hover:bg-slate-50'
+                            ? 'bg-zinc-950 border-zinc-950 text-white'
+                            : 'bg-white border-zinc-950/[0.1] text-zinc-700 hover:bg-zinc-50'
                         }`}
                       >
                         <div className="font-semibold">Moderator</div>
                         <div
                           className={`text-[10px] mt-0.5 leading-snug ${
-                            newStaffRole === 'moderator' ? 'text-slate-300' : 'text-slate-500'
+                            newStaffRole === 'moderator' ? 'text-zinc-300' : 'text-zinc-500'
                           }`}
                         >
                           Approve companies &amp; moderate jobs
@@ -2155,14 +2155,14 @@ export const SuperAdminPanel: React.FC<SuperAdminPanelProps> = ({
                         onClick={() => setNewStaffRole('admin')}
                         className={`text-left px-3 py-2.5 rounded-lg border text-xs transition-colors ${
                           newStaffRole === 'admin'
-                            ? 'bg-blue-600 border-blue-600 text-white'
-                            : 'bg-white border-slate-900/[0.1] text-slate-700 hover:bg-slate-50'
+                            ? 'bg-zinc-950 border-zinc-950 text-white'
+                            : 'bg-white border-zinc-950/[0.1] text-zinc-700 hover:bg-zinc-50'
                         }`}
                       >
                         <div className="font-semibold">Super Admin</div>
                         <div
                           className={`text-[10px] mt-0.5 leading-snug ${
-                            newStaffRole === 'admin' ? 'text-blue-100' : 'text-slate-500'
+                            newStaffRole === 'admin' ? 'text-zinc-300' : 'text-zinc-500'
                           }`}
                         >
                           Manage team, API keys, agents &amp; delete
@@ -2186,35 +2186,35 @@ export const SuperAdminPanel: React.FC<SuperAdminPanelProps> = ({
                 </form>
 
                 <div className="lg:col-span-7 saas-surface rounded-2xl overflow-hidden">
-                  <div className="px-6 py-4 border-b border-slate-900/[0.07] flex items-center justify-between">
+                  <div className="px-6 py-4 border-b border-zinc-950/[0.08] flex items-center justify-between">
                     <div>
-                      <h2 className="font-display text-sm font-bold text-slate-950">
+                      <h2 className="font-display text-sm font-bold text-zinc-950">
                         Admin & Moderator Directory
                       </h2>
-                      <p className="text-[11px] text-slate-500 mt-0.5">
+                      <p className="text-[11px] text-zinc-500 mt-0.5">
                         Admins hold highest platform authority. Moderators cannot alter roles, API keys, AI agents, or Admin accounts.
                       </p>
                     </div>
-                    <span className="font-mono text-xs text-slate-400 tabular-nums">
+                    <span className="font-mono text-xs text-zinc-400 tabular-nums">
                       {roleInvites.length + legacyAdminsWithoutInvite.length + 1}
                     </span>
                   </div>
 
-                  <div className="divide-y divide-slate-900/[0.06] text-xs">
+                  <div className="divide-y divide-zinc-950/[0.06] text-xs">
                     {/* Immutable Primary Owner */}
-                    <div className="px-6 py-3.5 flex items-center justify-between gap-4 bg-slate-50/70">
+                    <div className="px-6 py-3.5 flex items-center justify-between gap-4 bg-zinc-50/70">
                       <div className="min-w-0">
                         <div className="flex flex-wrap items-center gap-2">
-                          <span className="font-semibold text-slate-950 truncate">
+                          <span className="font-semibold text-zinc-950 truncate">
                             {SUPER_ADMIN_EMAIL}
                           </span>
-                          <span className="text-slate-300">·</span>
-                          <span className="inline-flex items-center gap-1 text-[11px] font-medium text-blue-700">
+                          <span className="text-zinc-300">·</span>
+                          <span className="inline-flex items-center gap-1 text-[11px] font-medium text-zinc-950">
                             <Shield className="w-3 h-3" />
                             <span>Primary Owner · Admin</span>
                           </span>
                         </div>
-                        <p className="text-[11px] text-slate-500 mt-0.5">
+                        <p className="text-[11px] text-zinc-500 mt-0.5">
                           Full platform authority · Protected account
                         </p>
                       </div>
@@ -2234,31 +2234,31 @@ export const SuperAdminPanel: React.FC<SuperAdminPanelProps> = ({
                       return (
                         <div
                           key={inv.id}
-                          className="px-6 py-3.5 flex flex-col sm:flex-row sm:items-center justify-between gap-3 hover:bg-slate-50/70"
+                          className="px-6 py-3.5 flex flex-col sm:flex-row sm:items-center justify-between gap-3 hover:bg-zinc-50/70"
                         >
                           <div className="min-w-0">
                             <div className="flex flex-wrap items-center gap-2">
-                              <span className="font-medium text-slate-950 truncate">
+                              <span className="font-medium text-zinc-950 truncate">
                                 {inv.email}
                               </span>
-                              <span className="text-slate-300">·</span>
+                              <span className="text-zinc-300">·</span>
                               <span
                                 className={`text-[11px] font-medium ${
-                                  inv.role === 'admin' ? 'text-blue-700' : 'text-slate-700'
+                                  inv.role === 'admin' ? 'text-zinc-950 font-semibold' : 'text-zinc-700'
                                 }`}
                               >
                                 {inv.role === 'admin' ? 'Admin' : 'Moderator'}
                               </span>
-                              <span className="text-slate-300">·</span>
+                              <span className="text-zinc-300">·</span>
                               <span
                                 className={`text-[11px] font-medium ${
-                                  claimed ? 'text-emerald-700' : 'text-amber-700'
+                                  claimed ? 'text-zinc-950' : 'text-zinc-500'
                                 }`}
                               >
                                 {claimed ? 'Active' : 'Pending Sign-In'}
                               </span>
                             </div>
-                            <p className="text-[11px] text-slate-400 mt-0.5 truncate">
+                            <p className="text-[11px] text-zinc-400 mt-0.5 truncate">
                               Added by {inv.grantedByEmail}
                             </p>
                           </div>
@@ -2271,7 +2271,7 @@ export const SuperAdminPanel: React.FC<SuperAdminPanelProps> = ({
                                 onClick={() =>
                                   void handleSwitchStaffRole(inv.email, nextRole, inv.id)
                                 }
-                                className="px-2.5 py-1.5 rounded-lg border border-slate-900/[0.1] text-slate-700 hover:bg-slate-50 disabled:opacity-50 transition-colors whitespace-nowrap"
+                                className="px-2.5 py-1.5 rounded-lg border border-zinc-950/[0.1] text-zinc-700 hover:bg-zinc-50 disabled:opacity-50 transition-colors whitespace-nowrap"
                               >
                                 {inv.role === 'admin' ? 'Set Moderator' : 'Make Admin'}
                               </button>
@@ -2286,7 +2286,7 @@ export const SuperAdminPanel: React.FC<SuperAdminPanelProps> = ({
                                     key: inv.id,
                                   })
                                 }
-                                className="px-2.5 py-1.5 rounded-lg text-red-600 hover:bg-red-50 disabled:opacity-50 transition-colors whitespace-nowrap"
+                                className="px-2.5 py-1.5 rounded-lg text-zinc-600 hover:text-zinc-950 hover:bg-zinc-100 disabled:opacity-50 transition-colors whitespace-nowrap"
                               >
                                 Revoke
                               </button>
@@ -2305,23 +2305,23 @@ export const SuperAdminPanel: React.FC<SuperAdminPanelProps> = ({
                       return (
                         <div
                           key={adm.uid}
-                          className="px-6 py-3.5 flex flex-col sm:flex-row sm:items-center justify-between gap-3 hover:bg-slate-50/70"
+                          className="px-6 py-3.5 flex flex-col sm:flex-row sm:items-center justify-between gap-3 hover:bg-zinc-50/70"
                         >
                           <div className="min-w-0">
                             <div className="flex flex-wrap items-center gap-2">
-                              <span className="font-medium text-slate-950 truncate">
+                              <span className="font-medium text-zinc-950 truncate">
                                 {adm.email}
                               </span>
-                              <span className="text-slate-300">·</span>
+                              <span className="text-zinc-300">·</span>
                               <span
                                 className={`text-[11px] font-medium ${
-                                  admRole === 'admin' ? 'text-blue-700' : 'text-slate-700'
+                                  admRole === 'admin' ? 'text-zinc-950 font-semibold' : 'text-zinc-700'
                                 }`}
                               >
                                 {admRole === 'admin' ? 'Admin' : 'Moderator'}
                               </span>
                             </div>
-                            <p className="text-[11px] text-slate-400 mt-0.5 font-mono truncate">
+                            <p className="text-[11px] text-zinc-400 mt-0.5 font-mono truncate">
                               UID: {adm.uid}
                             </p>
                           </div>
@@ -2334,7 +2334,7 @@ export const SuperAdminPanel: React.FC<SuperAdminPanelProps> = ({
                                 onClick={() =>
                                   void handleSwitchStaffRole(adm.email, nextRole, adm.uid)
                                 }
-                                className="px-2.5 py-1.5 rounded-lg border border-slate-900/[0.1] text-slate-700 hover:bg-slate-50 disabled:opacity-50 transition-colors whitespace-nowrap"
+                                className="px-2.5 py-1.5 rounded-lg border border-zinc-950/[0.1] text-zinc-700 hover:bg-zinc-50 disabled:opacity-50 transition-colors whitespace-nowrap"
                               >
                                 {admRole === 'admin' ? 'Set Moderator' : 'Make Admin'}
                               </button>
@@ -2348,7 +2348,7 @@ export const SuperAdminPanel: React.FC<SuperAdminPanelProps> = ({
                                     key: adm.uid,
                                   })
                                 }
-                                className="px-2.5 py-1.5 rounded-lg text-red-600 hover:bg-red-50 disabled:opacity-50 transition-colors whitespace-nowrap"
+                                className="px-2.5 py-1.5 rounded-lg text-zinc-600 hover:text-zinc-950 hover:bg-zinc-100 disabled:opacity-50 transition-colors whitespace-nowrap"
                               >
                                 Revoke
                               </button>
@@ -2366,7 +2366,7 @@ export const SuperAdminPanel: React.FC<SuperAdminPanelProps> = ({
             {activeTab === 'keys' && isAdminUser && (
               <div className="space-y-6">
                 {activeProviderHasNoKeys && (
-                  <div className="rounded-xl border border-amber-200 bg-amber-50/80 px-5 py-3 text-xs text-amber-900">
+                  <div className="rounded-xl border border-zinc-950/15 bg-zinc-100 px-5 py-3 text-xs text-zinc-900">
                     No active AI API keys yet. Choose a free 2026 LLM platform below, pick a suggested model, and paste your key.
                   </div>
                 )}
@@ -2379,17 +2379,17 @@ export const SuperAdminPanel: React.FC<SuperAdminPanelProps> = ({
                   >
                     <div className="flex items-center justify-between gap-2">
                       <div className="flex items-center gap-2">
-                        <KeyRound className="w-4 h-4 text-blue-600" />
-                        <h2 className="font-display text-sm font-bold text-slate-950">
+                        <KeyRound className="w-4 h-4 text-zinc-950" />
+                        <h2 className="font-display text-sm font-bold text-zinc-950">
                           Add Groq / OpenRouter Key
                         </h2>
                       </div>
-                      <span className="text-[11px] font-mono text-slate-400">2026 Catalog</span>
+                      <span className="text-[11px] font-mono text-zinc-400">2026 Catalog</span>
                     </div>
 
                     {/* Step 1: Choose LLM Platform (Groq & OpenRouter only) */}
                     <div className="space-y-2">
-                      <p className="text-[11px] font-medium text-slate-600">
+                      <p className="text-[11px] font-medium text-zinc-600">
                         1. Choose LLM Platform
                       </p>
                       <div className="grid grid-cols-2 gap-2">
@@ -2402,14 +2402,14 @@ export const SuperAdminPanel: React.FC<SuperAdminPanelProps> = ({
                               onClick={() => handlePlatformChoiceChange(platform.id)}
                               className={`text-left px-3 py-2.5 rounded-lg border transition-colors ${
                                 active
-                                  ? 'bg-blue-600 border-blue-600 text-white'
-                                  : 'bg-white border-slate-900/[0.1] text-slate-800 hover:bg-slate-50'
+                                  ? 'bg-zinc-950 border-zinc-950 text-white'
+                                  : 'bg-white border-zinc-950/[0.1] text-zinc-800 hover:bg-zinc-50'
                               }`}
                             >
                               <div className="text-xs font-semibold truncate">{platform.name}</div>
                               <div
                                 className={`text-[10px] mt-0.5 truncate ${
-                                  active ? 'text-blue-100' : 'text-slate-500'
+                                  active ? 'text-zinc-300' : 'text-zinc-500'
                                 }`}
                               >
                                 {platform.freeTier}
@@ -2433,11 +2433,11 @@ export const SuperAdminPanel: React.FC<SuperAdminPanelProps> = ({
                       return (
                         <div className="space-y-2">
                           <div className="flex items-center justify-between">
-                            <label className="block text-[11px] font-medium text-slate-600">
+                            <label className="block text-[11px] font-medium text-zinc-600">
                               2. Best 2026 Free Models ({activePreset.name})
                             </label>
                             {fetchingModels && (
-                              <span className="text-[10px] text-slate-400">Checking live models...</span>
+                              <span className="text-[10px] text-zinc-400">Checking live models...</span>
                             )}
                           </div>
 
@@ -2454,8 +2454,8 @@ export const SuperAdminPanel: React.FC<SuperAdminPanelProps> = ({
                                   }}
                                   className={`text-left px-3 py-2 rounded-lg border transition-colors ${
                                     selected
-                                      ? 'bg-blue-600 border-blue-600 text-white'
-                                      : 'bg-slate-50 border-slate-900/[0.06] text-slate-800 hover:bg-slate-100'
+                                      ? 'bg-zinc-950 border-zinc-950 text-white'
+                                      : 'bg-zinc-50 border-zinc-950/[0.06] text-zinc-800 hover:bg-zinc-100'
                                   }`}
                                 >
                                   <div className="flex items-center justify-between gap-2">
@@ -2464,7 +2464,7 @@ export const SuperAdminPanel: React.FC<SuperAdminPanelProps> = ({
                                     </span>
                                     <span
                                       className={`text-[10px] font-medium shrink-0 ${
-                                        selected ? 'text-blue-100' : 'text-blue-700'
+                                        selected ? 'text-zinc-300' : 'text-zinc-700'
                                       }`}
                                     >
                                       {m.tag}
@@ -2472,7 +2472,7 @@ export const SuperAdminPanel: React.FC<SuperAdminPanelProps> = ({
                                   </div>
                                   <p
                                     className={`text-[10px] mt-0.5 truncate ${
-                                      selected ? 'text-blue-100' : 'text-slate-500'
+                                      selected ? 'text-zinc-300' : 'text-zinc-500'
                                     }`}
                                   >
                                     {m.note}
@@ -2513,8 +2513,8 @@ export const SuperAdminPanel: React.FC<SuperAdminPanelProps> = ({
                                     }}
                                     className={`px-2 py-0.5 rounded text-[10px] font-mono border transition-colors ${
                                       selected
-                                        ? 'bg-blue-600 text-white border-blue-600'
-                                        : 'bg-white text-slate-600 border-slate-900/[0.1] hover:bg-slate-100'
+                                        ? 'bg-zinc-950 text-white border-zinc-950'
+                                        : 'bg-white text-zinc-600 border-zinc-950/[0.1] hover:bg-zinc-100'
                                     }`}
                                   >
                                     {m}
@@ -2529,7 +2529,7 @@ export const SuperAdminPanel: React.FC<SuperAdminPanelProps> = ({
 
                     {/* Step 3: Paste API Key */}
                     <div className="space-y-1.5">
-                      <label className="block text-[11px] font-medium text-slate-600">
+                      <label className="block text-[11px] font-medium text-zinc-600">
                         3. Paste API Key (auto-cleans spaces &amp; detects wrong key)
                       </label>
                       <input
@@ -2541,7 +2541,7 @@ export const SuperAdminPanel: React.FC<SuperAdminPanelProps> = ({
                         className="saas-input text-xs font-mono"
                       />
                       {autoFixedNote && (
-                        <p className="text-[11px] text-blue-700 font-medium">{autoFixedNote}</p>
+                        <p className="text-[11px] text-zinc-800 font-medium">{autoFixedNote}</p>
                       )}
                     </div>
 
@@ -2557,12 +2557,12 @@ export const SuperAdminPanel: React.FC<SuperAdminPanelProps> = ({
 
                   {/* Right: Key Rotation Controls & Saved Keys List */}
                   <div className="lg:col-span-7 saas-surface rounded-2xl overflow-hidden">
-                    <div className="px-5 py-4 border-b border-slate-900/[0.07] flex flex-wrap items-center justify-between gap-3">
+                    <div className="px-5 py-4 border-b border-zinc-950/[0.08] flex flex-wrap items-center justify-between gap-3">
                       <div>
-                        <h2 className="font-display text-sm font-bold text-slate-950">
+                        <h2 className="font-display text-sm font-bold text-zinc-950">
                           Key Rotation &amp; Saved Keys ({(agentStatus?.keyRotation.slots || []).length})
                         </h2>
-                        <p className="text-[11px] text-slate-500 mt-0.5">
+                        <p className="text-[11px] text-zinc-500 mt-0.5">
                           Add 2+ keys (same or mixed providers) to automatically rotate and bypass free rate limits.
                         </p>
                       </div>
@@ -2571,7 +2571,7 @@ export const SuperAdminPanel: React.FC<SuperAdminPanelProps> = ({
                           <button
                             type="button"
                             onClick={() => void handleResetCooldowns()}
-                            className="px-2.5 py-1.5 rounded-lg border border-amber-200 bg-amber-50 text-amber-800 text-xs font-medium hover:bg-amber-100 whitespace-nowrap transition-colors"
+                            className="px-2.5 py-1.5 rounded-lg border border-zinc-950/15 bg-zinc-100 text-zinc-900 text-xs font-medium hover:bg-zinc-200 whitespace-nowrap transition-colors"
                           >
                             Clear Cooldowns
                           </button>
@@ -2588,9 +2588,9 @@ export const SuperAdminPanel: React.FC<SuperAdminPanelProps> = ({
                     </div>
 
                     {/* Clean Rotation Mode & Scope Bar */}
-                    <div className="px-5 py-3 bg-slate-50 border-b border-slate-900/[0.07] flex flex-col sm:flex-row sm:items-center justify-between gap-2.5 text-xs">
+                    <div className="px-5 py-3 bg-zinc-50 border-b border-zinc-950/[0.08] flex flex-col sm:flex-row sm:items-center justify-between gap-2.5 text-xs">
                       <div className="flex flex-wrap items-center gap-1">
-                        <span className="text-[11px] font-medium text-slate-500 mr-1.5">Rotation:</span>
+                        <span className="text-[11px] font-medium text-zinc-500 mr-1.5">Rotation:</span>
                         {(
                           [
                             ['round_robin', 'Round-Robin'],
@@ -2606,8 +2606,8 @@ export const SuperAdminPanel: React.FC<SuperAdminPanelProps> = ({
                               onClick={() => void handleChangeStrategy(mode)}
                               className={`px-2.5 py-1 rounded-md text-[11px] font-medium transition-colors whitespace-nowrap ${
                                 active
-                                  ? 'bg-white text-slate-950 border border-slate-900/[0.1] shadow-2xs'
-                                  : 'text-slate-600 hover:text-slate-950'
+                                  ? 'bg-white text-zinc-950 border border-zinc-950/[0.1] shadow-2xs'
+                                  : 'text-zinc-600 hover:text-zinc-950'
                               }`}
                             >
                               {label}
@@ -2631,8 +2631,8 @@ export const SuperAdminPanel: React.FC<SuperAdminPanelProps> = ({
                               onClick={() => void handleChangeRotationScope(scope)}
                               className={`px-2.5 py-1 rounded-md text-[11px] font-medium transition-colors whitespace-nowrap ${
                                 active
-                                  ? 'bg-blue-600 text-white'
-                                  : 'text-slate-600 hover:text-slate-950 border border-slate-900/[0.1] bg-white'
+                                  ? 'bg-zinc-950 text-white'
+                                  : 'text-zinc-600 hover:text-zinc-950 border border-zinc-950/[0.1] bg-white'
                               }`}
                             >
                               {label}
@@ -2643,7 +2643,7 @@ export const SuperAdminPanel: React.FC<SuperAdminPanelProps> = ({
                     </div>
 
                     {pingResult && (
-                      <div className="px-5 py-3 bg-slate-900 text-white text-xs space-y-2">
+                      <div className="px-5 py-3 bg-zinc-950 text-white text-xs space-y-2">
                         <div className="flex items-center justify-between gap-3 font-mono">
                           <span className="truncate">{pingResult}</span>
                           <button
@@ -2652,7 +2652,7 @@ export const SuperAdminPanel: React.FC<SuperAdminPanelProps> = ({
                               setPingResult('');
                               setRotationTestResults([]);
                             }}
-                            className="text-slate-400 hover:text-white text-[11px] shrink-0"
+                            className="text-zinc-400 hover:text-white text-[11px] shrink-0"
                           >
                             Clear
                           </button>
@@ -2671,12 +2671,12 @@ export const SuperAdminPanel: React.FC<SuperAdminPanelProps> = ({
                                     <span className="truncate">
                                       {r.provider === 'openai_compatible' ? 'OpenRouter' : 'Groq'} · {r.model}
                                     </span>
-                                    <span className={r.ok ? 'text-emerald-300 shrink-0' : 'text-red-300 shrink-0'}>
+                                    <span className={r.ok ? 'text-white font-semibold shrink-0' : 'text-zinc-400 shrink-0'}>
                                       {r.ok ? `OK (${r.latencyMs}ms)` : `ERR: ${r.error || 'Failed'}`}
                                     </span>
                                   </div>
                                   {isInvalidKey && (
-                                    <p className="font-sans text-[11px] text-amber-300">
+                                    <p className="font-sans text-[11px] text-zinc-300">
                                       Tip: Invalid or expired key — click Delete on this row below and paste a fresh API key.
                                     </p>
                                   )}
@@ -2688,7 +2688,7 @@ export const SuperAdminPanel: React.FC<SuperAdminPanelProps> = ({
                       </div>
                     )}
 
-                    <div className="divide-y divide-slate-900/[0.06]">
+                    <div className="divide-y divide-zinc-950/[0.06]">
                       {(agentStatus?.keyRotation.slots || []).map((slot) => {
                         const isEditingSlot = editingSlotId === slot.slotId && editSlotDraft;
                         const slotSuggestions = Array.from(
@@ -2705,18 +2705,18 @@ export const SuperAdminPanel: React.FC<SuperAdminPanelProps> = ({
                             <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2.5">
                               <div className="min-w-0">
                                 <div className="flex flex-wrap items-center gap-2 text-xs">
-                                  <span className="font-semibold text-slate-950 uppercase">
+                                  <span className="font-semibold text-zinc-950 uppercase">
                                     {slot.provider === 'openai_compatible' ? 'OpenRouter' : 'Groq'}
                                   </span>
-                                  <span className="font-mono text-slate-500">{slot.keyHint}</span>
-                                  <span className="text-slate-300">·</span>
+                                  <span className="font-mono text-zinc-500">{slot.keyHint}</span>
+                                  <span className="text-zinc-300">·</span>
                                   <span
                                     className={`text-[11px] font-medium ${
                                       slot.status === 'active'
-                                        ? 'text-emerald-700'
+                                        ? 'text-zinc-950 font-semibold'
                                         : slot.status === 'cooldown'
-                                          ? 'text-amber-700'
-                                          : 'text-slate-400'
+                                          ? 'text-zinc-700'
+                                          : 'text-zinc-400'
                                     }`}
                                   >
                                     {slot.status === 'cooldown'
@@ -2724,10 +2724,10 @@ export const SuperAdminPanel: React.FC<SuperAdminPanelProps> = ({
                                       : slot.status}
                                   </span>
                                 </div>
-                                <div className="mt-1 flex flex-wrap items-center gap-x-2 gap-y-0.5 text-[11px] font-mono text-slate-600">
+                                <div className="mt-1 flex flex-wrap items-center gap-x-2 gap-y-0.5 text-[11px] font-mono text-zinc-600">
                                   <span>{slot.model}</span>
-                                  <span className="text-slate-300">·</span>
-                                  <span className="text-slate-400 tabular-nums">
+                                  <span className="text-zinc-300">·</span>
+                                  <span className="text-zinc-400 tabular-nums">
                                     {slot.requestsHandled} req / {slot.errorCount} err
                                   </span>
                                 </div>
@@ -2750,7 +2750,7 @@ export const SuperAdminPanel: React.FC<SuperAdminPanelProps> = ({
                                         });
                                       }
                                     }}
-                                    className="font-medium text-slate-700 hover:text-slate-950"
+                                    className="font-medium text-zinc-700 hover:text-zinc-950"
                                   >
                                     {isEditingSlot ? 'Cancel' : 'Model'}
                                   </button>
@@ -2760,7 +2760,7 @@ export const SuperAdminPanel: React.FC<SuperAdminPanelProps> = ({
                                   onClick={() =>
                                     void handleToggleSlot(slot.slotId, slot.status !== 'disabled')
                                   }
-                                  className="font-medium text-slate-600 hover:text-slate-950"
+                                  className="font-medium text-zinc-600 hover:text-zinc-950"
                                 >
                                   {slot.status === 'disabled' ? 'Enable' : 'Disable'}
                                 </button>
@@ -2769,7 +2769,7 @@ export const SuperAdminPanel: React.FC<SuperAdminPanelProps> = ({
                                     type="button"
                                     disabled={deletingSlotId === slot.slotId}
                                     onClick={() => void handleDeleteRuntimeKey(slot.slotId)}
-                                    className="inline-flex items-center gap-1 font-medium text-red-500 hover:text-red-700 disabled:opacity-50"
+                                    className="inline-flex items-center gap-1 font-medium text-zinc-600 hover:text-zinc-950 disabled:opacity-50"
                                   >
                                     <Trash2 className="w-3.5 h-3.5" />
                                     <span>{deletingSlotId === slot.slotId ? 'Deleting...' : 'Delete'}</span>
@@ -2779,7 +2779,7 @@ export const SuperAdminPanel: React.FC<SuperAdminPanelProps> = ({
                             </div>
 
                             {isEditingSlot && editSlotDraft && (
-                              <div className="rounded-lg bg-slate-50 p-3 space-y-2.5">
+                              <div className="rounded-lg bg-zinc-50 p-3 space-y-2.5">
                                 <div className="flex flex-col sm:flex-row gap-2">
                                   <input
                                     type="text"
@@ -2814,8 +2814,8 @@ export const SuperAdminPanel: React.FC<SuperAdminPanelProps> = ({
                                         }
                                         className={`px-2 py-0.5 rounded text-[10px] font-mono border transition-colors ${
                                           editSlotDraft.model.trim() === m
-                                            ? 'bg-blue-600 text-white border-blue-600'
-                                            : 'bg-white text-slate-700 border-slate-900/[0.1] hover:bg-slate-100'
+                                            ? 'bg-zinc-950 text-white border-zinc-950'
+                                            : 'bg-white text-zinc-700 border-zinc-950/[0.1] hover:bg-zinc-100'
                                         }`}
                                       >
                                         {m}
@@ -2829,7 +2829,7 @@ export const SuperAdminPanel: React.FC<SuperAdminPanelProps> = ({
                         );
                       })}
                       {(agentStatus?.keyRotation.slots || []).length === 0 && (
-                        <p className="py-8 px-5 text-center text-xs text-slate-500">
+                        <p className="py-8 px-5 text-center text-xs text-zinc-500">
                           No API keys saved yet. Choose a platform on the left and paste your key.
                         </p>
                       )}
@@ -2842,14 +2842,14 @@ export const SuperAdminPanel: React.FC<SuperAdminPanelProps> = ({
                   <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
                     <div>
                       <div className="flex items-center gap-2">
-                        <Mail className="w-4 h-4 text-blue-600" />
-                        <h2 className="font-display text-sm font-bold text-slate-950">
+                        <Mail className="w-4 h-4 text-zinc-950" />
+                        <h2 className="font-display text-sm font-bold text-zinc-950">
                           Google Mail (Gmail SMTP) Delivery
                         </h2>
-                        <span className="text-slate-300">·</span>
+                        <span className="text-zinc-300">·</span>
                         <span
                           className={`text-xs font-medium whitespace-nowrap ${
-                            agentStatus?.smtpConfigured ? 'text-emerald-700' : 'text-amber-700'
+                            agentStatus?.smtpConfigured ? 'text-zinc-950 font-semibold' : 'text-zinc-600'
                           }`}
                         >
                           {agentStatus?.smtpConfigured
@@ -2857,7 +2857,7 @@ export const SuperAdminPanel: React.FC<SuperAdminPanelProps> = ({
                             : 'Browser Fallback Only'}
                         </span>
                       </div>
-                      <p className="text-xs text-slate-500 mt-1">
+                      <p className="text-xs text-zinc-500 mt-1">
                         Connect your Gmail or Google Workspace account with a 16-character Google App Password for automatic candidate emails.
                       </p>
                     </div>
@@ -2871,8 +2871,8 @@ export const SuperAdminPanel: React.FC<SuperAdminPanelProps> = ({
                   </div>
 
                   {agentStatus?.emailConfig?.configured && (
-                    <div className="rounded-lg bg-slate-50 px-4 py-2.5 flex flex-wrap items-center justify-between gap-3 text-xs">
-                      <div className="flex flex-wrap items-center gap-x-4 gap-y-1 text-slate-600 font-mono">
+                    <div className="rounded-lg bg-zinc-50 px-4 py-2.5 flex flex-wrap items-center justify-between gap-3 text-xs">
+                      <div className="flex flex-wrap items-center gap-x-4 gap-y-1 text-zinc-600 font-mono">
                         <span>Driver: {agentStatus.emailConfig.providerLabel}</span>
                         {agentStatus.emailConfig.senderEmail && (
                           <span>Gmail: {agentStatus.emailConfig.senderEmail}</span>
@@ -2889,7 +2889,7 @@ export const SuperAdminPanel: React.FC<SuperAdminPanelProps> = ({
                           type="button"
                           disabled={savingEmailConfig}
                           onClick={() => void handleClearEmailConfig()}
-                          className="text-xs font-medium text-slate-500 hover:text-red-600 transition-colors"
+                          className="text-xs font-medium text-zinc-500 hover:text-zinc-950 transition-colors"
                         >
                           Disconnect Gmail SMTP
                         </button>
@@ -2898,12 +2898,12 @@ export const SuperAdminPanel: React.FC<SuperAdminPanelProps> = ({
                   )}
 
                   {showEmailForm && (
-                  <div className="grid grid-cols-1 lg:grid-cols-12 gap-6 items-start border-t border-slate-900/[0.07] pt-5">
+                  <div className="grid grid-cols-1 lg:grid-cols-12 gap-6 items-start border-t border-zinc-950/[0.08] pt-5">
                     <form onSubmit={handleSaveEmailConfig} className="lg:col-span-7 space-y-4">
-                      <div className="rounded-lg bg-slate-50 px-3.5 py-2.5 flex flex-wrap items-center justify-between gap-2 text-xs">
+                      <div className="rounded-lg bg-zinc-50 px-3.5 py-2.5 flex flex-wrap items-center justify-between gap-2 text-xs">
                         <div>
-                          <p className="font-medium text-slate-900">Google Mail SMTP Server</p>
-                          <p className="text-[11px] text-slate-500 mt-0.5">
+                          <p className="font-medium text-zinc-900">Google Mail SMTP Server</p>
+                          <p className="text-[11px] text-zinc-500 mt-0.5">
                             Credentials are verified live against <span className="font-mono">smtp.gmail.com</span> before saving.
                           </p>
                         </div>
@@ -2911,7 +2911,7 @@ export const SuperAdminPanel: React.FC<SuperAdminPanelProps> = ({
                           href="https://myaccount.google.com/apppasswords"
                           target="_blank"
                           rel="noopener noreferrer"
-                          className="inline-flex items-center gap-1 text-[11px] font-medium text-blue-600 hover:underline shrink-0"
+                          className="inline-flex items-center gap-1 text-[11px] font-medium text-zinc-900 hover:underline shrink-0"
                         >
                           <span>Create Google App Password</span>
                           <ExternalLink className="w-3 h-3" />
@@ -2920,7 +2920,7 @@ export const SuperAdminPanel: React.FC<SuperAdminPanelProps> = ({
 
                       <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
                         <div>
-                          <label className="block text-[11px] font-medium text-slate-600 mb-1">
+                          <label className="block text-[11px] font-medium text-zinc-600 mb-1">
                             Gmail Address *
                           </label>
                           <input
@@ -2933,7 +2933,7 @@ export const SuperAdminPanel: React.FC<SuperAdminPanelProps> = ({
                           />
                         </div>
                         <div>
-                          <label className="block text-[11px] font-medium text-slate-600 mb-1">
+                          <label className="block text-[11px] font-medium text-zinc-600 mb-1">
                             Google App Password (16-char Passkey) {agentStatus?.emailConfig?.configured ? '' : '*'}
                           </label>
                           <div className="relative">
@@ -2953,17 +2953,17 @@ export const SuperAdminPanel: React.FC<SuperAdminPanelProps> = ({
                               type="button"
                               onClick={() => setShowSmtpPass((prev) => !prev)}
                               aria-label={showSmtpPass ? 'Hide App Password' : 'Show App Password'}
-                              className="absolute right-2.5 top-1/2 -translate-y-1/2 text-slate-400 hover:text-slate-700"
+                              className="absolute right-2.5 top-1/2 -translate-y-1/2 text-zinc-400 hover:text-zinc-700"
                             >
                               {showSmtpPass ? <EyeOff className="w-3.5 h-3.5" /> : <Eye className="w-3.5 h-3.5" />}
                             </button>
                           </div>
-                          <p className="text-[10px] text-slate-400 mt-1">
+                          <p className="text-[10px] text-zinc-400 mt-1">
                             Spaces are removed automatically. Requires 2-Step Verification enabled on your Google Account.
                           </p>
                         </div>
                         <div>
-                          <label className="block text-[11px] font-medium text-slate-600 mb-1">
+                          <label className="block text-[11px] font-medium text-zinc-600 mb-1">
                             Sender Display Name
                           </label>
                           <input
@@ -2975,7 +2975,7 @@ export const SuperAdminPanel: React.FC<SuperAdminPanelProps> = ({
                           />
                         </div>
                         <div>
-                          <label className="block text-[11px] font-medium text-slate-600 mb-1">
+                          <label className="block text-[11px] font-medium text-zinc-600 mb-1">
                             SMTP Host & Port
                           </label>
                           <div className="flex gap-2">
@@ -3013,15 +3013,15 @@ export const SuperAdminPanel: React.FC<SuperAdminPanelProps> = ({
                     </form>
 
                     {/* Live Test Delivery Box */}
-                    <div className="lg:col-span-5 rounded-xl bg-slate-50 p-4 space-y-3">
-                      <h3 className="text-xs font-semibold text-slate-900">
+                    <div className="lg:col-span-5 rounded-xl bg-zinc-50 p-4 space-y-3">
+                      <h3 className="text-xs font-semibold text-zinc-900">
                         Verify Live Gmail Delivery
                       </h3>
-                      <p className="text-[11px] text-slate-500 leading-relaxed">
+                      <p className="text-[11px] text-zinc-500 leading-relaxed">
                         Send a real test email through Python <span className="font-mono">email_agent.py</span> via Google SMTP to verify inbox delivery end-to-end.
                       </p>
                       <div>
-                        <label className="block text-[11px] font-medium text-slate-600 mb-1">
+                        <label className="block text-[11px] font-medium text-zinc-600 mb-1">
                           Test Recipient Email
                         </label>
                         <input
@@ -3049,8 +3049,8 @@ export const SuperAdminPanel: React.FC<SuperAdminPanelProps> = ({
                         <p
                           className={`text-[11px] rounded-lg px-3 py-2 border font-medium ${
                             emailTestResult.ok
-                              ? 'bg-emerald-50 border-emerald-200 text-emerald-800'
-                              : 'bg-red-50 border-red-200 text-red-700'
+                              ? 'bg-white border-zinc-950/15 text-zinc-950'
+                              : 'bg-zinc-100 border-zinc-950/25 text-zinc-950'
                           }`}
                         >
                           {emailTestResult.text}
@@ -3065,13 +3065,13 @@ export const SuperAdminPanel: React.FC<SuperAdminPanelProps> = ({
 
             {/* TAB 3: AI AGENTS MODIFICATION (ADMIN ONLY) */}
             {activeTab === 'agents' && isAdminUser && (
-              <div className="saas-surface rounded-2xl overflow-hidden divide-y divide-slate-900/[0.06]">
-                <div className="px-6 py-4 flex flex-wrap items-center justify-between gap-3 bg-slate-50/60">
+              <div className="saas-surface rounded-2xl overflow-hidden divide-y divide-zinc-950/[0.06]">
+                <div className="px-6 py-4 flex flex-wrap items-center justify-between gap-3 bg-zinc-50/60">
                   <div>
-                    <h2 className="font-display text-sm font-bold text-slate-950">
+                    <h2 className="font-display text-sm font-bold text-zinc-950">
                       AI Pipeline Agents
                     </h2>
-                    <p className="text-[11px] text-slate-500 mt-0.5">
+                    <p className="text-[11px] text-zinc-500 mt-0.5">
                       Each agent uses your rotating API key pool by default, or you can lock a specific model per agent.
                     </p>
                   </div>
@@ -3100,20 +3100,20 @@ export const SuperAdminPanel: React.FC<SuperAdminPanelProps> = ({
                       <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
                         <div className="min-w-0">
                           <div className="flex flex-wrap items-center gap-2.5">
-                            <h3 className="text-sm font-semibold text-slate-950">{agent.name}</h3>
+                            <h3 className="text-sm font-semibold text-zinc-950">{agent.name}</h3>
                             <span
                               className={`text-[11px] font-medium ${
-                                agent.enabled ? 'text-emerald-700' : 'text-amber-700'
+                                agent.enabled ? 'text-zinc-950 font-semibold' : 'text-zinc-500'
                               }`}
                             >
                               {agent.enabled ? 'Active' : 'Paused'}
                             </span>
                             {agent.isCustomized && (
-                              <span className="text-[11px] font-medium text-blue-600">· Modified</span>
+                              <span className="text-[11px] font-medium text-zinc-700">· Modified</span>
                             )}
                           </div>
-                          <p className="text-xs text-slate-500 mt-0.5">{agent.description}</p>
-                          <div className="mt-1.5 flex flex-wrap items-center gap-x-3 gap-y-1 text-[11px] font-mono text-slate-400">
+                          <p className="text-xs text-zinc-500 mt-0.5">{agent.description}</p>
+                          <div className="mt-1.5 flex flex-wrap items-center gap-x-3 gap-y-1 text-[11px] font-mono text-zinc-400">
                             <span>
                               {!agent.providerOverride &&
                               !agent.modelOverride &&
@@ -3129,7 +3129,7 @@ export const SuperAdminPanel: React.FC<SuperAdminPanelProps> = ({
                             </span>
                           </div>
                           {agent.lastError && (
-                            <p className="mt-1 text-[11px] text-red-600 font-mono truncate">
+                            <p className="mt-1 text-[11px] text-zinc-800 font-mono truncate">
                               Last error: {agent.lastError}
                             </p>
                           )}
@@ -3150,8 +3150,8 @@ export const SuperAdminPanel: React.FC<SuperAdminPanelProps> = ({
                             onClick={() => void handleToggleAgentEnabled(agent)}
                             className={`px-3 py-1.5 rounded-lg border font-medium transition-colors ${
                               agent.enabled
-                                ? 'border-slate-900/[0.1] text-slate-700 hover:bg-slate-50'
-                                : 'border-emerald-200 bg-emerald-50 text-emerald-800 hover:bg-emerald-100'
+                                ? 'border-zinc-950/[0.1] text-zinc-700 hover:bg-zinc-50'
+                                : 'border-zinc-950 bg-zinc-950 text-white hover:bg-zinc-800'
                             }`}
                           >
                             {agent.enabled ? 'Pause' : 'Enable'}
@@ -3170,8 +3170,8 @@ export const SuperAdminPanel: React.FC<SuperAdminPanelProps> = ({
                         <p
                           className={`text-xs font-mono rounded-lg px-3 py-2 border ${
                             testOut.startsWith('Failed')
-                              ? 'bg-red-50/70 border-red-200/80 text-red-700'
-                              : 'bg-slate-50 border-slate-900/[0.06] text-slate-700'
+                              ? 'bg-zinc-100 border-zinc-950/25 text-zinc-950'
+                              : 'bg-zinc-50 border-zinc-950/[0.06] text-zinc-700'
                           }`}
                         >
                           {testOut}
@@ -3179,10 +3179,10 @@ export const SuperAdminPanel: React.FC<SuperAdminPanelProps> = ({
                       )}
 
                       {isEditing && agentDraft && (
-                        <div className="rounded-xl bg-slate-50 p-4 space-y-3">
+                        <div className="rounded-xl bg-zinc-50 p-4 space-y-3">
                           <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
                             <div>
-                              <label className="block text-[11px] font-medium text-slate-600 mb-1">
+                              <label className="block text-[11px] font-medium text-zinc-600 mb-1">
                                 Provider Routing
                               </label>
                               <select
@@ -3202,14 +3202,14 @@ export const SuperAdminPanel: React.FC<SuperAdminPanelProps> = ({
                             </div>
                             <div>
                               <div className="flex items-center justify-between mb-1">
-                                <label className="block text-[11px] font-medium text-slate-600">
+                                <label className="block text-[11px] font-medium text-zinc-600">
                                   Model Override (Optional — any model ID)
                                 </label>
                                 <button
                                   type="button"
                                   disabled={fetchingModels}
                                   onClick={() => void handleFetchModels(activeEditProvider)}
-                                  className="text-[11px] font-medium text-blue-600 hover:text-blue-700 underline"
+                                  className="text-[11px] font-medium text-zinc-900 hover:text-zinc-950 underline"
                                 >
                                   Load Live Models
                                 </button>
@@ -3239,10 +3239,10 @@ export const SuperAdminPanel: React.FC<SuperAdminPanelProps> = ({
 
                           <div>
                             <div className="flex items-center justify-between mb-1">
-                              <label className="text-[11px] font-medium text-slate-600">
+                              <label className="text-[11px] font-medium text-zinc-600">
                                 Temperature
                               </label>
-                              <span className="font-mono text-[11px] text-slate-500 tabular-nums">
+                              <span className="font-mono text-[11px] text-zinc-500 tabular-nums">
                                 {agentDraft.temperature.toFixed(2)}
                               </span>
                             </div>
@@ -3258,12 +3258,12 @@ export const SuperAdminPanel: React.FC<SuperAdminPanelProps> = ({
                                   temperature: Number(e.target.value),
                                 })
                               }
-                              className="w-full accent-blue-600"
+                              className="w-full accent-zinc-950"
                             />
                           </div>
 
                           <div>
-                            <label className="block text-[11px] font-medium text-slate-600 mb-1">
+                            <label className="block text-[11px] font-medium text-zinc-600 mb-1">
                               System Instruction
                             </label>
                             <textarea
@@ -3284,7 +3284,7 @@ export const SuperAdminPanel: React.FC<SuperAdminPanelProps> = ({
                               type="button"
                               disabled={busy}
                               onClick={() => void handleResetAgentConfig(agent.id)}
-                              className="inline-flex items-center gap-1.5 text-xs font-medium text-slate-500 hover:text-slate-950 transition-colors"
+                              className="inline-flex items-center gap-1.5 text-xs font-medium text-zinc-500 hover:text-zinc-950 transition-colors"
                             >
                               <RotateCcw className="w-3.5 h-3.5" />
                               <span>Reset Default</span>
@@ -3312,12 +3312,12 @@ export const SuperAdminPanel: React.FC<SuperAdminPanelProps> = ({
                 <div className="lg:col-span-7 space-y-6">
                   {/* Platform Jobs */}
                   <div className="saas-surface rounded-2xl overflow-hidden">
-                    <div className="px-6 py-4 border-b border-slate-900/[0.07] flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+                    <div className="px-6 py-4 border-b border-zinc-950/[0.08] flex flex-col sm:flex-row sm:items-center justify-between gap-3">
                       <div className="flex items-center gap-2">
-                        <h2 className="font-display text-sm font-bold text-slate-950">
+                        <h2 className="font-display text-sm font-bold text-zinc-950">
                           Platform Jobs
                         </h2>
-                        <span className="font-mono text-xs text-slate-400 tabular-nums">
+                        <span className="font-mono text-xs text-zinc-400 tabular-nums">
                           {filteredJobs.length}
                         </span>
                       </div>
@@ -3345,18 +3345,18 @@ export const SuperAdminPanel: React.FC<SuperAdminPanelProps> = ({
                         </select>
                       </div>
                     </div>
-                    <div className="divide-y divide-slate-900/[0.06] text-xs">
+                    <div className="divide-y divide-zinc-950/[0.06] text-xs">
                       {filteredJobs.slice(0, 40).map((job) => {
                         const busy = busyJobId === job.id;
                         const stageMeta = getJobStageMeta(job.status);
                         return (
                           <div
                             key={job.id}
-                            className="px-6 py-3.5 flex flex-col sm:flex-row sm:items-center justify-between gap-3 hover:bg-slate-50/70 transition-colors"
+                            className="px-6 py-3.5 flex flex-col sm:flex-row sm:items-center justify-between gap-3 hover:bg-zinc-50/70 transition-colors"
                           >
                             <div className="min-w-0">
-                              <p className="font-semibold text-slate-950 text-[13px] truncate">{job.title}</p>
-                              <p className="text-slate-500 truncate mt-0.5">
+                              <p className="font-semibold text-zinc-950 text-[13px] truncate">{job.title}</p>
+                              <p className="text-zinc-500 truncate mt-0.5">
                                 {job.companyName} ·{' '}
                                 <span className={`font-medium ${stageMeta.toneClass}`}>
                                   {stageMeta.shortLabel}
@@ -3368,7 +3368,7 @@ export const SuperAdminPanel: React.FC<SuperAdminPanelProps> = ({
                                 <button
                                   type="button"
                                   onClick={() => onNavigate(`/apply/${job.id}`)}
-                                  className="inline-flex items-center gap-1 text-slate-600 hover:text-slate-950"
+                                  className="inline-flex items-center gap-1 text-zinc-600 hover:text-zinc-950"
                                 >
                                   <ExternalLink className="w-3 h-3" />
                                   <span>View</span>
@@ -3379,7 +3379,7 @@ export const SuperAdminPanel: React.FC<SuperAdminPanelProps> = ({
                                   type="button"
                                   disabled={busy}
                                   onClick={() => void handleToggleJobPublish(job)}
-                                  className="text-slate-600 hover:text-slate-950 disabled:opacity-50"
+                                  className="text-zinc-600 hover:text-zinc-950 disabled:opacity-50"
                                 >
                                   {job.status === 'published' ? 'Unpublish' : 'Publish'}
                                 </button>
@@ -3395,14 +3395,14 @@ export const SuperAdminPanel: React.FC<SuperAdminPanelProps> = ({
                                           setConfirmPurgeJobId(null);
                                           void handleAdminPurgeJob(job);
                                         }}
-                                        className="font-medium text-red-600 hover:text-red-800 whitespace-nowrap"
+                                        className="font-semibold text-zinc-950 underline whitespace-nowrap"
                                       >
                                         Confirm Purge
                                       </button>
                                       <button
                                         type="button"
                                         onClick={() => setConfirmPurgeJobId(null)}
-                                        className="font-medium text-slate-400 hover:text-slate-700 whitespace-nowrap"
+                                        className="font-medium text-zinc-400 hover:text-zinc-700 whitespace-nowrap"
                                       >
                                         Cancel
                                       </button>
@@ -3412,7 +3412,7 @@ export const SuperAdminPanel: React.FC<SuperAdminPanelProps> = ({
                                       type="button"
                                       disabled={busy}
                                       onClick={() => setConfirmPurgeJobId(job.id)}
-                                      className="inline-flex items-center gap-1 font-medium text-slate-500 hover:text-red-600 disabled:opacity-50"
+                                      className="inline-flex items-center gap-1 font-medium text-zinc-500 hover:text-zinc-950 disabled:opacity-50"
                                     >
                                       <Trash2 className="w-3.5 h-3.5" />
                                       <span>Force Purge</span>
@@ -3423,7 +3423,7 @@ export const SuperAdminPanel: React.FC<SuperAdminPanelProps> = ({
                                     type="button"
                                     disabled={busy}
                                     onClick={() => void handleAdminDeleteJob(job)}
-                                    className="font-medium text-slate-400 hover:text-red-600 disabled:opacity-50"
+                                    className="font-medium text-zinc-500 hover:text-zinc-950 disabled:opacity-50"
                                   >
                                     Delete
                                   </button>
@@ -3434,41 +3434,41 @@ export const SuperAdminPanel: React.FC<SuperAdminPanelProps> = ({
                         );
                       })}
                       {filteredJobs.length === 0 && (
-                        <p className="p-8 text-slate-500 text-center">No matching jobs found.</p>
+                        <p className="p-8 text-zinc-500 text-center">No matching jobs found.</p>
                       )}
                     </div>
                   </div>
 
                   {/* Archived Hiring Histories */}
                   <div className="saas-surface rounded-2xl overflow-hidden">
-                    <div className="px-6 py-4 border-b border-slate-900/[0.07] flex items-center justify-between">
-                      <h2 className="font-display text-sm font-bold text-slate-950">
+                    <div className="px-6 py-4 border-b border-zinc-950/[0.08] flex items-center justify-between">
+                      <h2 className="font-display text-sm font-bold text-zinc-950">
                         Archived Hiring Histories
                       </h2>
-                      <span className="font-mono text-xs text-slate-400 tabular-nums">
+                      <span className="font-mono text-xs text-zinc-400 tabular-nums">
                         {allHistories.length}
                       </span>
                     </div>
                     {allHistories.length === 0 ? (
-                      <p className="p-8 text-xs text-slate-500 text-center">
+                      <p className="p-8 text-xs text-zinc-500 text-center">
                         No completed hiring archives yet.
                       </p>
                     ) : (
-                      <div className="divide-y divide-slate-900/[0.06] text-xs">
+                      <div className="divide-y divide-zinc-950/[0.06] text-xs">
                         {allHistories.slice(0, 30).map((h) => (
                           <div
                             key={h.id}
-                            className="px-6 py-3.5 flex flex-col sm:flex-row sm:items-center justify-between gap-3 hover:bg-slate-50/70"
+                            className="px-6 py-3.5 flex flex-col sm:flex-row sm:items-center justify-between gap-3 hover:bg-zinc-50/70"
                           >
                             <div className="min-w-0">
-                              <p className="font-semibold text-slate-950 text-[13px] truncate">
-                                {h.jobTitle} · <span className="text-slate-500 font-normal">{h.companyName}</span>
+                              <p className="font-semibold text-zinc-950 text-[13px] truncate">
+                                {h.jobTitle} · <span className="text-zinc-500 font-normal">{h.companyName}</span>
                               </p>
-                              <p className="text-slate-500 mt-0.5 font-mono tabular-nums">
+                              <p className="text-zinc-500 mt-0.5 font-mono tabular-nums">
                                 {h.totalApplicants} CVs · {h.shortlistedCount} shortlisted · {h.invitedTopCount} invited ·{' '}
                                 <span
                                   className={
-                                    h.retentionStatus === 'purged' ? 'text-emerald-700' : 'text-amber-700'
+                                    h.retentionStatus === 'purged' ? 'text-zinc-950 font-semibold' : 'text-zinc-600'
                                   }
                                 >
                                   {h.retentionStatus === 'purged' ? 'Purged' : '24h Timer'}
@@ -3479,7 +3479,7 @@ export const SuperAdminPanel: React.FC<SuperAdminPanelProps> = ({
                               <button
                                 type="button"
                                 onClick={() => void handleDeleteHistory(h)}
-                                className="text-slate-400 hover:text-red-600 transition-colors shrink-0 self-start sm:self-center"
+                                className="text-zinc-500 hover:text-zinc-950 transition-colors shrink-0 self-start sm:self-center"
                               >
                                 Remove
                               </button>
@@ -3497,13 +3497,13 @@ export const SuperAdminPanel: React.FC<SuperAdminPanelProps> = ({
                       onSubmit={handleSaveGlobalSettings}
                       className="saas-surface rounded-2xl p-6 space-y-4"
                     >
-                      <h2 className="font-display text-sm font-bold text-slate-950">
+                      <h2 className="font-display text-sm font-bold text-zinc-950">
                         Platform Policies
                       </h2>
 
                       <div className="grid grid-cols-2 gap-3">
                         <div>
-                          <label className="block text-xs font-medium text-slate-600 mb-1.5">
+                          <label className="block text-xs font-medium text-zinc-600 mb-1.5">
                             Auto-Purge (Hours)
                           </label>
                           <input
@@ -3518,7 +3518,7 @@ export const SuperAdminPanel: React.FC<SuperAdminPanelProps> = ({
                           />
                         </div>
                         <div>
-                          <label className="block text-xs font-medium text-slate-600 mb-1.5">
+                          <label className="block text-xs font-medium text-zinc-600 mb-1.5">
                             Max CVs / Job
                           </label>
                           <input
@@ -3534,14 +3534,14 @@ export const SuperAdminPanel: React.FC<SuperAdminPanelProps> = ({
                         </div>
                       </div>
 
-                      <label className="flex items-center gap-2.5 text-xs text-slate-700 cursor-pointer pt-1">
+                      <label className="flex items-center gap-2.5 text-xs text-zinc-700 cursor-pointer pt-1">
                         <input
                           type="checkbox"
                           checked={settings.allowPublicSignups}
                           onChange={(e) =>
                             setSettings({ ...settings, allowPublicSignups: e.target.checked })
                           }
-                          className="rounded border-slate-300 text-blue-600 focus:ring-blue-600"
+                          className="rounded border-zinc-300 accent-zinc-950"
                         />
                         <span>Allow new company onboarding via Google Sign-In</span>
                       </label>
@@ -3558,18 +3558,18 @@ export const SuperAdminPanel: React.FC<SuperAdminPanelProps> = ({
                     {/* Email & SMTP Status */}
                     <div className="saas-surface rounded-2xl p-6 space-y-2">
                       <div className="flex items-center justify-between">
-                        <h2 className="font-display text-sm font-bold text-slate-950">
+                        <h2 className="font-display text-sm font-bold text-zinc-950">
                           Email Delivery Engine
                         </h2>
                         <span
                           className={`text-xs font-medium ${
-                            agentStatus?.smtpConfigured ? 'text-emerald-700' : 'text-blue-600'
+                            agentStatus?.smtpConfigured ? 'text-zinc-950 font-semibold' : 'text-zinc-600'
                           }`}
                         >
                           {agentStatus?.smtpConfigured ? 'Auto-Send Active' : 'Free Browser Mode'}
                         </span>
                       </div>
-                      <p className="text-xs text-slate-500">
+                      <p className="text-xs text-zinc-500">
                         {agentStatus?.emailProviderLabel
                           ? `Active driver: ${agentStatus.emailProviderLabel}${agentStatus.smtpHost ? ` (${agentStatus.smtpHost})` : ''}.`
                           : 'Python email_agent.py ready (Google Mail SMTP · smtp.gmail.com) with free 1-click Gmail Web & .eml dispatch in Finalist Invitations.'}
@@ -3577,7 +3577,7 @@ export const SuperAdminPanel: React.FC<SuperAdminPanelProps> = ({
                       <button
                         type="button"
                         onClick={() => setActiveTab('keys')}
-                        className="text-xs font-medium text-blue-600 underline hover:text-blue-800"
+                        className="text-xs font-medium text-zinc-900 underline hover:text-zinc-950"
                       >
                         Configure Email API in API Keys &amp; Mail tab →
                       </button>
@@ -3586,14 +3586,14 @@ export const SuperAdminPanel: React.FC<SuperAdminPanelProps> = ({
                     {/* Backend Automation & Cold-Start Sync */}
                     <div className="saas-surface rounded-2xl p-6 space-y-3">
                       <div className="flex items-center justify-between gap-3">
-                        <h2 className="font-display text-sm font-bold text-slate-950">
+                        <h2 className="font-display text-sm font-bold text-zinc-950">
                           Backend Automation &amp; Cold-Start Sync
                         </h2>
                         <span
                           className={`text-xs font-medium ${
                             agentStatus?.serviceAccount?.configured
-                              ? 'text-emerald-700'
-                              : 'text-amber-700'
+                              ? 'text-zinc-950 font-semibold'
+                              : 'text-zinc-600'
                           }`}
                         >
                           {agentStatus?.serviceAccount?.configured
@@ -3603,16 +3603,16 @@ export const SuperAdminPanel: React.FC<SuperAdminPanelProps> = ({
                       </div>
 
                       <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 text-xs pt-1">
-                        <div className="rounded-xl bg-slate-50 p-3.5 space-y-1">
-                          <p className="text-slate-500">Boot Secret Hydration</p>
-                          <p className="font-semibold text-slate-900">
+                        <div className="rounded-xl bg-zinc-50 p-3.5 space-y-1">
+                          <p className="text-zinc-500">Boot Secret Hydration</p>
+                          <p className="font-semibold text-zinc-900">
                             {agentStatus?.serviceAccount?.hydratedFromFirestore
                               ? 'Hydrated from Firestore'
                               : agentStatus?.serviceAccount?.configured
                                 ? 'Standby / Pending Sync'
                                 : 'Inactive (Missing JSON)'}
                           </p>
-                          <p className="font-mono text-[11px] text-slate-500 truncate">
+                          <p className="font-mono text-[11px] text-zinc-500 truncate">
                             {agentStatus?.serviceAccount?.hydratedAt
                               ? `Synced: ${new Date(agentStatus.serviceAccount.hydratedAt).toLocaleString()}`
                               : agentStatus?.serviceAccount?.projectId
@@ -3620,24 +3620,24 @@ export const SuperAdminPanel: React.FC<SuperAdminPanelProps> = ({
                                 : 'Set FIREBASE_SERVICE_ACCOUNT_JSON on host'}
                           </p>
                           {agentStatus?.serviceAccount?.lastHydrationError && (
-                            <p className="text-[11px] text-red-600 break-words">
+                            <p className="text-[11px] text-zinc-900 font-medium break-words">
                               {agentStatus.serviceAccount.lastHydrationError}
                             </p>
                           )}
                         </div>
 
-                        <div className="rounded-xl bg-slate-50 p-3.5 space-y-1">
-                          <p className="text-slate-500">Cron Retention Purge</p>
-                          <p className="font-semibold text-slate-900">
+                        <div className="rounded-xl bg-zinc-50 p-3.5 space-y-1">
+                          <p className="text-zinc-500">Cron Retention Purge</p>
+                          <p className="font-semibold text-zinc-900">
                             {agentStatus?.cronConfigured ? 'Protected (CRON_SECRET)' : 'CRON_SECRET Unset'}
                           </p>
-                          <p className="font-mono text-[11px] text-slate-500 truncate">
+                          <p className="font-mono text-[11px] text-zinc-500 truncate">
                             {agentStatus?.serviceAccount?.lastCronPurgeAt
                               ? `Last run: ${new Date(agentStatus.serviceAccount.lastCronPurgeAt).toLocaleString()} (${agentStatus.serviceAccount.lastCronPurgedJobs ?? 0} purged)`
                               : 'No cron purge executed since boot'}
                           </p>
                           {agentStatus?.serviceAccount?.lastCronError && (
-                            <p className="text-[11px] text-red-600 break-words">
+                            <p className="text-[11px] text-zinc-900 font-medium break-words">
                               {agentStatus.serviceAccount.lastCronError}
                             </p>
                           )}
@@ -3647,21 +3647,21 @@ export const SuperAdminPanel: React.FC<SuperAdminPanelProps> = ({
 
                     {/* Python Workers */}
                     <div className="saas-surface rounded-2xl overflow-hidden">
-                      <div className="px-6 py-4 border-b border-slate-900/[0.07] flex items-center justify-between">
-                        <h2 className="font-display text-sm font-bold text-slate-950">
+                      <div className="px-6 py-4 border-b border-zinc-950/[0.08] flex items-center justify-between">
+                        <h2 className="font-display text-sm font-bold text-zinc-950">
                           Python Workers
                         </h2>
-                        <span className="font-mono text-xs text-slate-500">
+                        <span className="font-mono text-xs text-zinc-500">
                           {agentStatus?.pythonRuntime || 'Python 3.11'}
                         </span>
                       </div>
-                      <div className="divide-y divide-slate-900/[0.06] text-xs px-6">
+                      <div className="divide-y divide-zinc-950/[0.06] text-xs px-6">
                         {(agentStatus?.agents || []).map((name) => {
                           const stats = agentStatus?.agentTelemetry?.[name];
                           return (
                             <div key={name} className="py-3 flex items-center justify-between gap-4">
-                              <span className="font-mono text-slate-800">{name}.py</span>
-                              <span className="font-mono text-slate-500 tabular-nums">
+                              <span className="font-mono text-zinc-800">{name}.py</span>
+                              <span className="font-mono text-zinc-500 tabular-nums">
                                 {stats?.calls || 0} calls
                               </span>
                             </div>
@@ -3681,24 +3681,24 @@ export const SuperAdminPanel: React.FC<SuperAdminPanelProps> = ({
       {inspectedUser && (
         <div className="fixed inset-0 z-40 flex justify-end">
           <div
-            className="fixed inset-0 bg-slate-950/25 backdrop-blur-[1px]"
+            className="fixed inset-0 bg-zinc-950/25 backdrop-blur-[1px]"
             onClick={() => setInspectedUser(null)}
           />
-          <aside className="relative z-10 w-full max-w-md bg-white h-full border-l border-slate-900/[0.08] shadow-xl flex flex-col">
-            <div className="px-6 py-4 border-b border-slate-900/[0.07] flex items-start justify-between gap-4">
+          <aside className="relative z-10 w-full max-w-md bg-white h-full border-l border-zinc-950/[0.08] shadow-xl flex flex-col">
+            <div className="px-6 py-4 border-b border-zinc-950/[0.08] flex items-start justify-between gap-4">
               <div className="min-w-0">
-                <p className="text-xs font-medium text-blue-600">
+                <p className="text-xs font-medium text-zinc-500">
                   Company Workspace Review
                 </p>
-                <h3 className="font-display text-base font-bold text-slate-950 truncate mt-0.5">
+                <h3 className="font-display text-base font-bold text-zinc-950 truncate mt-0.5">
                   {inspectedUser.companyName || 'Unnamed Company'}
                 </h3>
-                <p className="text-xs text-slate-500 truncate">{inspectedUser.email}</p>
+                <p className="text-xs text-zinc-500 truncate">{inspectedUser.email}</p>
               </div>
               <button
                 type="button"
                 onClick={() => setInspectedUser(null)}
-                className="p-1.5 text-slate-400 hover:text-slate-900 rounded-md"
+                className="p-1.5 text-zinc-400 hover:text-zinc-900 rounded-md"
                 aria-label="Close details"
               >
                 <X className="w-4 h-4" />
@@ -3708,14 +3708,14 @@ export const SuperAdminPanel: React.FC<SuperAdminPanelProps> = ({
             <div className="flex-1 overflow-y-auto p-6 space-y-5 text-xs">
               {(isAdminUser || (!userIsAdmin(inspectedUser) && inspectedUser.uid !== user.uid)) &&
                 inspectedUser.uid !== user.uid && (
-                  <div className="rounded-xl bg-slate-50 p-3.5 flex flex-wrap items-center gap-2">
+                  <div className="rounded-xl bg-zinc-50 p-3.5 flex flex-wrap items-center gap-2">
                     {(inspectedUser.verificationStatus === 'pending_review' ||
                       inspectedUser.status === 'suspended') && (
                       <button
                         type="button"
                         disabled={busyUserUid === inspectedUser.uid}
                         onClick={() => void handleApproveUser(inspectedUser)}
-                        className="flex-1 px-3 py-2 rounded-lg bg-emerald-700 text-white font-medium hover:bg-emerald-800 disabled:opacity-50 transition-colors"
+                        className="flex-1 px-3 py-2 rounded-lg bg-zinc-950 text-white font-medium hover:bg-zinc-800 disabled:opacity-50 transition-colors"
                       >
                         Approve &amp; Activate Account
                       </button>
@@ -3737,8 +3737,8 @@ export const SuperAdminPanel: React.FC<SuperAdminPanelProps> = ({
                       onClick={() => void handleToggleUserStatus(inspectedUser)}
                       className={`px-3 py-2 rounded-lg font-medium border transition-colors disabled:opacity-50 ${
                         inspectedUser.status === 'suspended'
-                          ? 'border-emerald-200 bg-emerald-50 text-emerald-800 hover:bg-emerald-100'
-                          : 'border-red-200 bg-red-50 text-red-700 hover:bg-red-100'
+                          ? 'border-zinc-950 bg-zinc-950 text-white hover:bg-zinc-800'
+                          : 'border-zinc-950/20 bg-zinc-100 text-zinc-900 hover:bg-zinc-200'
                       }`}
                     >
                       {inspectedUser.status === 'suspended' ? 'Activate' : 'Suspend'}
@@ -3746,20 +3746,20 @@ export const SuperAdminPanel: React.FC<SuperAdminPanelProps> = ({
                   </div>
                 )}
 
-              <div className="grid grid-cols-2 gap-3 bg-slate-50 rounded-xl p-4">
+              <div className="grid grid-cols-2 gap-3 bg-zinc-50 rounded-xl p-4">
                 <div>
-                  <p className="text-slate-400">Account Status</p>
+                  <p className="text-zinc-400">Account Status</p>
                   <p
                     className={`font-medium mt-0.5 ${
-                      inspectedUser.status === 'suspended' ? 'text-red-600' : 'text-emerald-700'
+                      inspectedUser.status === 'suspended' ? 'text-zinc-500 line-through' : 'text-zinc-950 font-semibold'
                     }`}
                   >
                     {inspectedUser.status === 'suspended' ? 'Suspended' : 'Active'}
                   </p>
                 </div>
                 <div>
-                  <p className="text-slate-400">Verification</p>
-                  <p className="font-medium text-slate-900 mt-0.5">
+                  <p className="text-zinc-400">Verification</p>
+                  <p className="font-medium text-zinc-900 mt-0.5">
                     {inspectedUser.verificationStatus === 'pending_review'
                       ? 'Pending Approval'
                       : inspectedUser.verificationStatus === 'website_verified'
@@ -3768,14 +3768,14 @@ export const SuperAdminPanel: React.FC<SuperAdminPanelProps> = ({
                   </p>
                 </div>
                 <div>
-                  <p className="text-slate-400">Jobs Posted</p>
-                  <p className="font-mono font-semibold text-slate-900 mt-0.5 tabular-nums">
+                  <p className="text-zinc-400">Jobs Posted</p>
+                  <p className="font-mono font-semibold text-zinc-900 mt-0.5 tabular-nums">
                     {allJobs.filter((j) => j.companyId === inspectedUser.uid).length}
                   </p>
                 </div>
                 <div>
-                  <p className="text-slate-400">Completed Cycles</p>
-                  <p className="font-mono font-semibold text-slate-900 mt-0.5 tabular-nums">
+                  <p className="text-zinc-400">Completed Cycles</p>
+                  <p className="font-mono font-semibold text-zinc-900 mt-0.5 tabular-nums">
                     {allHistories.filter((h) => h.companyId === inspectedUser.uid).length}
                   </p>
                 </div>
@@ -3783,7 +3783,7 @@ export const SuperAdminPanel: React.FC<SuperAdminPanelProps> = ({
 
               {isAdminUser && (
                 <div className="space-y-2">
-                  <label className="block font-medium text-slate-600">Company Name</label>
+                  <label className="block font-medium text-zinc-600">Company Name</label>
                   <div className="flex gap-2">
                     <input
                       type="text"
@@ -3803,31 +3803,31 @@ export const SuperAdminPanel: React.FC<SuperAdminPanelProps> = ({
                 </div>
               )}
 
-              <div className="space-y-2.5 pt-2 border-t border-slate-900/[0.07]">
+              <div className="space-y-2.5 pt-2 border-t border-zinc-950/[0.08]">
                 <div className="flex justify-between gap-4">
-                  <span className="text-slate-400">Recruiter</span>
-                  <span className="text-slate-800 text-right">
+                  <span className="text-zinc-400">Recruiter</span>
+                  <span className="text-zinc-800 text-right">
                     {inspectedUser.displayName} ({inspectedUser.recruiterRole || 'Recruiter'})
                   </span>
                 </div>
                 <div className="flex justify-between gap-4">
-                  <span className="text-slate-400">Location</span>
-                  <span className="text-slate-800 text-right">{inspectedUser.country || '—'}</span>
+                  <span className="text-zinc-400">Location</span>
+                  <span className="text-zinc-800 text-right">{inspectedUser.country || '—'}</span>
                 </div>
                 <div className="flex justify-between gap-4">
-                  <span className="text-slate-400">Industry &amp; Size</span>
-                  <span className="text-slate-800 text-right">
+                  <span className="text-zinc-400">Industry &amp; Size</span>
+                  <span className="text-zinc-800 text-right">
                     {inspectedUser.industry || '—'} · {inspectedUser.companySize || '—'}
                   </span>
                 </div>
                 {inspectedUser.companyWebsite && (
                   <div className="flex justify-between gap-4">
-                    <span className="text-slate-400">Website</span>
+                    <span className="text-zinc-400">Website</span>
                     <a
                       href={inspectedUser.companyWebsite}
                       target="_blank"
                       rel="noopener noreferrer"
-                      className="text-blue-600 underline truncate"
+                      className="text-zinc-900 underline truncate"
                     >
                       {inspectedUser.companyWebsite}
                     </a>
@@ -3835,20 +3835,20 @@ export const SuperAdminPanel: React.FC<SuperAdminPanelProps> = ({
                 )}
                 {inspectedUser.linkedInUrl && (
                   <div className="flex justify-between gap-4">
-                    <span className="text-slate-400">LinkedIn</span>
+                    <span className="text-zinc-400">LinkedIn</span>
                     <a
                       href={inspectedUser.linkedInUrl}
                       target="_blank"
                       rel="noopener noreferrer"
-                      className="text-blue-600 underline truncate"
+                      className="text-zinc-900 underline truncate"
                     >
                       Open Profile
                     </a>
                   </div>
                 )}
                 <div className="flex justify-between gap-4">
-                  <span className="text-slate-400">UID</span>
-                  <span className="font-mono text-[11px] text-slate-500">{inspectedUser.uid}</span>
+                  <span className="text-zinc-400">UID</span>
+                  <span className="font-mono text-[11px] text-zinc-500">{inspectedUser.uid}</span>
                 </div>
               </div>
             </div>

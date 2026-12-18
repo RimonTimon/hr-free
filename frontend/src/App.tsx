@@ -54,10 +54,10 @@ const CandidateStatusPage = lazy(() =>
 
 function RouteLoader() {
   return (
-    <div className="min-h-screen bg-[#F8FAFC] flex items-center justify-center p-6">
+    <div className="min-h-screen bg-[#FAFAFA] flex items-center justify-center p-6">
       <div className="text-center">
-        <Loader2 className="w-5 h-5 animate-spin text-blue-600 mx-auto mb-2.5" />
-        <p className="text-xs font-medium text-slate-500 tracking-tight">Loading HireMe...</p>
+        <Loader2 className="w-5 h-5 animate-spin text-zinc-950 mx-auto mb-2.5" />
+        <p className="text-xs font-medium text-zinc-500 tracking-tight">Loading HireMe...</p>
       </div>
     </div>
   );
@@ -367,22 +367,22 @@ function AppShell() {
 
   // Interactive Email Verification Screen (Shared for /dashboard and /admin)
   const renderEmailVerificationCard = () => (
-    <div className="min-h-screen bg-[#F8FAFC] flex items-center justify-center p-6">
+    <div className="min-h-screen bg-[#FAFAFA] flex items-center justify-center p-6">
       <div className="max-w-md w-full saas-surface rounded-2xl p-7 sm:p-8 text-center space-y-4">
-        <div className="w-11 h-11 rounded-xl bg-amber-50 flex items-center justify-center mx-auto">
-          <MailCheck className="w-5 h-5 text-amber-700" />
+        <div className="w-11 h-11 rounded-xl bg-zinc-100 border border-zinc-950/[0.08] flex items-center justify-center mx-auto">
+          <MailCheck className="w-5 h-5 text-zinc-950" />
         </div>
         <div>
-          <h1 className="font-display text-xl font-bold tracking-tight text-slate-950">
+          <h1 className="font-display text-xl font-bold tracking-tight text-zinc-950">
             Verify Your Email to Continue
           </h1>
-          <p className="mt-2 text-sm text-slate-600 leading-relaxed">
-            Signed in as <span className="font-semibold text-slate-900">{getEffectiveUserEmail(user) || 'your Google account'}</span>. Confirm your email once before creating or managing a workspace.
+          <p className="mt-2 text-sm text-zinc-600 leading-relaxed">
+            Signed in as <span className="font-semibold text-zinc-950">{getEffectiveUserEmail(user) || 'your Google account'}</span>. Confirm your email once before creating or managing a workspace.
           </p>
         </div>
 
         {verificationFeedback && (
-          <div className="rounded-lg bg-slate-50 border border-slate-900/[0.08] px-3.5 py-2.5 text-xs text-slate-700 text-left">
+          <div className="rounded-lg bg-zinc-50 border border-zinc-950/[0.08] px-3.5 py-2.5 text-xs text-zinc-700 text-left">
             {verificationFeedback}
           </div>
         )}
@@ -415,7 +415,7 @@ function AppShell() {
           <button
             type="button"
             onClick={() => void handleSignOut()}
-            className="w-full px-4 py-2 text-xs font-medium text-slate-500 hover:text-slate-950 transition-colors"
+            className="w-full px-4 py-2 text-xs font-medium text-zinc-500 hover:text-zinc-950 transition-colors"
           >
             Switch Google Account / Sign Out
           </button>
@@ -474,12 +474,12 @@ function AppShell() {
     }
     if (signupBlocked) {
       return (
-        <div className="min-h-screen bg-[#F8FAFC] flex items-center justify-center p-6">
+        <div className="min-h-screen bg-[#FAFAFA] flex items-center justify-center p-6">
           <div className="max-w-md w-full saas-surface rounded-2xl p-8 text-center">
-            <h1 className="font-display text-xl font-bold tracking-tight text-slate-950">
+            <h1 className="font-display text-xl font-bold tracking-tight text-zinc-950">
               New Signups Paused
             </h1>
-            <p className="mt-2 text-sm text-slate-600 leading-relaxed">
+            <p className="mt-2 text-sm text-zinc-600 leading-relaxed">
               Public company onboarding is currently paused by the platform administrator. Please contact support or try again later.
             </p>
             <button
@@ -495,12 +495,12 @@ function AppShell() {
     }
     if (profile?.status === 'suspended' && !staffRole) {
       return (
-        <div className="min-h-screen bg-[#F8FAFC] flex items-center justify-center p-6">
+        <div className="min-h-screen bg-[#FAFAFA] flex items-center justify-center p-6">
           <div className="max-w-md w-full saas-surface rounded-2xl p-8 text-center">
-            <h1 className="font-display text-xl font-bold tracking-tight text-slate-950">
+            <h1 className="font-display text-xl font-bold tracking-tight text-zinc-950">
               Account Suspended
             </h1>
-            <p className="mt-2 text-sm text-slate-600 leading-relaxed">
+            <p className="mt-2 text-sm text-zinc-600 leading-relaxed">
               Your company workspace has been paused by the platform administrator.
             </p>
             <button
@@ -533,28 +533,28 @@ function AppShell() {
     // Company account creation gate: hold non-staff new signups at a clean preview card until Admin/Moderator approves
     if (profile.verificationStatus === 'pending_review' && !staffRole) {
       return (
-        <div className="min-h-screen bg-[#F8FAFC] text-slate-900 flex flex-col">
-          <header className="h-14 border-b border-slate-900/[0.07] bg-white/90 backdrop-blur-md px-4 sm:px-6 lg:px-8 flex items-center justify-between gap-6">
+        <div className="min-h-screen bg-[#FAFAFA] text-zinc-900 flex flex-col">
+          <header className="h-14 border-b border-zinc-950/[0.08] bg-white/90 backdrop-blur-md px-4 sm:px-6 lg:px-8 flex items-center justify-between gap-6">
             <button
               type="button"
               onClick={() => navigate('/')}
-              className="font-display text-sm font-bold tracking-tight text-slate-950 flex items-center gap-2 whitespace-nowrap shrink-0"
+              className="font-display text-sm font-bold tracking-tight text-zinc-950 flex items-center gap-2 whitespace-nowrap shrink-0"
             >
-              <span className="inline-flex h-6 w-6 items-center justify-center rounded-md bg-blue-600 text-[11px] font-bold text-white">
+              <span className="inline-flex h-6 w-6 items-center justify-center rounded-md bg-zinc-950 text-[11px] font-bold text-white">
                 H
               </span>
               <span>HireMe</span>
             </button>
 
             <div className="flex items-center gap-4 text-xs shrink-0">
-              <span className="hidden sm:inline-flex items-center gap-1.5 text-slate-500">
-                <CheckCircle2 className="w-3.5 h-3.5 text-emerald-600" />
+              <span className="hidden sm:inline-flex items-center gap-1.5 text-zinc-500">
+                <CheckCircle2 className="w-3.5 h-3.5 text-zinc-900" />
                 <span>{getEffectiveUserEmail(user) || profile.email}</span>
               </span>
               <button
                 type="button"
                 onClick={() => void handleSignOut()}
-                className="inline-flex items-center gap-1.5 font-medium text-slate-600 hover:text-slate-950 transition-colors whitespace-nowrap shrink-0"
+                className="inline-flex items-center gap-1.5 font-medium text-zinc-600 hover:text-zinc-950 transition-colors whitespace-nowrap shrink-0"
               >
                 <LogOut className="w-3.5 h-3.5" />
                 <span>Sign Out</span>
@@ -565,59 +565,59 @@ function AppShell() {
           <main className="flex-1 flex items-center justify-center p-4 sm:p-8">
             <div className="w-full max-w-lg saas-surface rounded-2xl p-6 sm:p-8 space-y-5">
               <div>
-                <div className="inline-flex items-center gap-1.5 text-xs font-semibold text-amber-700">
+                <div className="inline-flex items-center gap-1.5 text-xs font-semibold text-zinc-700">
                   <Clock className="w-3.5 h-3.5" />
                   <span>Pending Administrator Review</span>
                 </div>
-                <h1 className="mt-2 font-display text-xl sm:text-2xl font-bold tracking-tight text-slate-950">
+                <h1 className="mt-2 font-display text-xl sm:text-2xl font-bold tracking-tight text-zinc-950">
                   Company Profile Submitted
                 </h1>
-                <p className="mt-1.5 text-sm text-slate-600 leading-relaxed">
+                <p className="mt-1.5 text-sm text-zinc-600 leading-relaxed">
                   An administrator is reviewing your organization details. Once approved, your hiring workspace and job publishing unlock automatically.
                 </p>
               </div>
 
-              <div className="border-t border-b border-slate-900/[0.07] divide-y divide-slate-900/[0.06] text-xs">
+              <div className="border-t border-b border-zinc-950/[0.08] divide-y divide-zinc-950/[0.06] text-xs">
                 <div className="py-2.5 flex items-center justify-between gap-4">
-                  <span className="text-slate-500 inline-flex items-center gap-1.5">
-                    <Building2 className="w-3.5 h-3.5 text-slate-400" />
+                  <span className="text-zinc-500 inline-flex items-center gap-1.5">
+                    <Building2 className="w-3.5 h-3.5 text-zinc-400" />
                     <span>Company</span>
                   </span>
-                  <span className="font-semibold text-slate-950 text-right">
+                  <span className="font-semibold text-zinc-950 text-right">
                     {profile.companyName}
                   </span>
                 </div>
                 <div className="py-2.5 flex items-center justify-between gap-4">
-                  <span className="text-slate-500">Recruiter</span>
-                  <span className="text-slate-800 text-right">
+                  <span className="text-zinc-500">Recruiter</span>
+                  <span className="text-zinc-800 text-right">
                     {profile.displayName} ({profile.recruiterRole || 'Recruiter'})
                   </span>
                 </div>
                 <div className="py-2.5 flex items-center justify-between gap-4">
-                  <span className="text-slate-500">Email</span>
-                  <span className="text-slate-800 font-mono text-[11px] text-right">
+                  <span className="text-zinc-500">Email</span>
+                  <span className="text-zinc-800 font-mono text-[11px] text-right">
                     {profile.email}
                   </span>
                 </div>
                 <div className="py-2.5 flex items-center justify-between gap-4">
-                  <span className="text-slate-500">Region & Size</span>
-                  <span className="text-slate-800 text-right">
+                  <span className="text-zinc-500">Region & Size</span>
+                  <span className="text-zinc-800 text-right">
                     {profile.country || '—'} · {profile.companySize || '—'} · {profile.industry || '—'}
                   </span>
                 </div>
                 {profile.companyWebsite && (
                   <div className="py-2.5 flex items-center justify-between gap-4">
-                    <span className="text-slate-500 inline-flex items-center gap-1.5">
-                      <Globe className="w-3.5 h-3.5 text-slate-400" />
+                    <span className="text-zinc-500 inline-flex items-center gap-1.5">
+                      <Globe className="w-3.5 h-3.5 text-zinc-400" />
                       <span>Website</span>
                     </span>
-                    <span className="text-slate-800 truncate">{profile.companyWebsite}</span>
+                    <span className="text-zinc-800 truncate">{profile.companyWebsite}</span>
                   </div>
                 )}
               </div>
 
               {approvalFeedback && (
-                <p className="rounded-lg bg-slate-50 border border-slate-900/[0.08] px-3.5 py-2 text-xs text-slate-700">
+                <p className="rounded-lg bg-zinc-50 border border-zinc-950/[0.08] px-3.5 py-2 text-xs text-zinc-700">
                   {approvalFeedback}
                 </p>
               )}

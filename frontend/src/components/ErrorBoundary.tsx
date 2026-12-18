@@ -31,17 +31,17 @@ export class ErrorBoundary extends React.Component<{ children: React.ReactNode }
   render() {
     if (this.state.hasError) {
       return (
-        <div className="min-h-screen bg-slate-50 flex items-center justify-center p-6">
-          <div className="max-w-lg w-full bg-white border border-slate-200 rounded-xl p-8">
-            <h1 className="text-xl font-bold text-slate-900 mb-2">Something went wrong</h1>
-            <p className="text-sm text-slate-600 mb-6 leading-relaxed">{this.state.message}</p>
+        <div className="min-h-screen bg-[#FAFAFA] flex items-center justify-center p-6">
+          <div className="max-w-lg w-full bg-white border border-zinc-950/[0.08] rounded-xl p-8">
+            <h1 className="text-xl font-bold text-zinc-950 mb-2">Something went wrong</h1>
+            <p className="text-sm text-zinc-600 mb-6 leading-relaxed">{this.state.message}</p>
             <button
               type="button"
               onClick={() => {
                 this.setState({ hasError: false, message: '' });
                 window.location.href = '/';
               }}
-              className="px-4 py-2 text-sm font-semibold text-white bg-slate-900 rounded-lg hover:bg-slate-800 transition-colors"
+              className="px-4 py-2 text-sm font-semibold text-white bg-zinc-950 rounded-lg hover:bg-zinc-800 transition-colors"
             >
               Return to HireMe
             </button>

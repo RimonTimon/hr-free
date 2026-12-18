@@ -247,9 +247,9 @@ export const LandingPage: React.FC<LandingPageProps> = ({
       };
 
   return (
-    <div className="min-h-screen bg-[#F8FAFC] text-slate-900 flex flex-col">
+    <div className="min-h-screen bg-[#FAFAFA] text-zinc-900 flex flex-col">
       {/* Strict 3-Zone Top Navigation Contract */}
-      <header className="sticky top-0 z-30 bg-[#F8FAFC]/90 backdrop-blur-md border-b border-slate-900/[0.07]">
+      <header className="sticky top-0 z-30 bg-[#FAFAFA]/90 backdrop-blur-md border-b border-zinc-950/[0.08]">
         <div className="max-w-6xl mx-auto px-4 sm:px-6 lg:px-8 h-16 flex items-center justify-between gap-8">
           <a
             href="/"
@@ -257,25 +257,25 @@ export const LandingPage: React.FC<LandingPageProps> = ({
               e.preventDefault();
               onNavigate('/');
             }}
-            className="flex items-center gap-2.5 font-display text-[17px] font-bold tracking-tight text-slate-950 whitespace-nowrap shrink-0"
+            className="flex items-center gap-2.5 font-display text-[17px] font-bold tracking-tight text-zinc-950 whitespace-nowrap shrink-0"
           >
-            <span className="inline-flex h-7 w-7 items-center justify-center rounded-lg bg-blue-600 text-xs font-bold text-white shadow-xs">
+            <span className="inline-flex h-7 w-7 items-center justify-center rounded-lg bg-zinc-950 text-xs font-bold text-white shadow-xs">
               H
             </span>
             <span>HireMe</span>
           </a>
 
-          <nav className="hidden md:flex items-center gap-8 text-[13px] font-medium text-slate-600">
-            <a href="#workflow" className="hover:text-slate-950 transition-colors whitespace-nowrap shrink-0">
+          <nav className="hidden md:flex items-center gap-8 text-[13px] font-medium text-zinc-600">
+            <a href="#workflow" className="hover:text-zinc-950 transition-colors whitespace-nowrap shrink-0">
               {copyText.navWorkflow}
             </a>
-            <a href="#screening" className="hover:text-slate-950 transition-colors whitespace-nowrap shrink-0">
+            <a href="#screening" className="hover:text-zinc-950 transition-colors whitespace-nowrap shrink-0">
               {copyText.navScreening}
             </a>
-            <a href="#proctoring" className="hover:text-slate-950 transition-colors whitespace-nowrap shrink-0">
+            <a href="#proctoring" className="hover:text-zinc-950 transition-colors whitespace-nowrap shrink-0">
               {copyText.navProctoring}
             </a>
-            <a href="#privacy" className="hover:text-slate-950 transition-colors whitespace-nowrap shrink-0">
+            <a href="#privacy" className="hover:text-zinc-950 transition-colors whitespace-nowrap shrink-0">
               {copyText.navPrivacy}
             </a>
           </nav>
@@ -305,15 +305,15 @@ export const LandingPage: React.FC<LandingPageProps> = ({
               animate={{ opacity: 1, y: 0 }}
               transition={{ duration: 0.48, ease: [0.16, 1, 0.3, 1] }}
             >
-              <h1 className="font-display text-[34px] sm:text-[44px] lg:text-[50px] font-extrabold tracking-[-0.03em] text-slate-950 leading-[1.07] max-w-xl">
+              <h1 className="font-display text-[34px] sm:text-[44px] lg:text-[50px] font-extrabold tracking-[-0.03em] text-zinc-950 leading-[1.07] max-w-xl">
                 {copyText.heroTitle}
               </h1>
-              <p className="mt-5 text-[15px] sm:text-base text-slate-600 leading-relaxed max-w-lg">
+              <p className="mt-5 text-[15px] sm:text-base text-zinc-600 leading-relaxed max-w-lg">
                 {copyText.heroSub}
               </p>
 
               {displayedAuthError && (
-                <p className="mt-4 rounded-lg border border-red-200 bg-red-50 px-3.5 py-2.5 text-xs text-red-700 font-medium">
+                <p className="mt-4 rounded-lg border border-zinc-950/20 bg-zinc-100 px-3.5 py-2.5 text-xs text-zinc-950 font-medium">
                   {displayedAuthError}
                 </p>
               )}
@@ -335,19 +335,19 @@ export const LandingPage: React.FC<LandingPageProps> = ({
                     className="saas-btn-secondary px-4 py-2.5 text-sm whitespace-nowrap shrink-0"
                   >
                     <span>{adminBtnLabel}</span>
-                    <ArrowUpRight className="w-3.5 h-3.5 text-slate-400" />
+                    <ArrowUpRight className="w-3.5 h-3.5 text-zinc-500" />
                   </button>
                 )}
               </div>
 
-              <div className="mt-8 pt-5 border-t border-slate-900/[0.08]">
-                <div className="flex flex-wrap items-center gap-x-3 gap-y-1.5 text-xs text-slate-500 font-medium">
+              <div className="mt-8 pt-5 border-t border-zinc-950/[0.08]">
+                <div className="flex flex-wrap items-center gap-x-3 gap-y-1.5 text-xs text-zinc-500 font-medium">
                   <span>{copyText.trustMeta[0]}</span>
-                  <span aria-hidden="true" className="text-slate-300">
+                  <span aria-hidden="true" className="text-zinc-300">
                     ·
                   </span>
                   <span>{copyText.trustMeta[1]}</span>
-                  <span aria-hidden="true" className="text-slate-300">
+                  <span aria-hidden="true" className="text-zinc-300">
                     ·
                   </span>
                   <span>{copyText.trustMeta[2]}</span>
@@ -363,13 +363,13 @@ export const LandingPage: React.FC<LandingPageProps> = ({
               transition={{ duration: 0.55, delay: 0.08, ease: [0.16, 1, 0.3, 1] }}
             >
               <div className="w-full saas-surface rounded-2xl overflow-hidden flex flex-col justify-between shadow-sm">
-                <div className="px-5 py-3.5 border-b border-slate-900/[0.07] bg-slate-50/80 flex flex-wrap items-center justify-between gap-3">
+                <div className="px-5 py-3.5 border-b border-zinc-950/[0.08] bg-zinc-50/90 flex flex-wrap items-center justify-between gap-3">
                   <div className="min-w-0 flex items-center gap-2">
-                    <Sparkles className="w-3.5 h-3.5 text-blue-600 shrink-0" />
-                    <p className="text-xs font-semibold text-slate-900 truncate">{copyText.previewRole}</p>
+                    <Sparkles className="w-3.5 h-3.5 text-zinc-950 shrink-0" />
+                    <p className="text-xs font-semibold text-zinc-900 truncate">{copyText.previewRole}</p>
                   </div>
 
-                  <div className="inline-flex items-center p-0.5 bg-slate-200/70 rounded-lg shrink-0">
+                  <div className="inline-flex items-center p-0.5 bg-zinc-200/75 rounded-lg shrink-0">
                     {copyText.previewTabs.map((tab) => {
                       const active = previewMode === tab.id;
                       const TabIcon =
@@ -380,7 +380,7 @@ export const LandingPage: React.FC<LandingPageProps> = ({
                           type="button"
                           onClick={() => setPreviewMode(tab.id)}
                           className={`relative inline-flex items-center gap-1.5 px-2.5 py-1 text-xs font-medium rounded-md transition-colors whitespace-nowrap ${
-                            active ? 'text-slate-950' : 'text-slate-600 hover:text-slate-950'
+                            active ? 'text-zinc-950' : 'text-zinc-600 hover:text-zinc-950'
                           }`}
                         >
                           {active && (
@@ -407,30 +407,30 @@ export const LandingPage: React.FC<LandingPageProps> = ({
                         animate={{ opacity: 1, y: 0 }}
                         exit={shouldReduceMotion ? undefined : { opacity: 0, y: -6 }}
                         transition={{ duration: 0.2 }}
-                        className="divide-y divide-slate-900/[0.06] flex-1"
+                        className="divide-y divide-zinc-950/[0.06] flex-1"
                       >
                         {copyText.previewSampleApplicants.map((row) => (
                           <div
                             key={row.rank}
-                            className="px-5 py-4 flex items-center justify-between gap-4 hover:bg-slate-50/80 transition-colors"
+                            className="px-5 py-4 flex items-center justify-between gap-4 hover:bg-zinc-50/80 transition-colors"
                           >
                             <div className="flex items-baseline gap-3.5 min-w-0">
-                              <span className="font-mono text-xs font-semibold text-slate-400 tabular-nums shrink-0">
+                              <span className="font-mono text-xs font-semibold text-zinc-400 tabular-nums shrink-0">
                                 {row.rank}
                               </span>
                               <div className="min-w-0">
-                                <p className="text-[13px] font-semibold text-slate-950 truncate">{row.name}</p>
-                                <p className="text-xs text-slate-500 truncate mt-0.5">{row.meta}</p>
+                                <p className="text-[13px] font-semibold text-zinc-950 truncate">{row.name}</p>
+                                <p className="text-xs text-zinc-500 truncate mt-0.5">{row.meta}</p>
                               </div>
                             </div>
 
                             <div className="text-right shrink-0">
-                              <p className="font-mono text-sm font-bold text-slate-950 tabular-nums">
+                              <p className="font-mono text-sm font-bold text-zinc-950 tabular-nums">
                                 {row.score}%
                               </p>
                               <p
                                 className={`text-[11px] font-semibold mt-0.5 ${
-                                  row.state === 'Shortlisted' ? 'text-emerald-700' : 'text-slate-500'
+                                  row.state === 'Shortlisted' ? 'text-zinc-950' : 'text-zinc-500'
                                 }`}
                               >
                                 {row.state}
@@ -449,20 +449,20 @@ export const LandingPage: React.FC<LandingPageProps> = ({
                         className="p-5 space-y-4 flex-1 flex flex-col justify-between"
                       >
                         <div className="space-y-3">
-                          <div className="rounded-xl bg-slate-50 px-4 py-3 border border-slate-900/[0.06]">
-                            <p className="text-[11px] font-semibold text-blue-600 mb-1">Adaptive Prompt</p>
-                            <p className="text-[13px] text-slate-900 leading-relaxed">{copyText.previewExamPrompt}</p>
+                          <div className="rounded-xl bg-zinc-50 px-4 py-3 border border-zinc-950/[0.08]">
+                            <p className="text-[11px] font-semibold text-zinc-600 mb-1">Adaptive Prompt</p>
+                            <p className="text-[13px] text-zinc-950 leading-relaxed">{copyText.previewExamPrompt}</p>
                           </div>
-                          <div className="rounded-xl bg-slate-950 text-white px-4 py-3 ml-6">
-                            <p className="text-[13px] leading-relaxed text-slate-100">{copyText.previewExamReply}</p>
+                          <div className="rounded-xl bg-zinc-950 text-white px-4 py-3 ml-6">
+                            <p className="text-[13px] leading-relaxed text-zinc-100">{copyText.previewExamReply}</p>
                           </div>
                         </div>
 
                         <div className="grid grid-cols-2 sm:grid-cols-4 saas-grid-frame rounded-xl overflow-hidden gap-px">
                           {copyText.previewTelemetry.map((metric) => (
                             <div key={metric.label} className="bg-white px-3 py-2.5">
-                              <p className="text-[11px] text-slate-500 truncate">{metric.label}</p>
-                              <p className="mt-0.5 font-mono text-sm font-bold text-slate-950 tabular-nums">
+                              <p className="text-[11px] text-zinc-500 truncate">{metric.label}</p>
+                              <p className="mt-0.5 font-mono text-sm font-bold text-zinc-950 tabular-nums">
                                 {metric.value}
                               </p>
                             </div>
@@ -476,15 +476,15 @@ export const LandingPage: React.FC<LandingPageProps> = ({
                         animate={{ opacity: 1, y: 0 }}
                         exit={shouldReduceMotion ? undefined : { opacity: 0, y: -6 }}
                         transition={{ duration: 0.2 }}
-                        className="divide-y divide-slate-900/[0.06] flex-1"
+                        className="divide-y divide-zinc-950/[0.06] flex-1"
                       >
                         {copyText.previewMailRows.map((mail) => (
                           <div key={mail.email} className="px-5 py-4 flex items-center justify-between gap-4">
                             <div className="min-w-0">
-                              <p className="text-[13px] font-semibold text-slate-950 truncate">{mail.name}</p>
-                              <p className="text-xs text-slate-500 truncate mt-0.5">{mail.template}</p>
+                              <p className="text-[13px] font-semibold text-zinc-950 truncate">{mail.name}</p>
+                              <p className="text-xs text-zinc-500 truncate mt-0.5">{mail.template}</p>
                             </div>
-                            <span className="text-xs font-medium text-blue-700 shrink-0">{mail.status}</span>
+                            <span className="text-xs font-semibold text-zinc-900 shrink-0">{mail.status}</span>
                           </div>
                         ))}
                       </motion.div>
@@ -492,9 +492,9 @@ export const LandingPage: React.FC<LandingPageProps> = ({
                   </AnimatePresence>
                 </div>
 
-                <div className="px-5 py-3 border-t border-slate-900/[0.07] bg-slate-50/80 flex items-center justify-between text-xs text-slate-600">
+                <div className="px-5 py-3 border-t border-zinc-950/[0.08] bg-zinc-50/90 flex items-center justify-between text-xs text-zinc-600">
                   <span className="inline-flex items-center gap-1.5 min-w-0">
-                    <CheckCircle2 className="w-3.5 h-3.5 text-emerald-600 shrink-0" />
+                    <CheckCircle2 className="w-3.5 h-3.5 text-zinc-950 shrink-0" />
                     <span className="truncate">{copyText.previewFooter[previewMode]}</span>
                   </span>
                 </div>
@@ -504,13 +504,13 @@ export const LandingPage: React.FC<LandingPageProps> = ({
         </section>
 
         {/* Interactive 5-Stage Automated Pipeline */}
-        <section id="workflow" className="bg-white border-y border-slate-900/[0.07] py-16 lg:py-20">
+        <section id="workflow" className="bg-white border-y border-zinc-950/[0.08] py-16 lg:py-20">
           <motion.div {...revealMotion} className="max-w-6xl mx-auto px-4 sm:px-6 lg:px-8">
             <div className="max-w-2xl">
-              <h2 className="font-display text-2xl sm:text-[32px] font-bold tracking-tight text-slate-950">
+              <h2 className="font-display text-2xl sm:text-[32px] font-bold tracking-tight text-zinc-950">
                 {copyText.pipelineTitle}
               </h2>
-              <p className="mt-3 text-sm sm:text-[15px] text-slate-600 leading-relaxed">
+              <p className="mt-3 text-sm sm:text-[15px] text-zinc-600 leading-relaxed">
                 {copyText.pipelineSub}
               </p>
             </div>
@@ -526,21 +526,21 @@ export const LandingPage: React.FC<LandingPageProps> = ({
                       onClick={() => setActivePipelineIdx(idx)}
                       className={`w-full text-left px-4 py-3.5 rounded-xl border transition-all flex items-center justify-between gap-3 ${
                         isActive
-                          ? 'bg-blue-50/60 border-blue-600/30 text-slate-950'
-                          : 'bg-white border-slate-900/[0.07] text-slate-600 hover:bg-slate-50 hover:text-slate-950'
+                          ? 'bg-zinc-950 border-zinc-950 text-white shadow-sm'
+                          : 'bg-white border-zinc-950/[0.08] text-zinc-600 hover:bg-zinc-50 hover:text-zinc-950'
                       }`}
                     >
                       <div className="flex items-center gap-3 min-w-0">
                         <span
                           className={`font-mono text-xs font-bold tabular-nums px-2 py-0.5 rounded-md ${
-                            isActive ? 'bg-blue-600 text-white' : 'bg-slate-100 text-slate-500'
+                            isActive ? 'bg-white text-zinc-950' : 'bg-zinc-100 text-zinc-500'
                           }`}
                         >
                           {step.num}
                         </span>
                         <span className="text-sm font-semibold truncate">{step.title}</span>
                       </div>
-                      <span className={`text-xs font-medium shrink-0 ${isActive ? 'text-blue-700' : 'text-slate-400'}`}>
+                      <span className={`text-xs font-medium shrink-0 ${isActive ? 'text-zinc-300' : 'text-zinc-400'}`}>
                         {step.short}
                       </span>
                     </button>
@@ -548,7 +548,7 @@ export const LandingPage: React.FC<LandingPageProps> = ({
                 })}
               </div>
 
-              <div className="lg:col-span-7 saas-surface rounded-2xl p-6 sm:p-8 min-h-[270px] flex flex-col justify-between bg-[#F8FAFC]/60">
+              <div className="lg:col-span-7 saas-surface rounded-2xl p-6 sm:p-8 min-h-[270px] flex flex-col justify-between bg-[#FAFAFA]">
                 <AnimatePresence mode="wait">
                   <motion.div
                     key={activeStep.num}
@@ -558,36 +558,36 @@ export const LandingPage: React.FC<LandingPageProps> = ({
                     transition={{ duration: 0.22 }}
                     className="space-y-6"
                   >
-                    <div className="flex items-center justify-between gap-4 border-b border-slate-900/[0.07] pb-4">
+                    <div className="flex items-center justify-between gap-4 border-b border-zinc-950/[0.08] pb-4">
                       <div>
-                        <p className="font-mono text-xs font-semibold text-blue-600">Stage {activeStep.num}</p>
-                        <h3 className="mt-1 font-display text-xl font-bold text-slate-950">{activeStep.title}</h3>
+                        <p className="font-mono text-xs font-semibold text-zinc-500">Stage {activeStep.num}</p>
+                        <h3 className="mt-1 font-display text-xl font-bold text-zinc-950">{activeStep.title}</h3>
                       </div>
-                      <span className="text-xs font-semibold text-slate-500">{activeStep.short}</span>
+                      <span className="text-xs font-semibold text-zinc-500">{activeStep.short}</span>
                     </div>
 
                     <div className="grid grid-cols-1 sm:grid-cols-2 gap-6">
                       <div>
-                        <p className="text-xs font-semibold text-slate-500 mb-2 flex items-center gap-1.5">
-                          <Users className="w-3.5 h-3.5 text-slate-700" />
+                        <p className="text-xs font-semibold text-zinc-500 mb-2 flex items-center gap-1.5">
+                          <Users className="w-3.5 h-3.5 text-zinc-700" />
                           <span>What HR Does</span>
                         </p>
-                        <p className="text-sm text-slate-800 leading-relaxed">{activeStep.hrAction}</p>
+                        <p className="text-sm text-zinc-800 leading-relaxed">{activeStep.hrAction}</p>
                       </div>
                       <div>
-                        <p className="text-xs font-semibold text-blue-700 mb-2 flex items-center gap-1.5">
-                          <Sparkles className="w-3.5 h-3.5 text-blue-600" />
+                        <p className="text-xs font-semibold text-zinc-950 mb-2 flex items-center gap-1.5">
+                          <Sparkles className="w-3.5 h-3.5 text-zinc-950" />
                           <span>What HireMe Automates</span>
                         </p>
-                        <p className="text-sm text-slate-800 leading-relaxed">{activeStep.systemAuto}</p>
+                        <p className="text-sm text-zinc-800 leading-relaxed">{activeStep.systemAuto}</p>
                       </div>
                     </div>
                   </motion.div>
                 </AnimatePresence>
 
-                <div className="pt-6 mt-6 border-t border-slate-900/[0.07] flex items-center justify-between text-xs text-slate-500">
+                <div className="pt-6 mt-6 border-t border-zinc-950/[0.08] flex items-center justify-between text-xs text-zinc-500">
                   <span>Click any stage to inspect automation handoffs</span>
-                  <span className="font-mono tabular-nums text-slate-700 font-semibold">
+                  <span className="font-mono tabular-nums text-zinc-800 font-semibold">
                     {activePipelineIdx + 1} / {copyText.pipelineSteps.length}
                   </span>
                 </div>
@@ -599,26 +599,26 @@ export const LandingPage: React.FC<LandingPageProps> = ({
         {/* Asymmetric Bento: Manual Drag vs Automated Pipeline + Proctoring + Privacy */}
         <section id="screening" className="max-w-6xl mx-auto px-4 sm:px-6 lg:px-8 py-16 lg:py-20 space-y-6">
           <motion.div {...revealMotion} className="saas-surface rounded-2xl overflow-hidden">
-            <div className="px-6 py-6 sm:px-8 border-b border-slate-900/[0.07]">
-              <h2 className="font-display text-xl sm:text-2xl font-bold text-slate-950">
+            <div className="px-6 py-6 sm:px-8 border-b border-zinc-950/[0.08]">
+              <h2 className="font-display text-xl sm:text-2xl font-bold text-zinc-950">
                 {copyText.comparisonHeading}
               </h2>
-              <p className="mt-1.5 text-sm text-slate-600">{copyText.comparisonSub}</p>
+              <p className="mt-1.5 text-sm text-zinc-600">{copyText.comparisonSub}</p>
             </div>
-            <div className="divide-y divide-slate-900/[0.06]">
+            <div className="divide-y divide-zinc-950/[0.06]">
               {copyText.comparisonRows.map((row) => (
                 <div
                   key={row.area}
-                  className="px-6 py-4 sm:px-8 grid grid-cols-1 md:grid-cols-12 gap-3 md:gap-6 items-start hover:bg-slate-50/70 transition-colors"
+                  className="px-6 py-4 sm:px-8 grid grid-cols-1 md:grid-cols-12 gap-3 md:gap-6 items-start hover:bg-zinc-50/70 transition-colors"
                 >
                   <div className="md:col-span-3">
-                    <p className="text-sm font-semibold text-slate-950">{row.area}</p>
+                    <p className="text-sm font-semibold text-zinc-950">{row.area}</p>
                   </div>
-                  <div className="md:col-span-4 text-xs sm:text-[13px] text-slate-500 leading-relaxed">
+                  <div className="md:col-span-4 text-xs sm:text-[13px] text-zinc-500 leading-relaxed">
                     {row.manual}
                   </div>
-                  <div className="md:col-span-5 text-xs sm:text-[13px] font-medium text-slate-900 leading-relaxed flex items-start gap-2">
-                    <Check className="w-4 h-4 text-blue-600 shrink-0 mt-0.5" />
+                  <div className="md:col-span-5 text-xs sm:text-[13px] font-medium text-zinc-900 leading-relaxed flex items-start gap-2">
+                    <Check className="w-4 h-4 text-zinc-950 shrink-0 mt-0.5" />
                     <span>{row.hireme}</span>
                   </div>
                 </div>
@@ -633,18 +633,18 @@ export const LandingPage: React.FC<LandingPageProps> = ({
               className="md:col-span-6 saas-surface rounded-2xl p-6 sm:p-8 flex flex-col justify-between"
             >
               <div>
-                <div className="inline-flex h-9 w-9 items-center justify-center rounded-lg bg-blue-50 text-blue-600 mb-4">
+                <div className="inline-flex h-9 w-9 items-center justify-center rounded-lg bg-zinc-950 text-white mb-4">
                   <ShieldCheck className="w-5 h-5" />
                 </div>
-                <h3 className="font-display text-lg sm:text-xl font-bold text-slate-950">
+                <h3 className="font-display text-lg sm:text-xl font-bold text-zinc-950">
                   {copyText.proctoringCardTitle}
                 </h3>
-                <p className="mt-2.5 text-sm text-slate-600 leading-relaxed">{copyText.proctoringCardBody}</p>
+                <p className="mt-2.5 text-sm text-zinc-600 leading-relaxed">{copyText.proctoringCardBody}</p>
               </div>
-              <ul className="mt-6 pt-5 border-t border-slate-900/[0.07] space-y-2.5">
+              <ul className="mt-6 pt-5 border-t border-zinc-950/[0.08] space-y-2.5">
                 {copyText.proctoringPoints.map((pt) => (
-                  <li key={pt} className="flex items-start gap-2.5 text-[13px] text-slate-800">
-                    <CheckCircle2 className="w-4 h-4 text-emerald-600 shrink-0 mt-0.5" />
+                  <li key={pt} className="flex items-start gap-2.5 text-[13px] text-zinc-800">
+                    <CheckCircle2 className="w-4 h-4 text-zinc-950 shrink-0 mt-0.5" />
                     <span>{pt}</span>
                   </li>
                 ))}
@@ -657,18 +657,18 @@ export const LandingPage: React.FC<LandingPageProps> = ({
               className="md:col-span-6 saas-surface rounded-2xl p-6 sm:p-8 flex flex-col justify-between"
             >
               <div>
-                <div className="inline-flex h-9 w-9 items-center justify-center rounded-lg bg-slate-100 text-slate-800 mb-4">
+                <div className="inline-flex h-9 w-9 items-center justify-center rounded-lg bg-zinc-100 text-zinc-950 border border-zinc-950/[0.08] mb-4">
                   <Lock className="w-5 h-5" />
                 </div>
-                <h3 className="font-display text-lg sm:text-xl font-bold text-slate-950">
+                <h3 className="font-display text-lg sm:text-xl font-bold text-zinc-950">
                   {copyText.privacyCardTitle}
                 </h3>
-                <p className="mt-2.5 text-sm text-slate-600 leading-relaxed">{copyText.privacyCardBody}</p>
+                <p className="mt-2.5 text-sm text-zinc-600 leading-relaxed">{copyText.privacyCardBody}</p>
               </div>
-              <ul className="mt-6 pt-5 border-t border-slate-900/[0.07] space-y-2.5">
+              <ul className="mt-6 pt-5 border-t border-zinc-950/[0.08] space-y-2.5">
                 {copyText.privacyPoints.map((pt) => (
-                  <li key={pt} className="flex items-start gap-2.5 text-[13px] text-slate-800">
-                    <Clock className="w-4 h-4 text-blue-600 shrink-0 mt-0.5" />
+                  <li key={pt} className="flex items-start gap-2.5 text-[13px] text-zinc-800">
+                    <Clock className="w-4 h-4 text-zinc-950 shrink-0 mt-0.5" />
                     <span>{pt}</span>
                   </li>
                 ))}
@@ -681,19 +681,19 @@ export const LandingPage: React.FC<LandingPageProps> = ({
         <section className="max-w-6xl mx-auto px-4 sm:px-6 lg:px-8 pb-16 lg:pb-20">
           <motion.div
             {...revealMotion}
-            className="rounded-2xl bg-slate-950 text-white px-6 py-10 sm:px-10 sm:py-12 flex flex-col sm:flex-row sm:items-center justify-between gap-6 shadow-sm"
+            className="rounded-2xl bg-zinc-950 text-white px-6 py-10 sm:px-10 sm:py-12 flex flex-col sm:flex-row sm:items-center justify-between gap-6 shadow-sm"
           >
             <div className="max-w-lg">
               <h2 className="font-display text-2xl sm:text-[28px] font-bold tracking-tight text-white">
                 {copyText.closingTitle}
               </h2>
-              <p className="mt-2 text-sm text-slate-300 leading-relaxed">{copyText.closingSub}</p>
+              <p className="mt-2 text-sm text-zinc-300 leading-relaxed">{copyText.closingSub}</p>
             </div>
             <button
               type="button"
               disabled={signingIn || authLoading}
               onClick={() => void handlePrimaryAction()}
-              className="inline-flex items-center justify-center gap-2 px-5 py-2.5 text-sm font-semibold text-white bg-blue-600 rounded-lg hover:bg-blue-500 transition-colors disabled:opacity-60 whitespace-nowrap shrink-0 self-start sm:self-center"
+              className="inline-flex items-center justify-center gap-2 px-5 py-2.5 text-sm font-semibold text-zinc-950 bg-white rounded-lg hover:bg-zinc-200 transition-colors disabled:opacity-60 whitespace-nowrap shrink-0 self-start sm:self-center"
             >
               <span>{user ? copyText.closingCtaSignedIn : copyText.closingCtaSignIn}</span>
               <ArrowRight className="w-4 h-4" />
@@ -702,20 +702,20 @@ export const LandingPage: React.FC<LandingPageProps> = ({
         </section>
       </main>
 
-      <footer className="bg-white border-t border-slate-900/[0.07] py-7">
-        <div className="max-w-6xl mx-auto px-4 sm:px-6 lg:px-8 flex flex-col sm:flex-row items-center justify-between gap-4 text-xs text-slate-500">
+      <footer className="bg-white border-t border-zinc-950/[0.08] py-7">
+        <div className="max-w-6xl mx-auto px-4 sm:px-6 lg:px-8 flex flex-col sm:flex-row items-center justify-between gap-4 text-xs text-zinc-500">
           <p>© {new Date().getFullYear()} HireMe.</p>
           <div className="flex items-center gap-6">
-            <a href="#workflow" className="hover:text-slate-950 transition-colors whitespace-nowrap">
+            <a href="#workflow" className="hover:text-zinc-950 transition-colors whitespace-nowrap">
               {copyText.navWorkflow}
             </a>
-            <a href="#screening" className="hover:text-slate-950 transition-colors whitespace-nowrap">
+            <a href="#screening" className="hover:text-zinc-950 transition-colors whitespace-nowrap">
               {copyText.navScreening}
             </a>
-            <a href="#proctoring" className="hover:text-slate-950 transition-colors whitespace-nowrap">
+            <a href="#proctoring" className="hover:text-zinc-950 transition-colors whitespace-nowrap">
               {copyText.navProctoring}
             </a>
-            <a href="#privacy" className="hover:text-slate-950 transition-colors whitespace-nowrap">
+            <a href="#privacy" className="hover:text-zinc-950 transition-colors whitespace-nowrap">
               {copyText.navPrivacy}
             </a>
           </div>
