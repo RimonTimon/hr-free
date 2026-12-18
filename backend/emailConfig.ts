@@ -115,7 +115,9 @@ export function normalizeGoogleSmtpHost(explicitHost: string): string {
 }
 
 export function normalizeGoogleSmtpPass(rawPass: unknown, host: string): string {
-  const cleaned = String(rawPass ?? '').replace(/[\r\n\0]/g, '').trim();
+  const cleaned = String(rawPass ?? '')
+    .replace(/[\r\n\0\u200B-\u200D\uFEFF\u00A0]/g, '')
+    .trim();
   if (!cleaned) return '';
   const lowerHost = host.toLowerCase();
   if (lowerHost.includes('gmail.com') || lowerHost === DEFAULT_GMAIL_SMTP_HOST) {

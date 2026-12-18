@@ -61,6 +61,17 @@ def _format_smtp_error(exc: Exception) -> tuple[str, bool]:
             "Google requires a 16-character App Password for SMTP access. Generate one at myaccount.google.com/apppasswords.",
             True,
         )
+    if (
+        isinstance(exc, TimeoutError)
+        or "timed out" in lower
+        or "etimedout" in lower
+        or "econnrefused" in lower
+        or "network is unreachable" in lower
+    ):
+        return (
+            "Could not connect to smtp.gmail.com on this port (connection timed out). Try switching between port 587 (TLS) and 465 (SSL).",
+            False,
+        )
     return (_sanitize_error(raw), False)
 
 
@@ -74,7 +85,7 @@ def _normalize_google_host(explicit_host: str) -> str:
 
 
 def _normalize_google_pass(smtp_host: str, raw_pass: str) -> str:
-    cleaned = raw_pass.replace("\r", "").replace("\n", "").replace("\0", "").strip()
+    cleaned = re.sub(r"[\r\n\0\u200b-\u200d\ufeff\xa0]+", "", raw_pass).strip()
     if not cleaned:
         return ""
     if "gmail.com" in smtp_host.lower():
@@ -160,15 +171,17 @@ def email_health(_payload: dict[str, Any]) -> dict[str, Any]:
     }
 
 
-def _open_python_smtp(internal: dict[str, Any], allow_local_insecure: bool = False) -> smtplib.SMTP:
+def _open_python_smtp(
+    internal: dict[str, Any], allow_local_insecure: bool = False, timeout: int = 12
+) -> smtplib.SMTP:
     host = internal["smtpHost"]
     port = int(internal["smtpPort"])
     ctx = ssl.create_default_context()
     if port == 465:
-        conn: smtplib.SMTP = smtplib.SMTP_SSL(host, port, timeout=15, context=ctx)
+        conn: smtplib.SMTP = smtplib.SMTP_SSL(host, port, timeout=timeout, context=ctx)
         conn.ehlo()
     else:
-        conn = smtplib.SMTP(host, port, timeout=15)
+        conn = smtplib.SMTP(host, port, timeout=timeout)
         conn.ehlo()
         if conn.has_extn("starttls"):
             conn.starttls(context=ctx)
@@ -200,7 +213,7 @@ def verify_smtp(payload: dict[str, Any]) -> dict[str, Any]:
     allow_local = internal["smtpHost"] in ("localhost", "127.0.0.1")
     conn: smtplib.SMTP | None = None
     try:
-        conn = _open_python_smtp(internal, allow_local_insecure=allow_local)
+        conn = _open_python_smtp(internal, allow_local_insecure=allow_local, timeout=8)
         conn.noop()
         return {
             "ok": True,

@@ -856,11 +856,27 @@ export async function apiSaveAdminEmailConfig(payload: {
   skipVerify?: boolean;
 }) {
   const headers = await getAuthHeaders();
-  const res = await fetch(apiUrl('/api/admin/email-config'), {
-    method: 'POST',
-    headers,
-    body: JSON.stringify({ provider: 'smtp', ...payload }),
-  });
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), 25_000);
+  let res: Response;
+  try {
+    res = await fetch(apiUrl('/api/admin/email-config'), {
+      method: 'POST',
+      headers,
+      body: JSON.stringify({ provider: 'smtp', ...payload }),
+      signal: controller.signal,
+    });
+  } catch (err) {
+    if (err instanceof Error && err.name === 'AbortError') {
+      throw new ApiError(
+        'Gmail SMTP verification timed out. Check your App Password and try switching between port 587 (TLS) and 465 (SSL).',
+        504
+      );
+    }
+    throw err;
+  } finally {
+    clearTimeout(timer);
+  }
   return parseResponse<{
     verified?: boolean;
     emailConfig: EmailConfigPublicStatus;

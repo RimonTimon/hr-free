@@ -202,6 +202,7 @@ export const SuperAdminPanel: React.FC<SuperAdminPanelProps> = ({
   const [showSmtpPass, setShowSmtpPass] = useState(false);
   const [emailTestRecipient, setEmailTestRecipient] = useState(currentEmail);
   const [savingEmailConfig, setSavingEmailConfig] = useState(false);
+  const [emailSaveResult, setEmailSaveResult] = useState<{ ok: boolean; text: string } | null>(null);
   const [testingEmailConfig, setTestingEmailConfig] = useState(false);
   const [emailTestResult, setEmailTestResult] = useState<{ ok: boolean; text: string } | null>(null);
 
@@ -945,16 +946,46 @@ export const SuperAdminPanel: React.FC<SuperAdminPanelProps> = ({
 
   const handleSaveEmailConfig = async (e: React.FormEvent) => {
     e.preventDefault();
-    setSavingEmailConfig(true);
+    setEmailSaveResult(null);
     setEmailTestResult(null);
+
+    const gmailUser = emailSmtpUserInput.trim();
+    const normalizedPass = emailSmtpPassInput
+      .replace(/[\s\u200B-\u200D\uFEFF\u00A0]+/g, '')
+      .trim();
+    const hasExistingPass = Boolean(agentStatus?.emailConfig?.configured);
+
+    if (!gmailUser || !/^[^\s@]+@[^\s@]+\.[^\s@]{2,}$/.test(gmailUser)) {
+      const msg = 'Enter a valid Gmail or Google Workspace email address (e.g. yourname@gmail.com).';
+      setEmailSaveResult({ ok: false, text: msg });
+      setNotice({ type: 'error', text: msg });
+      return;
+    }
+
+    if (!normalizedPass && !hasExistingPass) {
+      const msg =
+        'Enter your 16-character Google App Password (from myaccount.google.com/apppasswords) before clicking Save & Verify.';
+      setEmailSaveResult({ ok: false, text: msg });
+      setNotice({ type: 'error', text: msg });
+      return;
+    }
+
+    if (normalizedPass && normalizedPass.length < 8) {
+      const msg =
+        'Google App Passwords must be 16 characters (spaces are removed automatically). Do not use your regular Gmail login password.';
+      setEmailSaveResult({ ok: false, text: msg });
+      setNotice({ type: 'error', text: msg });
+      return;
+    }
+
+    setSavingEmailConfig(true);
     try {
-      const gmailUser = emailSmtpUserInput.trim();
       const res = await apiSaveAdminEmailConfig({
         provider: 'smtp',
         smtpHost: emailSmtpHostInput.trim() || 'smtp.gmail.com',
         smtpPort: Number(emailSmtpPortInput) || 587,
         smtpUser: gmailUser,
-        smtpPass: emailSmtpPassInput,
+        smtpPass: normalizedPass,
         smtpFrom: gmailUser,
         senderName: emailSenderNameInput.trim() || 'HireMe',
       });
@@ -971,19 +1002,22 @@ export const SuperAdminPanel: React.FC<SuperAdminPanelProps> = ({
             }
           : prev
       );
+      if (!emailTestRecipient.trim()) {
+        setEmailTestRecipient(res.emailConfig.senderEmail || gmailUser);
+      }
       setEmailSmtpPassInput('');
       setShowSmtpPass(false);
-      setNotice({
-        type: 'info',
-        text: res.verified
-          ? `Google Mail SMTP verified & activated (${res.emailConfig.senderEmail}). You can send a test email below to verify inbox delivery.`
-          : `Google Mail SMTP saved: ${res.emailConfig.providerLabel}.`,
-      });
+      const syncWarning = res.firestoreSync?.warning ? ` (${res.firestoreSync.warning})` : '';
+      const successMsg = res.verified
+        ? `Google Mail SMTP verified & activated (${res.emailConfig.senderEmail}). You can now click Send Test Email below.${syncWarning}`
+        : `Google Mail SMTP saved: ${res.emailConfig.providerLabel}.${syncWarning}`;
+      setEmailSaveResult({ ok: true, text: successMsg });
+      setNotice({ type: 'info', text: successMsg });
     } catch (err) {
-      setNotice({
-        type: 'error',
-        text: err instanceof Error ? err.message : 'Unable to verify or save Google Mail SMTP configuration.',
-      });
+      const errorMsg =
+        err instanceof Error ? err.message : 'Unable to verify or save Google Mail SMTP configuration.';
+      setEmailSaveResult({ ok: false, text: errorMsg });
+      setNotice({ type: 'error', text: errorMsg });
     } finally {
       setSavingEmailConfig(false);
     }
@@ -991,6 +1025,7 @@ export const SuperAdminPanel: React.FC<SuperAdminPanelProps> = ({
 
   const handleClearEmailConfig = async () => {
     setSavingEmailConfig(true);
+    setEmailSaveResult(null);
     setEmailTestResult(null);
     try {
       const res = await apiClearAdminEmailConfig();
@@ -1007,15 +1042,13 @@ export const SuperAdminPanel: React.FC<SuperAdminPanelProps> = ({
             }
           : prev
       );
-      setNotice({
-        type: 'info',
-        text: 'Cleared Admin Panel email override. Reverted to server environment config.',
-      });
+      const msg = 'Disconnected Admin Panel Gmail SMTP override.';
+      setEmailSaveResult({ ok: true, text: msg });
+      setNotice({ type: 'info', text: msg });
     } catch (err) {
-      setNotice({
-        type: 'error',
-        text: err instanceof Error ? err.message : 'Unable to reset email configuration.',
-      });
+      const msg = err instanceof Error ? err.message : 'Unable to reset email configuration.';
+      setEmailSaveResult({ ok: false, text: msg });
+      setNotice({ type: 'error', text: msg });
     } finally {
       setSavingEmailConfig(false);
     }
@@ -2927,7 +2960,10 @@ export const SuperAdminPanel: React.FC<SuperAdminPanelProps> = ({
                             type="email"
                             required
                             value={emailSmtpUserInput}
-                            onChange={(e) => setEmailSmtpUserInput(e.target.value)}
+                            onChange={(e) => {
+                              setEmailSmtpUserInput(e.target.value);
+                              if (emailSaveResult) setEmailSaveResult(null);
+                            }}
                             placeholder="yourname@gmail.com"
                             className="saas-input text-xs font-mono"
                           />
@@ -2940,7 +2976,10 @@ export const SuperAdminPanel: React.FC<SuperAdminPanelProps> = ({
                             <input
                               type={showSmtpPass ? 'text' : 'password'}
                               value={emailSmtpPassInput}
-                              onChange={(e) => setEmailSmtpPassInput(e.target.value)}
+                              onChange={(e) => {
+                                setEmailSmtpPassInput(e.target.value);
+                                if (emailSaveResult) setEmailSaveResult(null);
+                              }}
                               placeholder={
                                 agentStatus?.emailConfig?.configured
                                   ? 'Saved (leave blank to keep current passkey)'
@@ -2978,18 +3017,18 @@ export const SuperAdminPanel: React.FC<SuperAdminPanelProps> = ({
                           <label className="block text-[11px] font-medium text-zinc-600 mb-1">
                             SMTP Host & Port
                           </label>
-                          <div className="flex gap-2">
+                          <div className="grid grid-cols-1 min-[360px]:grid-cols-[minmax(0,1fr)_7.75rem] gap-2">
                             <input
                               type="text"
                               value={emailSmtpHostInput}
                               onChange={(e) => setEmailSmtpHostInput(e.target.value)}
                               placeholder="smtp.gmail.com"
-                              className="saas-input text-xs font-mono flex-1"
+                              className="saas-input text-xs font-mono min-w-0"
                             />
                             <select
                               value={emailSmtpPortInput}
                               onChange={(e) => setEmailSmtpPortInput(Number(e.target.value) || 587)}
-                              className="saas-input text-xs font-mono w-32"
+                              className="saas-input text-xs font-mono"
                             >
                               <option value={587}>587 (TLS)</option>
                               <option value={465}>465 (SSL)</option>
@@ -2998,18 +3037,34 @@ export const SuperAdminPanel: React.FC<SuperAdminPanelProps> = ({
                         </div>
                       </div>
 
-                      <button
-                        type="submit"
-                        disabled={savingEmailConfig}
-                        className="saas-btn-primary py-2 px-4 text-xs"
-                      >
-                        {savingEmailConfig && <Loader2 className="w-3.5 h-3.5 animate-spin" />}
-                        <span>
-                          {savingEmailConfig
-                            ? 'Verifying & Saving Gmail SMTP...'
-                            : 'Save & Verify Gmail SMTP'}
-                        </span>
-                      </button>
+                      <div className="space-y-2.5">
+                        <button
+                          type="submit"
+                          disabled={savingEmailConfig}
+                          className="saas-btn-primary py-2.5 px-4 text-xs w-full sm:w-auto"
+                        >
+                          {savingEmailConfig && <Loader2 className="w-3.5 h-3.5 animate-spin" />}
+                          <span>
+                            {savingEmailConfig
+                              ? 'Verifying & Saving Gmail SMTP...'
+                              : 'Save & Verify Gmail SMTP'}
+                          </span>
+                        </button>
+
+                        {emailSaveResult && (
+                          <div
+                            role="alert"
+                            aria-live="polite"
+                            className={`rounded-lg px-3.5 py-2.5 border text-xs leading-relaxed ${
+                              emailSaveResult.ok
+                                ? 'bg-zinc-950 text-white border-zinc-950 font-medium'
+                                : 'bg-zinc-100 text-zinc-950 border-zinc-950/30 font-medium'
+                            }`}
+                          >
+                            {emailSaveResult.text}
+                          </div>
+                        )}
+                      </div>
                     </form>
 
                     {/* Live Test Delivery Box */}

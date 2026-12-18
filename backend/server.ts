@@ -2249,6 +2249,15 @@ function formatSmtpAuthError(err: unknown, fallback = 'Google Mail SMTP delivery
   if (lower.includes('534') || lower.includes('application-specific password required')) {
     return 'Google requires a 16-character App Password for SMTP access (regular Gmail password is blocked).';
   }
+  if (
+    lower.includes('timed out') ||
+    lower.includes('etimedout') ||
+    lower.includes('econnrefused') ||
+    lower.includes('enotfound') ||
+    lower.includes('enetunreach')
+  ) {
+    return 'Could not connect to smtp.gmail.com on this port (connection timed out). Try switching between port 587 (TLS) and 465 (SSL).';
+  }
   return sanitizeServerError(err, fallback);
 }
 
@@ -2259,6 +2268,7 @@ function buildSmtpTransporter(override?: {
   smtpPass?: string;
   smtpFrom?: string;
   senderName?: string;
+  fastVerify?: boolean;
 }) {
   const emailEnv = emailConfigManager.getEffectiveEmailEnv();
   const smtpHost = override?.smtpHost || emailEnv.SMTP_HOST || '';
@@ -2268,6 +2278,7 @@ function buildSmtpTransporter(override?: {
   const smtpFrom = override?.smtpFrom || emailEnv.SMTP_FROM || smtpUser;
   const senderName = override?.senderName || emailEnv.SMTP_SENDER_NAME || 'HireMe';
   const smtpConfigured = Boolean(smtpHost && smtpUser && smtpPass);
+  const timeoutBase = override?.fastVerify ? 8000 : 15000;
   const transporter = smtpConfigured
     ? nodemailer.createTransport({
         host: smtpHost,
@@ -2277,9 +2288,9 @@ function buildSmtpTransporter(override?: {
           user: smtpUser,
           pass: smtpPass,
         },
-        connectionTimeout: 15000,
-        greetingTimeout: 15000,
-        socketTimeout: 20000,
+        connectionTimeout: timeoutBase,
+        greetingTimeout: timeoutBase,
+        socketTimeout: override?.fastVerify ? 10000 : 20000,
       })
     : null;
   return {
@@ -3235,10 +3246,10 @@ app.post('/api/admin/email-config', requireHydratedSuperAdmin, async (req, res) 
         verifyResult = await runPythonAgent<{ ok: boolean; authError?: boolean; error?: string }>(
           'verify_smtp',
           prepared as unknown as Record<string, unknown>,
-          15_000
+          10_000
         );
-      } catch {
-        const { transporter } = buildSmtpTransporter(prepared);
+      } catch (pyErr) {
+        const { transporter } = buildSmtpTransporter({ ...prepared, fastVerify: true });
         if (transporter) {
           try {
             await transporter.verify();
@@ -3246,16 +3257,23 @@ app.post('/api/admin/email-config', requireHydratedSuperAdmin, async (req, res) 
           } catch (err) {
             verifyResult = { ok: false, error: formatSmtpAuthError(err, 'Gmail SMTP verification failed.') };
           }
+        } else {
+          verifyResult = {
+            ok: false,
+            error: formatSmtpAuthError(pyErr, 'Unable to run Gmail SMTP verification.'),
+          };
         }
       }
 
-      if (verifyResult && !verifyResult.ok) {
+      if (!verifyResult || !verifyResult.ok) {
         res.status(400).json({
-          error: verifyResult.error || 'Google Mail SMTP rejected the provided Gmail address or App Password.',
+          error:
+            verifyResult?.error ||
+            'Google Mail SMTP rejected the provided Gmail address or App Password.',
         });
         return;
       }
-      verified = Boolean(verifyResult?.ok);
+      verified = true;
     }
 
     const emailConfig = emailConfigManager.commitRuntimeConfig(prepared);
