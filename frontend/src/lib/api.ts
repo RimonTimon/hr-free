@@ -603,14 +603,17 @@ export interface AdminAgentConfig {
 }
 
 export type EmailProviderChoice = 'smtp';
+export type EmailDeliveryMethod = 'smtp' | 'apps_script';
 
 export interface EmailConfigPublicStatus {
   source: 'admin' | 'env' | 'none';
   configured: boolean;
+  deliveryMethod?: EmailDeliveryMethod;
   primaryProvider: EmailDeliveryProvider;
   providerLabel: string;
   senderEmail: string;
   senderName: string;
+  appsScriptUrl?: string;
   smtpHost: string;
   smtpPort: number;
   smtpUser: string;
@@ -847,10 +850,13 @@ export async function apiTestRotationPing(testAll = false) {
 
 export async function apiSaveAdminEmailConfig(payload: {
   provider?: EmailProviderChoice;
+  deliveryMethod?: EmailDeliveryMethod;
+  appsScriptUrl?: string;
+  appsScriptSecret?: string;
   senderName?: string;
   smtpHost?: string;
   smtpPort?: number;
-  smtpUser: string;
+  smtpUser?: string;
   smtpPass?: string;
   smtpFrom?: string;
   skipVerify?: boolean;
@@ -869,7 +875,7 @@ export async function apiSaveAdminEmailConfig(payload: {
   } catch (err) {
     if (err instanceof Error && err.name === 'AbortError') {
       throw new ApiError(
-        'Gmail SMTP verification timed out. Check your App Password and try switching between port 587 (TLS) and 465 (SSL).',
+        'Email verification timed out. On Render free tier, use Google Apps Script (HTTPS) or check your SMTP host/port.',
         504
       );
     }
@@ -879,6 +885,7 @@ export async function apiSaveAdminEmailConfig(payload: {
   }
   return parseResponse<{
     verified?: boolean;
+    quotaRemaining?: number;
     emailConfig: EmailConfigPublicStatus;
     smtpConfigured: boolean;
     emailProvider: EmailDeliveryProvider;

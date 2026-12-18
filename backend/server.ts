@@ -29,7 +29,12 @@ import {
   renderMockInterviewInviteTemplate,
   renderMockNotSelectedTemplate,
 } from './emailTemplates.ts';
-import { emailConfigManager, type EmailProviderChoice } from './emailConfig.ts';
+import {
+  emailConfigManager,
+  normalizeGoogleAppsScriptUrl,
+  type EmailDeliveryMethod,
+  type EmailProviderChoice,
+} from './emailConfig.ts';
 import {
   getFirestoreSyncStatus,
   hydrateAdminSecretsOnBoot,
@@ -2303,6 +2308,78 @@ function buildSmtpTransporter(override?: {
   };
 }
 
+async function callAppsScriptRelay(
+  rawUrl: string,
+  secret: string,
+  payload: Record<string, unknown>,
+  timeoutMs = 12_000
+): Promise<{ ok: boolean; error?: string; senderEmail?: string; quotaRemaining?: number }> {
+  const safeUrl = normalizeGoogleAppsScriptUrl(rawUrl);
+  if (!safeUrl) {
+    return {
+      ok: false,
+      error: 'Enter a valid Google Apps Script Web App URL (https://script.google.com/macros/s/.../exec).',
+    };
+  }
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), timeoutMs);
+  try {
+    const res = await fetch(safeUrl, {
+      method: 'POST',
+      redirect: 'follow',
+      headers: {
+        'Content-Type': 'application/json; charset=utf-8',
+        Accept: 'application/json',
+      },
+      body: JSON.stringify({ ...payload, secret }),
+      signal: controller.signal,
+    });
+    const finalUrl = res.url || '';
+    const rawText = (await res.text()).trim();
+    if (finalUrl.includes('accounts.google.com') || rawText.startsWith('<')) {
+      return {
+        ok: false,
+        error:
+          "Google Apps Script returned a sign-in or HTML page instead of JSON. In Deploy -> Manage deployments, set 'Execute as: Me' and 'Who has access: Anyone', then redeploy.",
+      };
+    }
+    if (!res.ok) {
+      return {
+        ok: false,
+        error: `Apps Script HTTP ${res.status}: ${rawText.slice(0, 180)}`,
+      };
+    }
+    const parsed = JSON.parse(rawText) as {
+      ok?: boolean;
+      error?: string;
+      senderEmail?: string;
+      quotaRemaining?: number;
+    };
+    if (parsed && typeof parsed === 'object') {
+      return {
+        ok: Boolean(parsed.ok),
+        ...(typeof parsed.error === 'string' ? { error: parsed.error } : {}),
+        ...(typeof parsed.senderEmail === 'string' ? { senderEmail: parsed.senderEmail } : {}),
+        ...(typeof parsed.quotaRemaining === 'number' ? { quotaRemaining: parsed.quotaRemaining } : {}),
+      };
+    }
+    return { ok: false, error: 'Unexpected JSON response from Google Apps Script.' };
+  } catch (err) {
+    if (err instanceof Error && err.name === 'AbortError') {
+      return {
+        ok: false,
+        error: 'Google Apps Script timed out. Verify your Web App URL and deployment permissions.',
+      };
+    }
+    return {
+      ok: false,
+      error: sanitizeServerError(err, 'Unable to reach Google Apps Script Web App.'),
+    };
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
 export async function dispatchEmailBatch(recipients: PreparedEmailItem[]): Promise<{
   smtpConfigured: boolean;
   emailProvider: 'python_smtp' | 'manual';
@@ -2337,6 +2414,83 @@ export async function dispatchEmailBatch(recipients: PreparedEmailItem[]): Promi
     }
   } catch (pyErr) {
     console.warn('Python email_agent unavailable, falling back:', sanitizeServerError(pyErr, 'python_email_error'));
+  }
+
+  const emailEnv = emailConfigManager.getEffectiveEmailEnv();
+  if (
+    emailEnv.EMAIL_DELIVERY_METHOD === 'apps_script' &&
+    emailEnv.APPS_SCRIPT_URL &&
+    emailEnv.APPS_SCRIPT_SECRET
+  ) {
+    const scriptSenderName = emailEnv.SMTP_SENDER_NAME || 'HireMe';
+    const scriptFrom = emailEnv.SMTP_FROM || emailEnv.SMTP_USER || '';
+    const results: EmailDispatchResultItem[] = [];
+    for (const r of recipients) {
+      if (!isStrictSingleEmail(r.email)) {
+        results.push({
+          candidateId: r.candidateId,
+          fullName: r.fullName,
+          email: r.email,
+          status: 'failed',
+          provider: 'python_smtp',
+          subject: r.subject,
+          bodyPreview: r.textBody,
+          error: 'Invalid email address',
+        });
+        continue;
+      }
+      const displayName = sanitizeEmailHeaderValue(r.senderName || scriptSenderName || 'HireMe', 80) || 'HireMe';
+      const replyTo =
+        r.replyTo &&
+        isStrictSingleEmail(r.replyTo) &&
+        (!scriptFrom || r.replyTo.toLowerCase() !== scriptFrom.toLowerCase())
+          ? r.replyTo
+          : '';
+      const scriptRes = await callAppsScriptRelay(
+        emailEnv.APPS_SCRIPT_URL,
+        emailEnv.APPS_SCRIPT_SECRET,
+        {
+          action: 'send',
+          to: r.email,
+          toName: r.fullName,
+          subject: r.subject,
+          textBody: r.textBody,
+          htmlBody: r.htmlBody || '',
+          senderName: displayName,
+          replyTo,
+        },
+        15_000
+      );
+      if (scriptRes.ok) {
+        results.push({
+          candidateId: r.candidateId,
+          fullName: r.fullName,
+          email: r.email,
+          status: 'sent_smtp',
+          provider: 'python_smtp',
+          subject: r.subject,
+          bodyPreview: r.textBody,
+        });
+      } else {
+        results.push({
+          candidateId: r.candidateId,
+          fullName: r.fullName,
+          email: r.email,
+          status: 'failed',
+          provider: 'python_smtp',
+          subject: r.subject,
+          bodyPreview: r.textBody,
+          error: scriptRes.error || 'Google Apps Script delivery failed',
+        });
+      }
+    }
+    return {
+      smtpConfigured: true,
+      emailProvider: 'python_smtp',
+      emailProviderLabel: 'Google Apps Script (HTTPS Gmail)',
+      dispatchedCount: results.filter((r) => r.status !== 'failed').length,
+      results,
+    };
   }
 
   // Fallback to Node SMTP transporter if Python runner failed while Google SMTP is configured
@@ -3231,6 +3385,12 @@ app.post('/api/admin/email-config', requireHydratedSuperAdmin, async (req, res) 
     const body = req.body || {};
     const prepared = emailConfigManager.prepareRuntimeConfig({
       provider: typeof body.provider === 'string' ? (body.provider as EmailProviderChoice) : 'smtp',
+      deliveryMethod:
+        typeof body.deliveryMethod === 'string'
+          ? (body.deliveryMethod as EmailDeliveryMethod)
+          : undefined,
+      appsScriptUrl: typeof body.appsScriptUrl === 'string' ? body.appsScriptUrl : undefined,
+      appsScriptSecret: typeof body.appsScriptSecret === 'string' ? body.appsScriptSecret : undefined,
       senderName: typeof body.senderName === 'string' ? body.senderName : undefined,
       smtpHost: typeof body.smtpHost === 'string' ? body.smtpHost : undefined,
       smtpPort: typeof body.smtpPort === 'number' ? body.smtpPort : Number(body.smtpPort) || undefined,
@@ -3240,28 +3400,45 @@ app.post('/api/admin/email-config', requireHydratedSuperAdmin, async (req, res) 
     });
 
     let verified = false;
+    let quotaRemaining: number | undefined;
     if (body.skipVerify !== true) {
-      let verifyResult: { ok: boolean; error?: string } | null = null;
+      let verifyResult: {
+        ok: boolean;
+        error?: string;
+        senderEmail?: string;
+        quotaRemaining?: number;
+      } | null = null;
       try {
-        verifyResult = await runPythonAgent<{ ok: boolean; authError?: boolean; error?: string }>(
-          'verify_smtp',
-          prepared as unknown as Record<string, unknown>,
-          10_000
-        );
+        verifyResult = await runPythonAgent<{
+          ok: boolean;
+          authError?: boolean;
+          error?: string;
+          senderEmail?: string;
+          quotaRemaining?: number;
+        }>('verify_smtp', prepared as unknown as Record<string, unknown>, 12_000);
       } catch (pyErr) {
-        const { transporter } = buildSmtpTransporter({ ...prepared, fastVerify: true });
-        if (transporter) {
-          try {
-            await transporter.verify();
-            verifyResult = { ok: true };
-          } catch (err) {
-            verifyResult = { ok: false, error: formatSmtpAuthError(err, 'Gmail SMTP verification failed.') };
-          }
+        if (prepared.deliveryMethod === 'apps_script') {
+          verifyResult = await callAppsScriptRelay(
+            prepared.appsScriptUrl,
+            prepared.appsScriptSecret,
+            { action: 'verify' },
+            12_000
+          );
         } else {
-          verifyResult = {
-            ok: false,
-            error: formatSmtpAuthError(pyErr, 'Unable to run Gmail SMTP verification.'),
-          };
+          const { transporter } = buildSmtpTransporter({ ...prepared, fastVerify: true });
+          if (transporter) {
+            try {
+              await transporter.verify();
+              verifyResult = { ok: true };
+            } catch (err) {
+              verifyResult = { ok: false, error: formatSmtpAuthError(err, 'Gmail SMTP verification failed.') };
+            }
+          } else {
+            verifyResult = {
+              ok: false,
+              error: formatSmtpAuthError(pyErr, 'Unable to run Gmail SMTP verification.'),
+            };
+          }
         }
       }
 
@@ -3269,9 +3446,23 @@ app.post('/api/admin/email-config', requireHydratedSuperAdmin, async (req, res) 
         res.status(400).json({
           error:
             verifyResult?.error ||
-            'Google Mail SMTP rejected the provided Gmail address or App Password.',
+            (prepared.deliveryMethod === 'apps_script'
+              ? 'Google Apps Script rejected the verification request.'
+              : 'Google Mail SMTP rejected the provided Gmail address or App Password.'),
         });
         return;
+      }
+      if (
+        prepared.deliveryMethod === 'apps_script' &&
+        !prepared.smtpUser &&
+        typeof verifyResult.senderEmail === 'string' &&
+        isStrictSingleEmail(verifyResult.senderEmail.trim())
+      ) {
+        prepared.smtpUser = verifyResult.senderEmail.trim().toLowerCase();
+        prepared.smtpFrom = prepared.smtpUser;
+      }
+      if (typeof verifyResult.quotaRemaining === 'number') {
+        quotaRemaining = verifyResult.quotaRemaining;
       }
       verified = true;
     }
@@ -3291,6 +3482,7 @@ app.post('/api/admin/email-config', requireHydratedSuperAdmin, async (req, res) 
     }));
     res.json({
       verified,
+      ...(typeof quotaRemaining === 'number' ? { quotaRemaining } : {}),
       emailConfig,
       smtpConfigured: emailHealth.smtpConfigured,
       emailProvider: emailHealth.emailProvider,
@@ -3299,7 +3491,7 @@ app.post('/api/admin/email-config', requireHydratedSuperAdmin, async (req, res) 
       firestoreSync,
     });
   } catch (err) {
-    res.status(400).json({ error: sanitizeServerError(err, 'Failed to save Google Mail SMTP configuration') });
+    res.status(400).json({ error: sanitizeServerError(err, 'Failed to save Google Mail configuration') });
   }
 });
 
@@ -3339,19 +3531,22 @@ app.post('/api/admin/email-test', requireHydratedSuperAdmin, async (req, res) =>
     const emailConfig = emailConfigManager.getPublicStatus();
     if (!emailConfig.configured) {
       res.status(400).json({
-        error: 'Configure Google Mail (Gmail SMTP + App Password) above before sending a test email.',
+        error: 'Configure Google Mail (Google Apps Script or Gmail SMTP) above before sending a test email.',
       });
       return;
     }
 
+    const isAppsScript = emailConfig.deliveryMethod === 'apps_script';
     const rendered = renderFinalInterviewTemplate({
       fullName: req.firebaseUser?.name || 'Admin',
       companyName: 'HireMe System Test',
-      jobTitle: 'Google Mail SMTP Verification',
+      jobTitle: isAppsScript ? 'Google Apps Script Verification' : 'Google Mail SMTP Verification',
       interviewDate: new Date().toLocaleDateString(),
       interviewTime: new Date().toLocaleTimeString(),
-      meetingLink: 'https://hireme.local/smtp-verified',
-      customMessage: `This automated verification email confirms Google Mail SMTP (${emailConfig.smtpHost}:${emailConfig.smtpPort}) is live and delivering formatted HTML + plain-text emails from ${emailConfig.senderEmail}.`,
+      meetingLink: 'https://hireme.local/email-verified',
+      customMessage: isAppsScript
+        ? `This automated verification email confirms Google Apps Script (HTTPS Gmail relay via script.google.com) is live and delivering formatted HTML + plain-text emails${emailConfig.senderEmail ? ` from ${emailConfig.senderEmail}` : ''}.`
+        : `This automated verification email confirms Google Mail SMTP (${emailConfig.smtpHost}:${emailConfig.smtpPort}) is live and delivering formatted HTML + plain-text emails from ${emailConfig.senderEmail}.`,
       hadMockInterview: false,
     });
 
@@ -3360,7 +3555,9 @@ app.post('/api/admin/email-test', requireHydratedSuperAdmin, async (req, res) =>
         candidateId: 'admin-test',
         fullName: req.firebaseUser?.name || 'Admin',
         email: requestedTo,
-        subject: `[Gmail SMTP Test OK] ${rendered.subject}`,
+        subject: isAppsScript
+          ? `[Apps Script Email Test OK] ${rendered.subject}`
+          : `[Gmail SMTP Test OK] ${rendered.subject}`,
         textBody: rendered.textBody,
         htmlBody: rendered.htmlBody,
         senderName: emailConfig.senderName || 'HireMe',
@@ -3370,7 +3567,7 @@ app.post('/api/admin/email-test', requireHydratedSuperAdmin, async (req, res) =>
     const item = batch.results[0];
     if (!item || item.status !== 'sent_smtp') {
       res.status(502).json({
-        error: item?.error || 'Test email was not sent via Google Mail SMTP.',
+        error: item?.error || 'Test email was not sent via Google Mail.',
         emailConfig,
         result: item || null,
       });

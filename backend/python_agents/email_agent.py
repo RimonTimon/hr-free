@@ -9,17 +9,24 @@ Supports zero-dependency transactional email delivery using Python's built-in
 
 from __future__ import annotations
 
+import json
 import os
 import re
 import smtplib
 import ssl
+import urllib.error
+import urllib.request
 from email.message import EmailMessage
 from email.utils import formataddr, formatdate, make_msgid, parseaddr
 from typing import Any
+from urllib.parse import urlparse
 
 DEFAULT_GMAIL_HOST = "smtp.gmail.com"
 STRICT_EMAIL_RE = re.compile(
     r"^[^\s@,;<>()[\]\\]{1,64}@[^\s@,;<>()[\]\\]{1,190}\.[^\s@,;<>()[\]\\]{2,24}$"
+)
+APPS_SCRIPT_URL_RE = re.compile(
+    r"^https://script\.google\.com/macros/s/[a-zA-Z0-9_-]{10,200}/exec$"
 )
 
 
@@ -103,18 +110,32 @@ def _normalize_port(explicit_port: str | int) -> int:
     return port
 
 
+def _normalize_apps_script_url(raw_url: str) -> str:
+    cleaned = str(raw_url or "").strip()
+    if not cleaned:
+        return ""
+    try:
+        parsed = urlparse(cleaned)
+        if parsed.scheme != "https" or parsed.netloc != "script.google.com":
+            return ""
+        norm_path = re.sub(r"^/macros/u/\d+/s/", "/macros/s/", parsed.path)
+        canonical = f"https://script.google.com{norm_path}"
+        return canonical if APPS_SCRIPT_URL_RE.match(canonical) else ""
+    except Exception:
+        return ""
+
+
 def get_email_config(override: dict[str, Any] | None = None) -> dict[str, Any]:
     ovr = override or {}
+    delivery_method = str(
+        ovr.get("deliveryMethod") or os.environ.get("EMAIL_DELIVERY_METHOD", "smtp")
+    ).strip().lower()
+    if delivery_method != "apps_script":
+        delivery_method = "smtp"
+
     raw_user = str(ovr.get("smtpUser") or os.environ.get("SMTP_USER", "")).strip()
     _, parsed_user = parseaddr(raw_user)
     smtp_user = (parsed_user or raw_user).strip().lower()
-
-    raw_host = str(ovr.get("smtpHost") or os.environ.get("SMTP_HOST", "")).strip()
-    smtp_host = _normalize_google_host(raw_host) if (raw_host or smtp_user) else ""
-
-    smtp_port = _normalize_port(ovr.get("smtpPort") or os.environ.get("SMTP_PORT", "587"))
-    raw_pass = str(ovr.get("smtpPass") or os.environ.get("SMTP_PASS", ""))
-    smtp_pass = _normalize_google_pass(smtp_host or DEFAULT_GMAIL_HOST, raw_pass)
 
     sender_name = _sanitize_header(
         ovr.get("senderName") or os.environ.get("SMTP_SENDER_NAME") or "HireMe",
@@ -126,6 +147,51 @@ def get_email_config(override: dict[str, Any] | None = None) -> dict[str, Any]:
     smtp_from_addr = (parsed_from_addr or smtp_user).strip().lower()
     if parsed_from_name and not ovr.get("senderName") and not os.environ.get("SMTP_SENDER_NAME"):
         sender_name = _sanitize_header(parsed_from_name, 80) or sender_name
+
+    apps_script_url = _normalize_apps_script_url(
+        str(ovr.get("appsScriptUrl") or os.environ.get("APPS_SCRIPT_URL", ""))
+    )
+    apps_script_secret = _sanitize_header(
+        ovr.get("appsScriptSecret") or os.environ.get("APPS_SCRIPT_SECRET", ""),
+        200,
+    )
+
+    if delivery_method == "apps_script":
+        configured = bool(apps_script_url and len(apps_script_secret) >= 8)
+        if configured:
+            primary = "python_smtp"
+            label = "Google Apps Script (HTTPS Gmail)"
+            host_display = "script.google.com (HTTPS 443)"
+        else:
+            primary = "manual"
+            label = "Not Configured (Browser Dispatch Fallback)"
+            host_display = ""
+
+        return {
+            "configured": configured,
+            "deliveryMethod": "apps_script",
+            "primaryProvider": primary,
+            "providerLabel": label,
+            "hostDisplay": host_display,
+            "_internal": {
+                "deliveryMethod": "apps_script",
+                "appsScriptUrl": apps_script_url,
+                "appsScriptSecret": apps_script_secret,
+                "smtpHost": "script.google.com",
+                "smtpPort": 443,
+                "smtpUser": smtp_user,
+                "smtpPass": "",
+                "smtpFromAddr": smtp_from_addr,
+                "senderName": sender_name,
+            },
+        }
+
+    raw_host = str(ovr.get("smtpHost") or os.environ.get("SMTP_HOST", "")).strip()
+    smtp_host = _normalize_google_host(raw_host) if (raw_host or smtp_user) else ""
+
+    smtp_port = _normalize_port(ovr.get("smtpPort") or os.environ.get("SMTP_PORT", "587"))
+    raw_pass = str(ovr.get("smtpPass") or os.environ.get("SMTP_PASS", ""))
+    smtp_pass = _normalize_google_pass(smtp_host or DEFAULT_GMAIL_HOST, raw_pass)
 
     configured = bool(
         smtp_host
@@ -146,10 +212,14 @@ def get_email_config(override: dict[str, Any] | None = None) -> dict[str, Any]:
 
     return {
         "configured": configured,
+        "deliveryMethod": "smtp",
         "primaryProvider": primary,
         "providerLabel": label,
         "hostDisplay": host_display,
         "_internal": {
+            "deliveryMethod": "smtp",
+            "appsScriptUrl": "",
+            "appsScriptSecret": "",
             "smtpHost": smtp_host or DEFAULT_GMAIL_HOST,
             "smtpPort": smtp_port,
             "smtpUser": smtp_user,
@@ -200,9 +270,60 @@ def _open_python_smtp(
     return conn
 
 
+def _call_apps_script(
+    url: str, secret: str, body: dict[str, Any], timeout: int = 12
+) -> dict[str, Any]:
+    req_body = json.dumps({**body, "secret": secret}).encode("utf-8")
+    req = urllib.request.Request(
+        url,
+        data=req_body,
+        headers={
+            "Content-Type": "application/json; charset=utf-8",
+            "Accept": "application/json",
+        },
+        method="POST",
+    )
+    try:
+        with urllib.request.urlopen(req, timeout=timeout) as resp:
+            final_url = resp.geturl() or ""
+            raw_text = resp.read().decode("utf-8", errors="replace").strip()
+    except urllib.error.HTTPError as http_err:
+        err_body = http_err.read().decode("utf-8", errors="replace")[:200]
+        return {"ok": False, "error": f"Apps Script HTTP {http_err.code}: {err_body}"}
+    except Exception as exc:
+        return {"ok": False, "error": _sanitize_error(str(exc))}
+
+    if "accounts.google.com" in final_url or raw_text.lstrip().startswith("<"):
+        return {
+            "ok": False,
+            "error": "Google Apps Script returned a sign-in or HTML page instead of JSON. In Deploy -> Manage deployments, set 'Execute as: Me' and 'Who has access: Anyone', then redeploy.",
+        }
+    try:
+        parsed = json.loads(raw_text)
+        if isinstance(parsed, dict):
+            return parsed
+    except Exception:
+        pass
+    return {"ok": False, "error": f"Unexpected response from Google Apps Script: {raw_text[:160]}"}
+
+
 def verify_smtp(payload: dict[str, Any]) -> dict[str, Any]:
     cfg = get_email_config(payload if isinstance(payload, dict) else None)
     internal = cfg["_internal"]
+    if internal.get("deliveryMethod") == "apps_script":
+        if not cfg["configured"]:
+            return {
+                "ok": False,
+                "authError": False,
+                "error": "Enter a valid Google Apps Script Web App URL and Webhook Secret.",
+            }
+        return _call_apps_script(
+            internal["appsScriptUrl"],
+            internal["appsScriptSecret"],
+            {"action": "verify"},
+            timeout=10,
+        )
+
     if not cfg["configured"]:
         return {
             "ok": False,
@@ -319,6 +440,51 @@ def send_emails(payload: dict[str, Any]) -> dict[str, Any]:
                         "bodyPreview": text_body,
                     }
                 )
+                continue
+
+            if internal.get("deliveryMethod") == "apps_script":
+                sender_addr = internal["smtpFromAddr"] or internal["smtpUser"]
+                safe_reply = reply_to if (reply_to and _is_valid_email(reply_to) and reply_to.lower() != sender_addr.lower()) else ""
+                script_res = _call_apps_script(
+                    internal["appsScriptUrl"],
+                    internal["appsScriptSecret"],
+                    {
+                        "action": "send",
+                        "to": email_addr,
+                        "toName": full_name,
+                        "subject": subject,
+                        "textBody": text_body,
+                        "htmlBody": html_body,
+                        "senderName": sender_display_name or internal["senderName"] or "HireMe",
+                        "replyTo": safe_reply,
+                    },
+                    timeout=15,
+                )
+                if script_res.get("ok"):
+                    results.append(
+                        {
+                            "candidateId": cand_id,
+                            "fullName": full_name,
+                            "email": email_addr,
+                            "status": "sent_smtp",
+                            "provider": "python_smtp",
+                            "subject": subject,
+                            "bodyPreview": text_body,
+                        }
+                    )
+                else:
+                    results.append(
+                        {
+                            "candidateId": cand_id,
+                            "fullName": full_name,
+                            "email": email_addr,
+                            "status": "failed",
+                            "provider": "python_smtp",
+                            "subject": subject,
+                            "bodyPreview": text_body,
+                            "error": str(script_res.get("error") or "Google Apps Script delivery failed"),
+                        }
+                    )
                 continue
 
             delivered = False

@@ -17,6 +17,8 @@ import {
 } from 'firebase/firestore';
 import {
   ArrowLeft,
+  Check,
+  Copy,
   ExternalLink,
   Eye,
   EyeOff,
@@ -59,6 +61,7 @@ import {
   type AdminAgentConfig,
   type AdminAgentStatusResponse,
   type AgentId,
+  type EmailDeliveryMethod,
   type RotationScope,
 } from '../lib/api';
 import {
@@ -130,6 +133,56 @@ const LLM_PLATFORMS_2026: Array<{
   },
 ];
 
+function generateAppsScriptSecret(): string {
+  const chars = 'ABCDEFGHJKLMNPQRSTUVWXYZabcdefghijkmnopqrstuvwxyz23456789';
+  const bytes = new Uint8Array(24);
+  if (typeof window !== 'undefined' && window.crypto?.getRandomValues) {
+    window.crypto.getRandomValues(bytes);
+  } else {
+    for (let i = 0; i < bytes.length; i += 1) {
+      bytes[i] = Math.floor(Math.random() * 256);
+    }
+  }
+  return Array.from(bytes, (b) => chars[b % chars.length]).join('');
+}
+
+function buildAppsScriptCode(secretValue: string): string {
+  const safeSecret = (secretValue.trim() || 'REPLACE_WITH_YOUR_SAVED_SECRET')
+    .replace(/\\/g, '\\\\')
+    .replace(/"/g, '\\"');
+  return [
+    `const SECRET = "${safeSecret}";`,
+    '',
+    'function doPost(e) {',
+    '  try {',
+    '    const data = JSON.parse((e && e.postData && e.postData.contents) || "{}");',
+    '    if (!data || data.secret !== SECRET) {',
+    '      return jsonOut({ ok: false, error: "Invalid webhook secret." });',
+    '    }',
+    '    const senderEmail = Session.getEffectiveUser().getEmail() || Session.getActiveUser().getEmail() || "";',
+    '    const quotaRemaining = MailApp.getRemainingDailyQuota();',
+    '    if (data.action === "verify") {',
+    '      return jsonOut({ ok: true, senderEmail, quotaRemaining });',
+    '    }',
+    '    if (data.action === "send") {',
+    '      const options = { name: data.senderName || "HireMe" };',
+    '      if (data.htmlBody) options.htmlBody = data.htmlBody;',
+    '      if (data.replyTo) options.replyTo = data.replyTo;',
+    '      MailApp.sendEmail(data.to, data.subject, data.textBody || " ", options);',
+    '      return jsonOut({ ok: true, senderEmail, quotaRemaining: quotaRemaining - 1 });',
+    '    }',
+    '    return jsonOut({ ok: false, error: "Unknown action." });',
+    '  } catch (err) {',
+    '    return jsonOut({ ok: false, error: String(err && err.message ? err.message : err) });',
+    '  }',
+    '}',
+    '',
+    'function jsonOut(obj) {',
+    '  return ContentService.createTextOutput(JSON.stringify(obj)).setMimeType(ContentService.MimeType.JSON);',
+    '}',
+  ].join('\n');
+}
+
 export const SuperAdminPanel: React.FC<SuperAdminPanelProps> = ({
   user,
   initialStaffRole = null,
@@ -194,6 +247,11 @@ export const SuperAdminPanel: React.FC<SuperAdminPanelProps> = ({
   const [savingSlotId, setSavingSlotId] = useState<string | null>(null);
   const [deletingSlotId, setDeletingSlotId] = useState<string | null>(null);
 
+  const [emailDeliveryMethodInput, setEmailDeliveryMethodInput] = useState<EmailDeliveryMethod>('apps_script');
+  const [appsScriptUrlInput, setAppsScriptUrlInput] = useState('');
+  const [appsScriptSecretInput, setAppsScriptSecretInput] = useState(() => generateAppsScriptSecret());
+  const [showAppsScriptSecret, setShowAppsScriptSecret] = useState(false);
+  const [copiedAppsScriptCode, setCopiedAppsScriptCode] = useState(false);
   const [emailSenderNameInput, setEmailSenderNameInput] = useState('HireMe');
   const [emailSmtpHostInput, setEmailSmtpHostInput] = useState('smtp.gmail.com');
   const [emailSmtpPortInput, setEmailSmtpPortInput] = useState(587);
@@ -303,7 +361,16 @@ export const SuperAdminPanel: React.FC<SuperAdminPanelProps> = ({
         }
         if (statusData.emailConfig) {
           const ec = statusData.emailConfig;
-          setEmailSmtpHostInput(ec.smtpHost || 'smtp.gmail.com');
+          const activeMethod: EmailDeliveryMethod =
+            ec.configured && ec.deliveryMethod === 'smtp' ? 'smtp' : 'apps_script';
+          setEmailDeliveryMethodInput(activeMethod);
+          setAppsScriptUrlInput(ec.appsScriptUrl || '');
+          if (ec.configured && ec.deliveryMethod === 'apps_script') {
+            setAppsScriptSecretInput('');
+          }
+          setEmailSmtpHostInput(
+            ec.smtpHost && ec.smtpHost !== 'script.google.com' ? ec.smtpHost : 'smtp.gmail.com'
+          );
           setEmailSmtpPortInput(ec.smtpPort === 465 ? 465 : 587);
           setEmailSmtpUserInput(ec.smtpUser || currentEmail || '');
           setEmailSenderNameInput(ec.senderName || 'HireMe');
@@ -948,16 +1015,134 @@ export const SuperAdminPanel: React.FC<SuperAdminPanelProps> = ({
     }
   };
 
+  const handleCopyAppsScriptCode = async () => {
+    const code = buildAppsScriptCode(appsScriptSecretInput);
+    try {
+      await navigator.clipboard.writeText(code);
+      setCopiedAppsScriptCode(true);
+      window.setTimeout(() => setCopiedAppsScriptCode(false), 2500);
+    } catch {
+      setEmailSaveResult({
+        ok: false,
+        text: 'Clipboard copy was blocked by the browser. Expand the Code.gs preview below and copy it manually.',
+      });
+    }
+  };
+
   const handleSaveEmailConfig = async (e: React.FormEvent) => {
     e.preventDefault();
     setEmailSaveResult(null);
     setEmailTestResult(null);
 
+    const senderDisplayName = emailSenderNameInput.trim() || 'HireMe';
+
+    if (emailDeliveryMethodInput === 'apps_script') {
+      const scriptUrl = appsScriptUrlInput.trim();
+      const scriptSecret = appsScriptSecretInput.trim();
+      const optionalGmail = emailSmtpUserInput.trim();
+      const hasExistingScriptSecret = Boolean(
+        agentStatus?.emailConfig?.configured &&
+          agentStatus.emailConfig.deliveryMethod === 'apps_script'
+      );
+
+      if (
+        !scriptUrl ||
+        !/^https:\/\/script\.google\.com\/macros\/(?:u\/\d+\/)?s\/[a-zA-Z0-9_-]{10,200}\/exec$/.test(
+          scriptUrl
+        )
+      ) {
+        const msg =
+          'Enter a valid Google Apps Script Web App URL ending in /exec (https://script.google.com/macros/s/.../exec).';
+        setEmailSaveResult({ ok: false, text: msg });
+        setNotice({ type: 'error', text: msg });
+        return;
+      }
+
+      if (!scriptSecret && !hasExistingScriptSecret) {
+        const msg =
+          'Enter a Webhook Secret (at least 8 characters) matching the SECRET inside your Code.gs script.';
+        setEmailSaveResult({ ok: false, text: msg });
+        setNotice({ type: 'error', text: msg });
+        return;
+      }
+
+      if (scriptSecret && scriptSecret.length < 8) {
+        const msg = 'Webhook Secret must be at least 8 characters long.';
+        setEmailSaveResult({ ok: false, text: msg });
+        setNotice({ type: 'error', text: msg });
+        return;
+      }
+
+      if (optionalGmail && !/^[^\s@]+@[^\s@]+\.[^\s@]{2,}$/.test(optionalGmail)) {
+        const msg = 'Sender Gmail Address is invalid. Leave it blank to auto-detect or enter a valid email.';
+        setEmailSaveResult({ ok: false, text: msg });
+        setNotice({ type: 'error', text: msg });
+        return;
+      }
+
+      setSavingEmailConfig(true);
+      try {
+        const res = await apiSaveAdminEmailConfig({
+          provider: 'smtp',
+          deliveryMethod: 'apps_script',
+          appsScriptUrl: scriptUrl,
+          appsScriptSecret: scriptSecret,
+          senderName: senderDisplayName,
+          smtpUser: optionalGmail || undefined,
+          smtpFrom: optionalGmail || undefined,
+        });
+        setAgentStatus((prev) =>
+          prev
+            ? {
+                ...prev,
+                emailConfig: res.emailConfig,
+                smtpConfigured: res.smtpConfigured,
+                emailProvider: res.emailProvider,
+                emailProviderLabel: res.emailProviderLabel,
+                smtpHost: res.smtpHost,
+                ...(res.firestoreSync ? { firestoreSync: res.firestoreSync } : {}),
+              }
+            : prev
+        );
+        if (res.emailConfig.appsScriptUrl) {
+          setAppsScriptUrlInput(res.emailConfig.appsScriptUrl);
+        }
+        if (res.emailConfig.senderEmail) {
+          setEmailSmtpUserInput(res.emailConfig.senderEmail);
+          if (!emailTestRecipient.trim()) {
+            setEmailTestRecipient(res.emailConfig.senderEmail);
+          }
+        }
+        setAppsScriptSecretInput('');
+        setShowAppsScriptSecret(false);
+        const quotaNote =
+          typeof res.quotaRemaining === 'number'
+            ? ` Daily Gmail quota remaining: ${res.quotaRemaining}.`
+            : '';
+        const syncWarning = res.firestoreSync?.warning ? ` (${res.firestoreSync.warning})` : '';
+        const successMsg = res.verified
+          ? `Google Apps Script verified & activated${res.emailConfig.senderEmail ? ` (${res.emailConfig.senderEmail})` : ''}.${quotaNote} Click Send Test Email to confirm inbox delivery.${syncWarning}`
+          : `Google Apps Script saved: ${res.emailConfig.providerLabel}.${syncWarning}`;
+        setEmailSaveResult({ ok: true, text: successMsg });
+        setNotice({ type: 'info', text: successMsg });
+      } catch (err) {
+        const errorMsg =
+          err instanceof Error ? err.message : 'Unable to verify or save Google Apps Script relay.';
+        setEmailSaveResult({ ok: false, text: errorMsg });
+        setNotice({ type: 'error', text: errorMsg });
+      } finally {
+        setSavingEmailConfig(false);
+      }
+      return;
+    }
+
     const gmailUser = emailSmtpUserInput.trim();
     const normalizedPass = emailSmtpPassInput
       .replace(/[\s\u200B-\u200D\uFEFF\u00A0]+/g, '')
       .trim();
-    const hasExistingPass = Boolean(agentStatus?.emailConfig?.configured);
+    const hasExistingPass = Boolean(
+      agentStatus?.emailConfig?.configured && agentStatus.emailConfig.deliveryMethod !== 'apps_script'
+    );
 
     if (!gmailUser || !/^[^\s@]+@[^\s@]+\.[^\s@]{2,}$/.test(gmailUser)) {
       const msg = 'Enter a valid Gmail or Google Workspace email address (e.g. yourname@gmail.com).';
@@ -986,12 +1171,13 @@ export const SuperAdminPanel: React.FC<SuperAdminPanelProps> = ({
     try {
       const res = await apiSaveAdminEmailConfig({
         provider: 'smtp',
+        deliveryMethod: 'smtp',
         smtpHost: emailSmtpHostInput.trim() || 'smtp.gmail.com',
         smtpPort: Number(emailSmtpPortInput) || 587,
         smtpUser: gmailUser,
         smtpPass: normalizedPass,
         smtpFrom: gmailUser,
-        senderName: emailSenderNameInput.trim() || 'HireMe',
+        senderName: senderDisplayName,
       });
       setAgentStatus((prev) =>
         prev
@@ -1046,7 +1232,9 @@ export const SuperAdminPanel: React.FC<SuperAdminPanelProps> = ({
             }
           : prev
       );
-      const msg = 'Disconnected Admin Panel Gmail SMTP override.';
+      setAppsScriptUrlInput('');
+      setAppsScriptSecretInput(generateAppsScriptSecret());
+      const msg = 'Disconnected Admin Panel email delivery override.';
       setEmailSaveResult({ ok: true, text: msg });
       setNotice({ type: 'info', text: msg });
     } catch (err) {
@@ -2910,28 +3098,28 @@ export const SuperAdminPanel: React.FC<SuperAdminPanelProps> = ({
                   </div>
                 </div>
 
-                {/* Google Mail (Gmail SMTP) Configuration */}
+                {/* Google Mail Delivery (Google Apps Script HTTPS + Gmail SMTP) */}
                 <div className="saas-surface rounded-2xl p-6 space-y-5">
                   <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
                     <div>
-                      <div className="flex items-center gap-2">
+                      <div className="flex items-center gap-2 flex-wrap">
                         <Mail className="w-4 h-4 text-zinc-950" />
                         <h2 className="font-display text-sm font-bold text-zinc-950">
-                          Google Mail (Gmail SMTP) Delivery
+                          Google Mail Delivery
                         </h2>
                         <span className="text-zinc-300">·</span>
                         <span
                           className={`text-xs font-medium whitespace-nowrap ${
-                            agentStatus?.smtpConfigured ? 'text-zinc-950 font-semibold' : 'text-zinc-600'
+                            agentStatus?.smtpConfigured ? 'text-emerald-700 font-semibold' : 'text-zinc-600'
                           }`}
                         >
                           {agentStatus?.smtpConfigured
-                            ? `Active (${agentStatus.emailConfig?.providerLabel || agentStatus.emailProviderLabel || 'Gmail SMTP'})`
+                            ? `Active (${agentStatus.emailConfig?.providerLabel || agentStatus.emailProviderLabel || 'Google Mail'})`
                             : 'Browser Fallback Only'}
                         </span>
                       </div>
                       <p className="text-xs text-zinc-500 mt-1">
-                        Connect your Gmail or Google Workspace account with a 16-character Google App Password for automatic candidate emails.
+                        Use Google Apps Script (free HTTPS relay — works on Render free tier without SMTP ports) or Gmail SMTP with an App Password.
                       </p>
                     </div>
                     <button
@@ -2939,7 +3127,7 @@ export const SuperAdminPanel: React.FC<SuperAdminPanelProps> = ({
                       onClick={() => setShowEmailForm((prev) => !prev)}
                       className="saas-btn-secondary px-3 py-1.5 text-xs whitespace-nowrap shrink-0"
                     >
-                      {showEmailForm ? 'Hide Gmail Setup' : 'Configure / Test Gmail'}
+                      {showEmailForm ? 'Hide Email Setup' : 'Configure / Test Email'}
                     </button>
                   </div>
 
@@ -2947,6 +3135,9 @@ export const SuperAdminPanel: React.FC<SuperAdminPanelProps> = ({
                     <div className="rounded-lg bg-zinc-50 px-4 py-2.5 flex flex-wrap items-center justify-between gap-3 text-xs">
                       <div className="flex flex-wrap items-center gap-x-4 gap-y-1 text-zinc-600 font-mono">
                         <span>Driver: {agentStatus.emailConfig.providerLabel}</span>
+                        {agentStatus.emailConfig.deliveryMethod === 'apps_script' && (
+                          <span>Endpoint: script.google.com (HTTPS 443)</span>
+                        )}
                         {agentStatus.emailConfig.senderEmail && (
                           <span>Gmail: {agentStatus.emailConfig.senderEmail}</span>
                         )}
@@ -2954,7 +3145,12 @@ export const SuperAdminPanel: React.FC<SuperAdminPanelProps> = ({
                           <span>From Name: {agentStatus.emailConfig.senderName}</span>
                         )}
                         {agentStatus.emailConfig.keyHint && (
-                          <span>App Passkey: {agentStatus.emailConfig.keyHint}</span>
+                          <span>
+                            {agentStatus.emailConfig.deliveryMethod === 'apps_script'
+                              ? 'Secret'
+                              : 'App Passkey'}
+                            : {agentStatus.emailConfig.keyHint}
+                          </span>
                         )}
                       </div>
                       {agentStatus.emailConfig.source === 'admin' && (
@@ -2964,7 +3160,7 @@ export const SuperAdminPanel: React.FC<SuperAdminPanelProps> = ({
                           onClick={() => void handleClearEmailConfig()}
                           className="text-xs font-medium text-zinc-500 hover:text-zinc-950 transition-colors"
                         >
-                          Disconnect Gmail SMTP
+                          Disconnect Email
                         </button>
                       )}
                     </div>
@@ -2973,109 +3169,310 @@ export const SuperAdminPanel: React.FC<SuperAdminPanelProps> = ({
                   {showEmailForm && (
                   <div className="grid grid-cols-1 lg:grid-cols-12 gap-6 items-start border-t border-zinc-950/[0.08] pt-5">
                     <form onSubmit={handleSaveEmailConfig} className="lg:col-span-7 space-y-4">
-                      <div className="rounded-lg bg-zinc-50 px-3.5 py-2.5 flex flex-wrap items-center justify-between gap-2 text-xs">
-                        <div>
-                          <p className="font-medium text-zinc-900">Google Mail SMTP Server</p>
-                          <p className="text-[11px] text-zinc-500 mt-0.5">
-                            Credentials are verified live against <span className="font-mono">smtp.gmail.com</span> before saving.
-                          </p>
-                        </div>
-                        <a
-                          href="https://myaccount.google.com/apppasswords"
-                          target="_blank"
-                          rel="noopener noreferrer"
-                          className="inline-flex items-center gap-1 text-[11px] font-medium text-zinc-900 hover:underline shrink-0"
+                      {/* Delivery Method Switcher */}
+                      <div className="grid grid-cols-1 sm:grid-cols-2 gap-1.5 p-1 bg-zinc-100 rounded-lg">
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setEmailDeliveryMethodInput('apps_script');
+                            setEmailSaveResult(null);
+                            if (!appsScriptSecretInput && !(agentStatus?.emailConfig?.configured && agentStatus.emailConfig.deliveryMethod === 'apps_script')) {
+                              setAppsScriptSecretInput(generateAppsScriptSecret());
+                            }
+                          }}
+                          className={`px-3 py-2 rounded-md text-xs font-medium transition-colors text-left ${
+                            emailDeliveryMethodInput === 'apps_script'
+                              ? 'bg-zinc-950 text-white shadow-sm'
+                              : 'text-zinc-600 hover:text-zinc-950'
+                          }`}
                         >
-                          <span>Create Google App Password</span>
-                          <ExternalLink className="w-3 h-3" />
-                        </a>
+                          Google Apps Script (Free · HTTPS)
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setEmailDeliveryMethodInput('smtp');
+                            setEmailSaveResult(null);
+                          }}
+                          className={`px-3 py-2 rounded-md text-xs font-medium transition-colors text-left ${
+                            emailDeliveryMethodInput === 'smtp'
+                              ? 'bg-zinc-950 text-white shadow-sm'
+                              : 'text-zinc-600 hover:text-zinc-950'
+                          }`}
+                        >
+                          Gmail SMTP (Ports 587 / 465)
+                        </button>
                       </div>
 
-                      <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-                        <div>
-                          <label className="block text-[11px] font-medium text-zinc-600 mb-1">
-                            Gmail Address *
-                          </label>
-                          <input
-                            type="email"
-                            required
-                            value={emailSmtpUserInput}
-                            onChange={(e) => {
-                              setEmailSmtpUserInput(e.target.value);
-                              if (emailSaveResult) setEmailSaveResult(null);
-                            }}
-                            placeholder="yourname@gmail.com"
-                            className="saas-input text-xs font-mono"
-                          />
-                        </div>
-                        <div>
-                          <label className="block text-[11px] font-medium text-zinc-600 mb-1">
-                            Google App Password (16-char Passkey) {agentStatus?.emailConfig?.configured ? '' : '*'}
-                          </label>
-                          <div className="relative">
-                            <input
-                              type={showSmtpPass ? 'text' : 'password'}
-                              value={emailSmtpPassInput}
-                              onChange={(e) => {
-                                setEmailSmtpPassInput(e.target.value);
-                                if (emailSaveResult) setEmailSaveResult(null);
-                              }}
-                              placeholder={
-                                agentStatus?.emailConfig?.configured
-                                  ? 'Saved (leave blank to keep current passkey)'
-                                  : 'abcd efgh ijkl mnop'
-                              }
-                              autoComplete="new-password"
-                              className="saas-input text-xs font-mono pr-9"
-                            />
-                            <button
-                              type="button"
-                              onClick={() => setShowSmtpPass((prev) => !prev)}
-                              aria-label={showSmtpPass ? 'Hide App Password' : 'Show App Password'}
-                              className="absolute right-2.5 top-1/2 -translate-y-1/2 text-zinc-400 hover:text-zinc-700"
-                            >
-                              {showSmtpPass ? <EyeOff className="w-3.5 h-3.5" /> : <Eye className="w-3.5 h-3.5" />}
-                            </button>
+                      {emailDeliveryMethodInput === 'apps_script' ? (
+                        <div className="space-y-4">
+                          <div className="rounded-lg bg-zinc-50 border border-zinc-950/[0.08] p-3.5 space-y-2.5 text-xs">
+                            <div className="flex flex-wrap items-center justify-between gap-2">
+                              <div>
+                                <p className="font-semibold text-zinc-950">
+                                  Free Google Apps Script Relay (No SMTP Ports)
+                                </p>
+                                <p className="text-[11px] text-zinc-500 mt-0.5">
+                                  Runs inside your Gmail account over HTTPS (443), bypassing Render SMTP blocks.
+                                </p>
+                              </div>
+                              <div className="flex flex-wrap items-center gap-2">
+                                <a
+                                  href="https://script.new"
+                                  target="_blank"
+                                  rel="noopener noreferrer"
+                                  className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-md border border-zinc-950/[0.12] bg-white text-[11px] font-medium text-zinc-900 hover:bg-zinc-100"
+                                >
+                                  <span>Open script.new</span>
+                                  <ExternalLink className="w-3 h-3" />
+                                </a>
+                                <button
+                                  type="button"
+                                  onClick={() => void handleCopyAppsScriptCode()}
+                                  className={`inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-md text-[11px] font-medium border transition-colors ${
+                                    copiedAppsScriptCode
+                                      ? 'bg-emerald-50 border-emerald-200 text-emerald-900'
+                                      : 'bg-zinc-950 border-zinc-950 text-white hover:bg-zinc-800'
+                                  }`}
+                                >
+                                  {copiedAppsScriptCode ? (
+                                    <Check className="w-3 h-3" />
+                                  ) : (
+                                    <Copy className="w-3 h-3" />
+                                  )}
+                                  <span>{copiedAppsScriptCode ? 'Copied Code.gs' : 'Copy Code.gs'}</span>
+                                </button>
+                              </div>
+                            </div>
+
+                            <ol className="list-decimal list-inside space-y-1 text-[11px] text-zinc-600 leading-relaxed">
+                              <li>
+                                Click <span className="font-semibold text-zinc-900">Copy Code.gs</span>, open <span className="font-mono">script.new</span>, replace any starter code, and paste it.
+                              </li>
+                              <li>
+                                Click <span className="font-semibold text-zinc-900">Deploy → New deployment → Web app</span>.
+                              </li>
+                              <li>
+                                Set <span className="font-semibold text-zinc-900">Execute as: Me</span> and <span className="font-semibold text-zinc-900">Who has access: Anyone</span>, then deploy & authorize (<span className="font-medium">Advanced → Go to project → Allow</span>).
+                              </li>
+                              <li>
+                                Paste the generated <span className="font-mono">/exec</span> URL below and click <span className="font-semibold text-zinc-900">Save & Verify</span>.
+                              </li>
+                            </ol>
+
+                            <details className="pt-1">
+                              <summary className="cursor-pointer text-[11px] font-medium text-zinc-600 hover:text-zinc-950 select-none">
+                                View Code.gs script (secret pre-filled)
+                              </summary>
+                              <pre className="mt-2 p-2.5 rounded-md bg-zinc-950 text-zinc-100 text-[10px] font-mono overflow-x-auto leading-relaxed">
+                                {buildAppsScriptCode(appsScriptSecretInput)}
+                              </pre>
+                            </details>
                           </div>
-                          <p className="text-[10px] text-zinc-400 mt-1">
-                            Spaces are removed automatically. Requires 2-Step Verification enabled on your Google Account.
-                          </p>
-                        </div>
-                        <div>
-                          <label className="block text-[11px] font-medium text-zinc-600 mb-1">
-                            Sender Display Name
-                          </label>
-                          <input
-                            type="text"
-                            value={emailSenderNameInput}
-                            onChange={(e) => setEmailSenderNameInput(e.target.value)}
-                            placeholder="HireMe"
-                            className="saas-input text-xs"
-                          />
-                        </div>
-                        <div>
-                          <label className="block text-[11px] font-medium text-zinc-600 mb-1">
-                            SMTP Host & Port
-                          </label>
-                          <div className="grid grid-cols-1 min-[360px]:grid-cols-[minmax(0,1fr)_7.75rem] gap-2">
-                            <input
-                              type="text"
-                              value={emailSmtpHostInput}
-                              onChange={(e) => setEmailSmtpHostInput(e.target.value)}
-                              placeholder="smtp.gmail.com"
-                              className="saas-input text-xs font-mono min-w-0"
-                            />
-                            <select
-                              value={emailSmtpPortInput}
-                              onChange={(e) => setEmailSmtpPortInput(Number(e.target.value) || 587)}
-                              className="saas-input text-xs font-mono"
-                            >
-                              <option value={587}>587 (TLS)</option>
-                              <option value={465}>465 (SSL)</option>
-                            </select>
+
+                          <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                            <div className="sm:col-span-2">
+                              <label className="block text-[11px] font-medium text-zinc-600 mb-1">
+                                Google Apps Script Web App URL *
+                              </label>
+                              <input
+                                type="url"
+                                required
+                                value={appsScriptUrlInput}
+                                onChange={(e) => {
+                                  setAppsScriptUrlInput(e.target.value);
+                                  if (emailSaveResult) setEmailSaveResult(null);
+                                }}
+                                placeholder="https://script.google.com/macros/s/AKfycb.../exec"
+                                className="saas-input text-xs font-mono"
+                              />
+                            </div>
+                            <div className="sm:col-span-2">
+                              <div className="flex items-center justify-between gap-2 mb-1">
+                                <label className="block text-[11px] font-medium text-zinc-600">
+                                  Webhook Secret {agentStatus?.emailConfig?.configured && agentStatus.emailConfig.deliveryMethod === 'apps_script' ? '' : '*'}
+                                </label>
+                                <button
+                                  type="button"
+                                  onClick={() => {
+                                    setAppsScriptSecretInput(generateAppsScriptSecret());
+                                    setShowAppsScriptSecret(true);
+                                    if (emailSaveResult) setEmailSaveResult(null);
+                                  }}
+                                  className="inline-flex items-center gap-1 text-[11px] font-medium text-zinc-600 hover:text-zinc-950"
+                                >
+                                  <RefreshCw className="w-3 h-3" />
+                                  <span>Generate New Secret</span>
+                                </button>
+                              </div>
+                              <div className="relative">
+                                <input
+                                  type={showAppsScriptSecret ? 'text' : 'password'}
+                                  value={appsScriptSecretInput}
+                                  onChange={(e) => {
+                                    setAppsScriptSecretInput(e.target.value);
+                                    if (emailSaveResult) setEmailSaveResult(null);
+                                  }}
+                                  placeholder={
+                                    agentStatus?.emailConfig?.configured &&
+                                    agentStatus.emailConfig.deliveryMethod === 'apps_script'
+                                      ? 'Saved (leave blank to keep current secret)'
+                                      : 'Auto-generated secret matching Code.gs'
+                                  }
+                                  autoComplete="new-password"
+                                  className="saas-input text-xs font-mono pr-9"
+                                />
+                                <button
+                                  type="button"
+                                  onClick={() => setShowAppsScriptSecret((prev) => !prev)}
+                                  aria-label={showAppsScriptSecret ? 'Hide Webhook Secret' : 'Show Webhook Secret'}
+                                  className="absolute right-2.5 top-1/2 -translate-y-1/2 text-zinc-400 hover:text-zinc-700"
+                                >
+                                  {showAppsScriptSecret ? (
+                                    <EyeOff className="w-3.5 h-3.5" />
+                                  ) : (
+                                    <Eye className="w-3.5 h-3.5" />
+                                  )}
+                                </button>
+                              </div>
+                            </div>
+                            <div>
+                              <label className="block text-[11px] font-medium text-zinc-600 mb-1">
+                                Sender Display Name
+                              </label>
+                              <input
+                                type="text"
+                                value={emailSenderNameInput}
+                                onChange={(e) => setEmailSenderNameInput(e.target.value)}
+                                placeholder="HireMe"
+                                className="saas-input text-xs"
+                              />
+                            </div>
+                            <div>
+                              <label className="block text-[11px] font-medium text-zinc-600 mb-1">
+                                Sender Gmail Address (Optional)
+                              </label>
+                              <input
+                                type="email"
+                                value={emailSmtpUserInput}
+                                onChange={(e) => {
+                                  setEmailSmtpUserInput(e.target.value);
+                                  if (emailSaveResult) setEmailSaveResult(null);
+                                }}
+                                placeholder="Auto-detected on verify"
+                                className="saas-input text-xs font-mono"
+                              />
+                            </div>
                           </div>
                         </div>
-                      </div>
+                      ) : (
+                        <>
+                          <div className="rounded-lg bg-zinc-50 px-3.5 py-2.5 flex flex-wrap items-center justify-between gap-2 text-xs">
+                            <div>
+                              <p className="font-medium text-zinc-900">Google Mail SMTP Server</p>
+                              <p className="text-[11px] text-zinc-500 mt-0.5">
+                                Connects directly to <span className="font-mono">smtp.gmail.com</span> (note: Render free tier blocks outbound SMTP ports).
+                              </p>
+                            </div>
+                            <a
+                              href="https://myaccount.google.com/apppasswords"
+                              target="_blank"
+                              rel="noopener noreferrer"
+                              className="inline-flex items-center gap-1 text-[11px] font-medium text-zinc-900 hover:underline shrink-0"
+                            >
+                              <span>Create Google App Password</span>
+                              <ExternalLink className="w-3 h-3" />
+                            </a>
+                          </div>
+
+                          <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                            <div>
+                              <label className="block text-[11px] font-medium text-zinc-600 mb-1">
+                                Gmail Address *
+                              </label>
+                              <input
+                                type="email"
+                                required
+                                value={emailSmtpUserInput}
+                                onChange={(e) => {
+                                  setEmailSmtpUserInput(e.target.value);
+                                  if (emailSaveResult) setEmailSaveResult(null);
+                                }}
+                                placeholder="yourname@gmail.com"
+                                className="saas-input text-xs font-mono"
+                              />
+                            </div>
+                            <div>
+                              <label className="block text-[11px] font-medium text-zinc-600 mb-1">
+                                Google App Password (16-char Passkey) {agentStatus?.emailConfig?.configured && agentStatus.emailConfig.deliveryMethod !== 'apps_script' ? '' : '*'}
+                              </label>
+                              <div className="relative">
+                                <input
+                                  type={showSmtpPass ? 'text' : 'password'}
+                                  value={emailSmtpPassInput}
+                                  onChange={(e) => {
+                                    setEmailSmtpPassInput(e.target.value);
+                                    if (emailSaveResult) setEmailSaveResult(null);
+                                  }}
+                                  placeholder={
+                                    agentStatus?.emailConfig?.configured &&
+                                    agentStatus.emailConfig.deliveryMethod !== 'apps_script'
+                                      ? 'Saved (leave blank to keep current passkey)'
+                                      : 'abcd efgh ijkl mnop'
+                                  }
+                                  autoComplete="new-password"
+                                  className="saas-input text-xs font-mono pr-9"
+                                />
+                                <button
+                                  type="button"
+                                  onClick={() => setShowSmtpPass((prev) => !prev)}
+                                  aria-label={showSmtpPass ? 'Hide App Password' : 'Show App Password'}
+                                  className="absolute right-2.5 top-1/2 -translate-y-1/2 text-zinc-400 hover:text-zinc-700"
+                                >
+                                  {showSmtpPass ? <EyeOff className="w-3.5 h-3.5" /> : <Eye className="w-3.5 h-3.5" />}
+                                </button>
+                              </div>
+                              <p className="text-[10px] text-zinc-400 mt-1">
+                                Spaces are removed automatically. Requires 2-Step Verification enabled on your Google Account.
+                              </p>
+                            </div>
+                            <div>
+                              <label className="block text-[11px] font-medium text-zinc-600 mb-1">
+                                Sender Display Name
+                              </label>
+                              <input
+                                type="text"
+                                value={emailSenderNameInput}
+                                onChange={(e) => setEmailSenderNameInput(e.target.value)}
+                                placeholder="HireMe"
+                                className="saas-input text-xs"
+                              />
+                            </div>
+                            <div>
+                              <label className="block text-[11px] font-medium text-zinc-600 mb-1">
+                                SMTP Host & Port
+                              </label>
+                              <div className="grid grid-cols-1 min-[360px]:grid-cols-[minmax(0,1fr)_7.75rem] gap-2">
+                                <input
+                                  type="text"
+                                  value={emailSmtpHostInput}
+                                  onChange={(e) => setEmailSmtpHostInput(e.target.value)}
+                                  placeholder="smtp.gmail.com"
+                                  className="saas-input text-xs font-mono min-w-0"
+                                />
+                                <select
+                                  value={emailSmtpPortInput}
+                                  onChange={(e) => setEmailSmtpPortInput(Number(e.target.value) || 587)}
+                                  className="saas-input text-xs font-mono"
+                                >
+                                  <option value={587}>587 (TLS)</option>
+                                  <option value={465}>465 (SSL)</option>
+                                </select>
+                              </div>
+                            </div>
+                          </div>
+                        </>
+                      )}
 
                       <div className="space-y-2.5">
                         <button
@@ -3086,8 +3483,12 @@ export const SuperAdminPanel: React.FC<SuperAdminPanelProps> = ({
                           {savingEmailConfig && <Loader2 className="w-3.5 h-3.5 animate-spin" />}
                           <span>
                             {savingEmailConfig
-                              ? 'Verifying & Saving Gmail SMTP...'
-                              : 'Save & Verify Gmail SMTP'}
+                              ? emailDeliveryMethodInput === 'apps_script'
+                                ? 'Verifying & Saving Apps Script...'
+                                : 'Verifying & Saving Gmail SMTP...'
+                              : emailDeliveryMethodInput === 'apps_script'
+                                ? 'Save & Verify Apps Script'
+                                : 'Save & Verify Gmail SMTP'}
                           </span>
                         </button>
 
@@ -3110,10 +3511,10 @@ export const SuperAdminPanel: React.FC<SuperAdminPanelProps> = ({
                     {/* Live Test Delivery Box */}
                     <div className="lg:col-span-5 rounded-xl bg-zinc-50 p-4 space-y-3">
                       <h3 className="text-xs font-semibold text-zinc-900">
-                        Verify Live Gmail Delivery
+                        Verify Live Email Delivery
                       </h3>
                       <p className="text-[11px] text-zinc-500 leading-relaxed">
-                        Send a real test email through Python <span className="font-mono">email_agent.py</span> via Google SMTP to verify inbox delivery end-to-end.
+                        Send a real test email through your active Google Mail driver (Apps Script HTTPS or Gmail SMTP) to confirm inbox delivery end-to-end.
                       </p>
                       <div>
                         <label className="block text-[11px] font-medium text-zinc-600 mb-1">
@@ -3138,7 +3539,7 @@ export const SuperAdminPanel: React.FC<SuperAdminPanelProps> = ({
                         ) : (
                           <Send className="w-3.5 h-3.5" />
                         )}
-                        <span>{testingEmailConfig ? 'Sending via Gmail SMTP...' : 'Send Test Email'}</span>
+                        <span>{testingEmailConfig ? 'Sending Test Email...' : 'Send Test Email'}</span>
                       </button>
                       {emailTestResult && (
                         <p
