@@ -92,6 +92,7 @@ export interface FinalInterviewTemplateParams {
   meetingLink?: string;
   customMessage?: string;
   hadMockInterview?: boolean;
+  emailSignature?: string;
 }
 
 export function renderFinalInterviewTemplate(
@@ -104,6 +105,7 @@ export function renderFinalInterviewTemplate(
   const time = cleanSingleLine(params.interviewTime || 'To be confirmed', 60) || 'To be confirmed';
   const linkOrVenue = cleanSingleLine(params.meetingLink || '', 300);
   const note = cleanMultiline(params.customMessage || '', 1200);
+  const signature = cleanMultiline(params.emailSignature || '', 300);
   const hadMockInterview = params.hadMockInterview !== false;
 
   const subject = cleanSingleLine(`Final Interview Invitation — ${role} | ${company}`, 200);
@@ -139,6 +141,9 @@ export function renderFinalInterviewTemplate(
   }
 
   textLines.push('', 'We look forward to speaking with you soon.', '', 'Best regards,', 'Hiring Team', company);
+  if (signature) {
+    textLines.push('', signature);
+  }
 
   const linkHtml = linkOrVenue
     ? isSafeHttpUrl(linkOrVenue)
@@ -153,6 +158,10 @@ export function renderFinalInterviewTemplate(
   const introHtml = hadMockInterview
     ? `Thank you for your time and strong performance during the mock interview stage for the <strong>${escapeHtml(role)}</strong> position at <strong>${escapeHtml(company)}</strong>.`
     : `Thank you for your application and strong qualifications for the <strong>${escapeHtml(role)}</strong> position at <strong>${escapeHtml(company)}</strong>.`;
+
+  const signatureHtml = signature
+    ? `<div style="margin-top:12px;padding-top:10px;border-top:1px solid #ececec;font-size:12px;color:#525252;white-space:pre-wrap;">${escapeHtml(signature)}</div>`
+    : '';
 
   const htmlInner = `
     <p style="margin:0 0 14px;">Dear <strong>${escapeHtml(fullName)}</strong>,</p>
@@ -180,6 +189,7 @@ export function renderFinalInterviewTemplate(
     ${noteHtml}
     <p style="margin:18px 0 6px;">We look forward to speaking with you soon.</p>
     <p style="margin:14px 0 0;">Best regards,<br/><strong>Hiring Team</strong><br/>${escapeHtml(company)}</p>
+    ${signatureHtml}
   `;
 
   return {
@@ -200,6 +210,7 @@ export interface MockInterviewInviteTemplateParams {
   interviewUrl: string;
   scheduledAtText?: string;
   customMessage?: string;
+  emailSignature?: string;
 }
 
 export function renderMockInterviewInviteTemplate(
@@ -211,6 +222,7 @@ export function renderMockInterviewInviteTemplate(
   const interviewUrl = cleanSingleLine(params.interviewUrl || '', 300);
   const schedule = cleanSingleLine(params.scheduledAtText || '', 120);
   const note = cleanMultiline(params.customMessage || '', 1200);
+  const signature = cleanMultiline(params.emailSignature || '', 300);
 
   const subject = cleanSingleLine(`Mock Interview Invitation — ${role} | ${company}`, 200);
   const scheduleDisplay = schedule
@@ -248,6 +260,9 @@ export function renderMockInterviewInviteTemplate(
   }
 
   textLines.push('', 'We wish you the very best of luck!', '', 'Best regards,', 'Hiring Team', company);
+  if (signature) {
+    textLines.push('', signature);
+  }
 
   const safeButtonHtml = isSafeHttpUrl(interviewUrl)
     ? `<div style="margin:14px 0 8px;"><a href="${escapeHtml(interviewUrl)}" style="display:inline-block;padding:10px 18px;background-color:#111827;color:#ffffff;text-decoration:none;font-weight:600;border-radius:6px;font-size:13px;">Start Mock Interview</a></div><div style="font-size:12px;color:#525252;word-break:break-all;">Direct link: <a href="${escapeHtml(interviewUrl)}" style="color:#111827;">${escapeHtml(interviewUrl)}</a></div>`
@@ -255,6 +270,10 @@ export function renderMockInterviewInviteTemplate(
 
   const noteHtml = note
     ? `<div style="margin:18px 0;padding:12px 14px;background-color:#f9fafb;border-left:3px solid #111827;border-radius:4px;"><div style="font-size:12px;font-weight:700;text-transform:uppercase;color:#404040;margin-bottom:4px;">Additional Note</div><div style="white-space:pre-wrap;">${escapeHtml(note)}</div></div>`
+    : '';
+
+  const signatureHtml = signature
+    ? `<div style="margin-top:12px;padding-top:10px;border-top:1px solid #ececec;font-size:12px;color:#525252;white-space:pre-wrap;">${escapeHtml(signature)}</div>`
     : '';
 
   const htmlInner = `
@@ -282,6 +301,7 @@ export function renderMockInterviewInviteTemplate(
     ${noteHtml}
     <p style="margin:16px 0 6px;">We wish you the very best of luck!</p>
     <p style="margin:14px 0 0;">Best regards,<br/><strong>Hiring Team</strong><br/>${escapeHtml(company)}</p>
+    ${signatureHtml}
   `;
 
   return {
@@ -301,6 +321,7 @@ export interface MockNotSelectedTemplateParams {
   jobTitle: string;
   customMessage?: string;
   hadMockInterview?: boolean;
+  emailSignature?: string;
 }
 
 export function renderMockNotSelectedTemplate(
@@ -310,6 +331,7 @@ export function renderMockNotSelectedTemplate(
   const company = cleanSingleLine(params.companyName || 'Our Company', 100) || 'Our Company';
   const role = cleanSingleLine(params.jobTitle || 'Open Position', 120) || 'Open Position';
   const note = cleanMultiline(params.customMessage || '', 1200);
+  const signature = cleanMultiline(params.emailSignature || '', 300);
   const hadMockInterview = params.hadMockInterview !== false;
 
   const subject = cleanSingleLine(`Update on Your Application — ${role} | ${company}`, 200);
@@ -342,6 +364,9 @@ export function renderMockNotSelectedTemplate(
     'Hiring Team',
     company
   );
+  if (signature) {
+    textLines.push('', signature);
+  }
 
   const noteHtml = note
     ? `<p style="margin:0 0 14px;white-space:pre-wrap;color:#374151;">${escapeHtml(note)}</p>`
@@ -351,6 +376,10 @@ export function renderMockNotSelectedTemplate(
     ? `Thank you for taking the time to complete the mock interview for the <strong>${escapeHtml(role)}</strong> position at <strong>${escapeHtml(company)}</strong>. We truly appreciate your effort and interest in joining our team.`
     : `Thank you for applying for the <strong>${escapeHtml(role)}</strong> position at <strong>${escapeHtml(company)}</strong>. We truly appreciate your time and interest in joining our team.`;
 
+  const signatureHtml = signature
+    ? `<div style="margin-top:12px;padding-top:10px;border-top:1px solid #ececec;font-size:12px;color:#525252;white-space:pre-wrap;">${escapeHtml(signature)}</div>`
+    : '';
+
   const htmlInner = `
     <p style="margin:0 0 14px;">Dear <strong>${escapeHtml(fullName)}</strong>,</p>
     <p style="margin:0 0 14px;">${openingHtml}</p>
@@ -359,6 +388,7 @@ export function renderMockNotSelectedTemplate(
     ${noteHtml}
     <p style="margin:0 0 14px;">Thank you once again for your time, and we wish you every success in your career ahead.</p>
     <p style="margin:14px 0 0;">Warm regards,<br/><strong>Hiring Team</strong><br/>${escapeHtml(company)}</p>
+    ${signatureHtml}
   `;
 
   return {

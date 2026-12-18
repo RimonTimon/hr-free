@@ -3583,6 +3583,68 @@ export const SuperAdminPanel: React.FC<SuperAdminPanelProps> = ({
                       </button>
                     </div>
 
+                    {/* Backend Automation & Cold-Start Sync */}
+                    <div className="bg-white border border-black/[0.07] rounded-xl p-6 space-y-3">
+                      <div className="flex items-center justify-between gap-3">
+                        <h2 className="font-display text-sm font-semibold text-neutral-950">
+                          Backend Automation & Cold-Start Sync
+                        </h2>
+                        <span
+                          className={`text-xs font-medium ${
+                            agentStatus?.serviceAccount?.configured
+                              ? 'text-emerald-700'
+                              : 'text-amber-700'
+                          }`}
+                        >
+                          {agentStatus?.serviceAccount?.configured
+                            ? 'Service Account Ready'
+                            : 'Env Only (No Service Account)'}
+                        </span>
+                      </div>
+
+                      <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 text-xs pt-1">
+                        <div className="rounded-lg border border-black/[0.06] bg-[#FAFAFA] p-3 space-y-1">
+                          <p className="text-neutral-500">Boot Secret Hydration</p>
+                          <p className="font-medium text-neutral-900">
+                            {agentStatus?.serviceAccount?.hydratedFromFirestore
+                              ? 'Hydrated from Firestore'
+                              : agentStatus?.serviceAccount?.configured
+                                ? 'Standby / Pending Sync'
+                                : 'Inactive (Missing JSON)'}
+                          </p>
+                          <p className="font-mono text-[11px] text-neutral-500 truncate">
+                            {agentStatus?.serviceAccount?.hydratedAt
+                              ? `Synced: ${new Date(agentStatus.serviceAccount.hydratedAt).toLocaleString()}`
+                              : agentStatus?.serviceAccount?.projectId
+                                ? `Project: ${agentStatus.serviceAccount.projectId}`
+                                : 'Set FIREBASE_SERVICE_ACCOUNT_JSON on host'}
+                          </p>
+                          {agentStatus?.serviceAccount?.lastHydrationError && (
+                            <p className="text-[11px] text-red-600 break-words">
+                              {agentStatus.serviceAccount.lastHydrationError}
+                            </p>
+                          )}
+                        </div>
+
+                        <div className="rounded-lg border border-black/[0.06] bg-[#FAFAFA] p-3 space-y-1">
+                          <p className="text-neutral-500">Cron Retention Purge</p>
+                          <p className="font-medium text-neutral-900">
+                            {agentStatus?.cronConfigured ? 'Protected (CRON_SECRET)' : 'CRON_SECRET Unset'}
+                          </p>
+                          <p className="font-mono text-[11px] text-neutral-500 truncate">
+                            {agentStatus?.serviceAccount?.lastCronPurgeAt
+                              ? `Last run: ${new Date(agentStatus.serviceAccount.lastCronPurgeAt).toLocaleString()} (${agentStatus.serviceAccount.lastCronPurgedJobs ?? 0} purged)`
+                              : 'No cron purge executed since boot'}
+                          </p>
+                          {agentStatus?.serviceAccount?.lastCronError && (
+                            <p className="text-[11px] text-red-600 break-words">
+                              {agentStatus.serviceAccount.lastCronError}
+                            </p>
+                          )}
+                        </div>
+                      </div>
+                    </div>
+
                     {/* Python Workers */}
                     <div className="bg-white border border-black/[0.07] rounded-xl overflow-hidden">
                       <div className="px-6 py-4 border-b border-black/[0.06] flex items-center justify-between">

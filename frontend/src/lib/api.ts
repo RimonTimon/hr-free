@@ -1,4 +1,5 @@
 import { auth } from './firebase';
+import type { TurnTimingEntry } from '../types';
 
 const API_BASE = ((import.meta.env.VITE_API_BASE_URL as string | undefined) || '').replace(/\/+$/, '');
 
@@ -18,10 +19,21 @@ async function getAuthHeaders(): Promise<Record<string, string>> {
   };
 }
 
+export class ApiError extends Error {
+  status: number;
+  expired?: boolean;
+  constructor(message: string, status: number, expired?: boolean) {
+    super(message);
+    this.name = 'ApiError';
+    this.status = status;
+    this.expired = expired;
+  }
+}
+
 async function parseResponse<T>(res: Response): Promise<T> {
-  const data = (await res.json().catch(() => ({}))) as { error?: string } & T;
+  const data = (await res.json().catch(() => ({}))) as { error?: string; expired?: boolean } & T;
   if (!res.ok) {
-    throw new Error(data.error || `Request failed (${res.status})`);
+    throw new ApiError(data.error || `Request failed (${res.status})`, res.status, data.expired);
   }
   return data;
 }
@@ -100,7 +112,12 @@ export async function apiGenerateJobPost(payload: {
   }>(res);
 }
 
-export async function apiExtractCv(file: File | null, rawText: string, jobId?: string) {
+export async function apiExtractCv(
+  file: File | null,
+  rawText: string,
+  jobId?: string,
+  turnstileToken?: string
+) {
   const form = new FormData();
   if (file) {
     form.append('cvFile', file);
@@ -110,6 +127,9 @@ export async function apiExtractCv(file: File | null, rawText: string, jobId?: s
   }
   if (jobId) {
     form.append('jobId', jobId);
+  }
+  if (turnstileToken) {
+    form.append('turnstileToken', turnstileToken);
   }
   const endpoint = jobId
     ? `/api/jobs/${encodeURIComponent(jobId)}/extract-cv`
@@ -133,10 +153,54 @@ export async function apiExtractCv(file: File | null, rawText: string, jobId?: s
       rotatedSlot: string;
       fallbackUsed?: boolean;
       fallbackReason?: string;
+      ocrUsed?: boolean;
+      ocrSource?: string;
       compressedCharCount?: number;
       compressionSavedPct?: number;
     };
   }>(res);
+}
+
+export async function apiPrepareApplication(payload: {
+  jobId: string;
+  email: string;
+  applicationId?: string;
+  turnstileToken?: string;
+}) {
+  const res = await fetch(apiUrl(`/api/jobs/${encodeURIComponent(payload.jobId)}/prepare-application`), {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({
+      email: payload.email,
+      applicationId: payload.applicationId,
+      turnstileToken: payload.turnstileToken,
+    }),
+  });
+  return parseResponse<{
+    ok: boolean;
+    statusToken: string;
+    lockKey: string;
+    serverPersistedStatus: boolean;
+  }>(res);
+}
+
+export async function apiRollbackPrepareApplication(payload: {
+  jobId: string;
+  lockKey: string;
+  statusToken: string;
+}) {
+  try {
+    await fetch(apiUrl(`/api/jobs/${encodeURIComponent(payload.jobId)}/rollback-prepare`), {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        lockKey: payload.lockKey,
+        statusToken: payload.statusToken,
+      }),
+    });
+  } catch {
+    // Best-effort rollback
+  }
 }
 
 export async function apiScreenCandidates(payload: {
@@ -229,13 +293,39 @@ export async function apiGenerateInterview(payload: {
   }>(res);
 }
 
+export async function apiRecordInterviewTurn(payload: {
+  interviewId: string;
+  phase: 'start' | 'answer';
+  questionId?: string;
+  turnIndex?: number;
+  answerText?: string;
+  clientElapsedSec?: number;
+}) {
+  const res = await fetch(
+    apiUrl(`/api/interviews/${encodeURIComponent(payload.interviewId)}/record-turn`),
+    {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(payload),
+    }
+  );
+  return parseResponse<{
+    ok: boolean;
+    expired?: boolean;
+    turnTiming?: TurnTimingEntry;
+    turnTimings?: TurnTimingEntry[];
+  }>(res);
+}
+
 export async function apiFollowupQuestion(payload: {
   interviewId: string;
   jobTitle: string;
   requiredSkills: string[];
   responsibilities: string[];
   previousQuestion: string;
+  questionId?: string;
   candidateAnswer: string;
+  clientElapsedSec?: number;
   nextPlannedQuestion?: {
     id: string;
     category: string;
@@ -260,16 +350,20 @@ export async function apiFollowupQuestion(payload: {
     question: string;
     rubric: string;
     timeLimitSec: number;
+    turnTiming?: TurnTimingEntry;
+    turnTimings?: TurnTimingEntry[];
     meta: { model: string; rotatedSlot: string; fallbackUsed?: boolean };
   }>(res);
 }
 
 export async function apiEvaluateInterview(payload: {
+  interviewId?: string;
   jobId?: string;
   jobTitle: string;
   questions: Array<Record<string, unknown>>;
   answers: Array<Record<string, unknown>>;
   securityTelemetry: Record<string, unknown>;
+  turnTimings?: TurnTimingEntry[];
   requiredSkills?: string[];
   responsibilities?: string[];
 }) {
@@ -319,6 +413,8 @@ export async function apiSendTopInvites(payload: {
   meetingLink: string;
   customMessage: string;
   hadMockInterview?: boolean;
+  replyToEmail?: string;
+  emailSignature?: string;
   recipients: Array<{ id: string; fullName: string; email: string; hadMockInterview?: boolean }>;
 }) {
   const headers = await getAuthHeaders();
@@ -342,6 +438,8 @@ export async function apiSendMockInvites(payload: {
   jobTitle: string;
   scheduledAtText?: string;
   customMessage?: string;
+  replyToEmail?: string;
+  emailSignature?: string;
   recipients: Array<{ id: string; fullName: string; email: string; interviewUrl: string }>;
 }) {
   const headers = await getAuthHeaders();
@@ -397,6 +495,8 @@ export async function apiSendCandidateFeedback(payload: {
   jobTitle: string;
   customMessage?: string;
   hadMockInterview?: boolean;
+  replyToEmail?: string;
+  emailSignature?: string;
   recipients: Array<{
     id: string;
     fullName: string;
@@ -556,6 +656,18 @@ export interface AdminAgentStatusResponse {
   smtpHost?: string;
   emailConfig?: EmailConfigPublicStatus;
   firestoreSync?: FirestoreSyncStatus;
+  serviceAccount?: {
+    configured: boolean;
+    projectId: string | null;
+    clientEmail: string | null;
+    hydratedFromFirestore: boolean;
+    hydratedAt: string | null;
+    lastHydrationError: string | null;
+    lastCronPurgeAt: string | null;
+    lastCronPurgedJobs: number;
+    lastCronError: string | null;
+  };
+  cronConfigured?: boolean;
 }
 
 export async function apiGetAdminAgentStatus() {

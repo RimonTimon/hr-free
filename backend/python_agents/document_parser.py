@@ -8,7 +8,11 @@ from __future__ import annotations
 
 import base64
 import io
+import os
 import re
+import shutil
+import subprocess
+import tempfile
 import xml.etree.ElementTree as ET
 import zipfile
 import zlib
@@ -249,6 +253,81 @@ def _pick_candidate_phone(text: str) -> str:
     return ""
 
 
+MAX_OCR_PAGES = 4
+MAX_OCR_IMAGE_BYTES = 1400 * 1024
+
+
+def _ocr_pdf_pages(raw_bytes: bytes) -> tuple[str, list[str]]:
+    """Render first pages of a scanned PDF via pdftoppm and OCR with tesseract when available.
+
+    Returns (ocr_text, page_images_base64). Degrades gracefully when system binaries are absent.
+    """
+    if not raw_bytes or not shutil.which("pdftoppm"):
+        return ("", [])
+
+    has_tesseract = bool(shutil.which("tesseract"))
+    ocr_chunks: list[str] = []
+    page_images_b64: list[str] = []
+
+    try:
+        with tempfile.TemporaryDirectory(prefix="hireme_ocr_") as tmp_dir:
+            pdf_path = os.path.join(tmp_dir, "input.pdf")
+            with open(pdf_path, "wb") as f:
+                f.write(raw_bytes[:MAX_UPLOAD_BYTES])
+
+            prefix = os.path.join(tmp_dir, "page")
+            render = subprocess.run(
+                ["pdftoppm", "-png", "-r", "180", "-f", "1", "-l", str(MAX_OCR_PAGES), pdf_path, prefix],
+                stdout=subprocess.PIPE,
+                stderr=subprocess.PIPE,
+                timeout=25,
+                check=False,
+            )
+            if render.returncode != 0:
+                return ("", [])
+
+            page_files = sorted(
+                os.path.join(tmp_dir, name)
+                for name in os.listdir(tmp_dir)
+                if name.startswith("page-") and name.endswith(".png")
+            )[:MAX_OCR_PAGES]
+
+            if has_tesseract:
+                for img_path in page_files:
+                    try:
+                        tess = subprocess.run(
+                            ["tesseract", img_path, "stdout", "-l", "eng", "--psm", "3"],
+                            stdout=subprocess.PIPE,
+                            stderr=subprocess.PIPE,
+                            timeout=20,
+                            check=False,
+                        )
+                        if tess.returncode == 0 and tess.stdout:
+                            txt = tess.stdout.decode("utf-8", errors="ignore").strip()
+                            if txt:
+                                ocr_chunks.append(txt)
+                    except Exception:
+                        continue
+
+            joined_ocr = "\n\n".join(ocr_chunks).strip()
+            if len(joined_ocr) >= 30 and _is_readable_cv_text(joined_ocr):
+                return (joined_ocr[:11000], [])
+
+            # If tesseract wasn't installed or produced sparse text, pass up to 3 PNGs for Vision OCR
+            for img_path in page_files[:3]:
+                try:
+                    with open(img_path, "rb") as img_f:
+                        img_bytes = img_f.read(MAX_OCR_IMAGE_BYTES + 1)
+                    if 0 < len(img_bytes) <= MAX_OCR_IMAGE_BYTES:
+                        page_images_b64.append(base64.b64encode(img_bytes).decode("ascii"))
+                except Exception:
+                    continue
+
+            return (joined_ocr[:11000], page_images_b64)
+    except Exception:
+        return ("", [])
+
+
 def parse_document(payload: dict[str, Any]) -> dict[str, Any]:
     file_name = str(payload.get("fileName", "")).strip()
     mime_type = str(payload.get("mimeType", "")).strip().lower()
@@ -257,10 +336,15 @@ def parse_document(payload: dict[str, Any]) -> dict[str, Any]:
 
     extracted = raw_text
     source_format = "text"
+    ocr_used = False
+    ocr_source = ""
+    ocr_images_base64: list[str] = []
 
-    if raw_text:
-        lower_name = file_name.lower()
-        if lower_name.endswith(".pdf") or "pdf" in mime_type:
+    lower_name = file_name.lower()
+    is_pdf = lower_name.endswith(".pdf") or "pdf" in mime_type
+
+    if raw_text and len(raw_text) >= 30:
+        if is_pdf:
             source_format = "pdf_text"
     elif file_base64:
         try:
@@ -268,7 +352,6 @@ def parse_document(payload: dict[str, Any]) -> dict[str, Any]:
         except Exception:
             raw_bytes = b""
 
-        lower_name = file_name.lower()
         if lower_name.endswith(".docx") or "wordprocessingml" in mime_type:
             source_format = "docx"
             try:
@@ -278,12 +361,22 @@ def parse_document(payload: dict[str, Any]) -> dict[str, Any]:
         elif lower_name.endswith(".txt") or lower_name.endswith(".md") or "text/plain" in mime_type:
             source_format = "txt"
             extracted = raw_bytes.decode("utf-8", errors="ignore")
-        elif lower_name.endswith(".pdf") or "pdf" in mime_type:
+        elif is_pdf:
             source_format = "pdf_needs_multimodal"
             fallback = _extract_pdf_text_stdlib(raw_bytes)
-            extracted = fallback[:10000] if fallback else ""
-            if extracted:
+            if len(fallback) >= 30:
+                extracted = fallback[:10000]
                 source_format = "pdf_text"
+            else:
+                ocr_text, page_images = _ocr_pdf_pages(raw_bytes)
+                if len(ocr_text) >= 30 and _is_readable_cv_text(ocr_text):
+                    extracted = ocr_text[:10000]
+                    source_format = "pdf_ocr"
+                    ocr_used = True
+                    ocr_source = "tesseract"
+                else:
+                    extracted = raw_text if raw_text else ""
+                    ocr_images_base64 = page_images
 
     cleaned = _clean_text(extracted)
     if cleaned and not _is_readable_cv_text(cleaned):
@@ -321,6 +414,9 @@ def parse_document(payload: dict[str, Any]) -> dict[str, Any]:
         "charCount": compressed_chars,
         "originalCharCount": original_chars,
         "compressionSavedPct": saved_pct,
+        "ocrUsed": ocr_used,
+        "ocrSource": ocr_source,
+        "ocrImagesBase64": ocr_images_base64,
         "heuristics": {
             "fullName": guessed_name,
             "email": candidate_email,

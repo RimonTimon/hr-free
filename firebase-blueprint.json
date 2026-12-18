@@ -17,6 +17,8 @@
         "linkedInUrl": { "type": "string", "maxLength": 240 },
         "verificationStatus": { "type": "string", "enum": ["domain_verified", "website_verified", "pending_review"] },
         "onboardingCompleted": { "type": "boolean" },
+        "hrReplyToEmail": { "type": "string", "format": "email", "maxLength": 140 },
+        "emailSignature": { "type": "string", "maxLength": 300 },
         "role": { "type": "string", "enum": ["company", "moderator", "super_admin"] },
         "status": { "type": "string", "enum": ["active", "suspended"] },
         "createdAt": { "type": "string", "format": "date-time" },
@@ -114,6 +116,9 @@
         "interviewId": { "type": "string", "maxLength": 128 },
         "mockScore": { "type": "number" },
         "integrityScore": { "type": "number" },
+        "reviewerNote": { "type": "string", "maxLength": 600 },
+        "manualOverride": { "type": "string", "enum": ["none", "promoted", "rejected"] },
+        "statusToken": { "type": "string", "maxLength": 64 },
         "createdAt": { "type": "string", "format": "date-time" },
         "updatedAt": { "type": "string", "format": "date-time" }
       },
@@ -142,8 +147,10 @@
         "questions": { "type": "array" },
         "answers": { "type": "array" },
         "securityTelemetry": { "type": "object" },
+        "turnTimings": { "type": "array", "description": "Up to 10 answer turn timing entries" },
         "aiReport": { "type": "object" },
         "scheduledAtTs": { "type": "string", "format": "date-time" },
+        "expiresAt": { "type": "string", "format": "date-time" },
         "startedAt": { "type": "string", "format": "date-time" },
         "submittedAt": { "type": "string", "format": "date-time" },
         "createdAt": { "type": "string", "format": "date-time" },
@@ -246,6 +253,32 @@
         "updatedAt": { "type": "string", "format": "date-time" }
       },
       "required": ["version", "aiPool", "updatedAt"]
+    },
+    "ApplicationStatus": {
+      "title": "ApplicationStatus",
+      "description": "Public-safe non-PII candidate pipeline stage receipt keyed by unguessable status token",
+      "type": "object",
+      "properties": {
+        "jobId": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "companyId": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "jobTitle": { "type": "string", "maxLength": 140 },
+        "companyName": { "type": "string", "maxLength": 120 },
+        "stageLabel": { "type": "string", "enum": ["Received", "Under Review", "Mock Interview Scheduled", "Final Stage", "Hiring Closed", "Not Selected"] },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["jobId", "companyId", "jobTitle", "companyName", "stageLabel", "updatedAt"]
+    },
+    "ApplicationLock": {
+      "title": "ApplicationLock",
+      "description": "Server-managed duplicate submission lock keyed by SHA-256 of jobId and lowercase email",
+      "type": "object",
+      "properties": {
+        "jobId": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "emailHash": { "type": "string", "maxLength": 128 },
+        "statusToken": { "type": "string", "maxLength": 64 },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["jobId", "emailHash", "createdAt"]
     }
   },
   "firestore": {
@@ -288,6 +321,14 @@
     "/admin_secrets/{secretId}": {
       "schema": { "$ref": "#/entities/AdminRuntimeSecrets" },
       "description": "Super Admin-only permanent API keys and email configuration"
+    },
+    "/application_statuses/{statusToken}": {
+      "schema": { "$ref": "#/entities/ApplicationStatus" },
+      "description": "Public-safe read-only candidate application status tracker (get-only, no PII)"
+    },
+    "/application_locks/{lockKey}": {
+      "schema": { "$ref": "#/entities/ApplicationLock" },
+      "description": "Server-only duplicate application prevention locks"
     }
   }
 }

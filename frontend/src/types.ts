@@ -17,6 +17,8 @@ export interface UserProfile {
   linkedInUrl?: string;
   verificationStatus?: 'domain_verified' | 'website_verified' | 'pending_review';
   onboardingCompleted?: boolean;
+  hrReplyToEmail?: string;
+  emailSignature?: string;
   role: 'company' | 'moderator' | 'super_admin';
   status: 'active' | 'suspended';
   createdAt: Timestamp;
@@ -101,6 +103,9 @@ export interface CandidateApplication {
   interviewId: string;
   mockScore: number;
   integrityScore: number;
+  reviewerNote?: string;
+  manualOverride?: 'none' | 'promoted' | 'rejected';
+  statusToken?: string;
   createdAt: Timestamp;
   updatedAt: Timestamp;
 }
@@ -154,6 +159,35 @@ export interface InterviewAIReport {
   }>;
 }
 
+export interface TurnTimingEntry {
+  turnIndex: number;
+  questionId: string;
+  elapsedSec: number;
+  wordCount: number;
+  charsCount: number;
+  wpm: number;
+  suspicious: boolean;
+  recordedAtIso: string;
+}
+
+export type ApplicationStatusStage =
+  | 'Received'
+  | 'Under Review'
+  | 'Mock Interview Scheduled'
+  | 'Final Stage'
+  | 'Hiring Closed'
+  | 'Not Selected';
+
+export interface ApplicationStatusRecord {
+  id: string;
+  jobId: string;
+  companyId: string;
+  jobTitle: string;
+  companyName: string;
+  stageLabel: ApplicationStatusStage;
+  updatedAt: Timestamp;
+}
+
 export interface MockInterviewSession {
   id: string;
   jobId: string;
@@ -167,8 +201,10 @@ export interface MockInterviewSession {
   questions: InterviewQuestion[];
   answers: InterviewAnswer[];
   securityTelemetry: SecurityTelemetry;
+  turnTimings?: TurnTimingEntry[];
   aiReport?: InterviewAIReport | null;
   scheduledAtTs?: Timestamp | null;
+  expiresAt?: Timestamp | null;
   startedAt?: Timestamp | null;
   submittedAt?: Timestamp | null;
   createdAt: Timestamp;

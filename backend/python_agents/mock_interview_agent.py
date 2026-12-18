@@ -17,6 +17,7 @@ def _tokens(text: str) -> set[str]:
 def evaluate_security(payload: dict[str, Any]) -> dict[str, Any]:
     telemetry = payload.get("securityTelemetry", {}) or {}
     answers = payload.get("answers", []) or []
+    turn_timings = payload.get("turnTimings", []) or []
 
     tab_switches = max(0, int(telemetry.get("tabSwitches", 0)))
     focus_losses = max(0, int(telemetry.get("focusLosses", 0)))
@@ -50,6 +51,51 @@ def evaluate_security(payload: dict[str, Any]) -> dict[str, Any]:
         penalty += 15
         flags.append(f"Unusually high typing velocity ({chars_per_sec:.1f} chars/sec)")
 
+    fast_turn_bursts = 0
+    superhuman_wpm_turns = 0
+    max_turn_wpm = 0
+
+    if isinstance(turn_timings, list) and len(turn_timings) > 0:
+        for t in turn_timings:
+            if not isinstance(t, dict):
+                continue
+            elapsed_sec = max(0, int(t.get("elapsedSec", 0) or 0))
+            word_count = max(0, int(t.get("wordCount", 0) or 0))
+            chars_count = max(0, int(t.get("charsCount", 0) or 0))
+            wpm = max(0, int(t.get("wpm", 0) or 0))
+            if wpm == 0 and elapsed_sec > 0 and word_count > 0:
+                wpm = int(round(word_count / (elapsed_sec / 60.0)))
+            max_turn_wpm = max(max_turn_wpm, wpm)
+            if elapsed_sec <= 2 and (word_count >= 12 or chars_count >= 60):
+                fast_turn_bursts += 1
+            elif word_count >= 25 and wpm > 220:
+                superhuman_wpm_turns += 1
+    else:
+        for a in answers:
+            if not isinstance(a, dict):
+                continue
+            ans_txt = str(a.get("answerText", "")).strip()
+            sec = max(0, int(a.get("secondsSpent", 0) or 0))
+            words = len(re.findall(r"\S+", ans_txt))
+            if sec <= 2 and (words >= 12 or len(ans_txt) >= 60):
+                fast_turn_bursts += 1
+            elif sec > 0 and words >= 25:
+                wpm = int(round(words / (sec / 60.0)))
+                max_turn_wpm = max(max_turn_wpm, wpm)
+                if wpm > 220:
+                    superhuman_wpm_turns += 1
+
+    if fast_turn_bursts > 0:
+        penalty += min(30, fast_turn_bursts * 14)
+        flags.append(
+            f"Submitted substantial response in <= 2s ({fast_turn_bursts} turn(s)) — possible automated or injected text"
+        )
+    if superhuman_wpm_turns > 0:
+        penalty += min(25, superhuman_wpm_turns * 12)
+        flags.append(
+            f"Superhuman answer velocity ({max_turn_wpm} WPM across {superhuman_wpm_turns} turn(s))"
+        )
+
     integrity_score = max(0, min(100, 100 - penalty))
     if integrity_score >= 85:
         risk_level = "Low Risk"
@@ -71,6 +117,8 @@ def evaluate_security(payload: dict[str, Any]) -> dict[str, Any]:
             "pageReloads": page_reloads,
             "totalDurationSec": total_duration_sec,
             "charsPerSecond": round(chars_per_sec, 2),
+            "fastTurnBursts": fast_turn_bursts,
+            "maxTurnWpm": max_turn_wpm,
         },
     }
 

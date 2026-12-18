@@ -16,6 +16,8 @@
 6. **Mock Interview Exam Integrity**: Candidates with a valid token ID can submit answers ONLY while `status` is `pending` or `in_progress` AND the parent job is NOT `purged`, modifying ONLY `answers`, `securityTelemetry`, `status`, `startedAt`, `submittedAt`, `updatedAt`. Once `submitted` or `evaluated`, candidate writes are permanently blocked.
 7. **Final Interview Audit Trail**: `/email_dispatches/{dispatchId}` cannot be updated after creation, and creation requires owning the parent job while its status (after batch commit) is in `["mock_interview", "final_interview", "completed"]`.
 8. **Super Admin Exclusive Controls**: `/system_settings/{settingId}` writes and `/admins/{userId}` writes are strictly restricted to verified Super Admins.
+9. **Candidate Status Tracker & Duplicate Guard Isolation**: `/application_statuses/{statusToken}` permits `get` only on 24–64 char unguessable tokens, strictly blocks `list`, and stores zero PII (`jobTitle`, `companyName`, `stageLabel`, `updatedAt`). `/application_locks/{lockKey}` denies all client reads/writes (`allow read, write: if false`).
+10. **Interview Expiration Window & Recruiter-Only Overrides**: Candidates cannot transition an interview whose `expiresAt` has passed (`request.time <= existing().expiresAt`) or extend `expiresAt`. Only the owning company or admin may edit `reviewerNote` and `manualOverride`.
 
 ## 2. Adversarial Attack Payloads (All Must Fail with PERMISSION_DENIED)
 1. **Self-Admin Escalation**: `POST /users/{uid}` with `{ role: "super_admin" }`
@@ -34,3 +36,7 @@
 14. **Mock Interview Creation While CV Portal Still Open**: Company creating `/interviews/{id}` while parent job remains `status: "published"` (violates `getAfter(job).status == "mock_interview"`)
 15. **Job Spec Tampering During Screening/Interviews**: Non-admin company editing `requiredSkills` or `title` after job moved to `screening` or `mock_interview`
 16. **Out-of-Order Final Interview Dispatch**: Company creating `/email_dispatches/{id}` for a `draft` or `published` job before mock interviews
+17. **Candidate Listing Application Statuses**: Anonymous user attempts `LIST /application_statuses`
+18. **Client Access to Duplicate Application Locks**: Client attempts `GET` or `CREATE` on `/application_locks/{lockKey}`
+19. **Starting Expired Mock Interview**: Candidate updates `/interviews/{id}` to `in_progress` when `request.time > expiresAt`
+20. **Candidate Injecting Recruiter Override on CV Drop**: Anonymous candidate submits `{ manualOverride: "promoted", reviewerNote: "Hire immediately" }`

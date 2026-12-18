@@ -2,6 +2,11 @@ import fs from 'fs';
 import path from 'path';
 import type { AIRouterPersistentSnapshot, AIProvider, RotationScope, RotationStrategy } from './geminiRotator.ts';
 import type { EmailRuntimeConfigStored } from './emailConfig.ts';
+import {
+  getServiceAccountAccessToken,
+  isServiceAccountConfigured,
+  recordHydrationState,
+} from './firebaseServiceAccount.ts';
 
 export interface AdminSecretsDocument {
   version: number;
@@ -343,5 +348,79 @@ export async function saveAdminSecretsToFirestore(
       rulesUpdateRequired: false,
     };
     return getFirestoreSyncStatus();
+  }
+}
+
+export async function hydrateAdminSecretsOnBoot(
+  aiRouter: {
+    hasAdminKeysLoaded: () => boolean;
+    importPersistentSnapshot: (snap: AIRouterPersistentSnapshot) => boolean;
+  },
+  emailMgr: {
+    hasAdminConfig: () => boolean;
+    importPersistentSnapshot: (cfg: EmailRuntimeConfigStored) => boolean;
+  }
+): Promise<{ hydrated: boolean; source: 'service_account' | 'skipped'; error?: string }> {
+  if (!isServiceAccountConfigured()) {
+    recordHydrationState({
+      hydratedFromFirestore: false,
+      lastHydrationError: null,
+    });
+    return { hydrated: false, source: 'skipped' };
+  }
+
+  try {
+    const token = await getServiceAccountAccessToken();
+    if (!token) {
+      recordHydrationState({
+        hydratedFromFirestore: false,
+        lastHydrationError: 'Service account access token unavailable.',
+      });
+      return { hydrated: false, source: 'skipped', error: 'Service account token unavailable' };
+    }
+
+    const loaded = await loadAdminSecretsFromFirestore(token);
+    if (!loaded.ok) {
+      const errMsg = loaded.error || 'Unable to load admin_secrets/runtime on boot';
+      recordHydrationState({
+        hydratedFromFirestore: false,
+        lastHydrationError: errMsg,
+      });
+      return { hydrated: false, source: 'service_account', error: errMsg };
+    }
+
+    if (loaded.found && loaded.data) {
+      let applied = false;
+      if (!aiRouter.hasAdminKeysLoaded() && (loaded.data.aiPool.customKeys?.length || 0) > 0) {
+        if (aiRouter.importPersistentSnapshot(loaded.data.aiPool)) {
+          applied = true;
+        }
+      }
+      if (!emailMgr.hasAdminConfig() && loaded.data.emailConfig) {
+        if (emailMgr.importPersistentSnapshot(loaded.data.emailConfig)) {
+          applied = true;
+        }
+      }
+      recordHydrationState({
+        hydratedFromFirestore: true,
+        hydratedAt: new Date().toISOString(),
+        lastHydrationError: null,
+      });
+      return { hydrated: applied, source: 'service_account' };
+    }
+
+    recordHydrationState({
+      hydratedFromFirestore: true,
+      hydratedAt: new Date().toISOString(),
+      lastHydrationError: null,
+    });
+    return { hydrated: false, source: 'service_account' };
+  } catch (err) {
+    const errMsg = err instanceof Error ? err.message : 'Boot hydration failed';
+    recordHydrationState({
+      hydratedFromFirestore: false,
+      lastHydrationError: errMsg.slice(0, 180),
+    });
+    return { hydrated: false, source: 'service_account', error: errMsg };
   }
 }

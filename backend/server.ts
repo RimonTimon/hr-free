@@ -1,4 +1,5 @@
 import 'dotenv/config';
+import crypto from 'crypto';
 import dns from 'dns';
 import express from 'express';
 import fs from 'fs';
@@ -31,10 +32,22 @@ import {
 import { emailConfigManager, type EmailProviderChoice } from './emailConfig.ts';
 import {
   getFirestoreSyncStatus,
+  hydrateAdminSecretsOnBoot,
   loadAdminSecretsFromFirestore,
   saveAdminSecretsToFirestore,
   type FirestoreSyncStatus,
 } from './firestoreSecretsSync.ts';
+import {
+  deleteServiceAccountDocs,
+  getServiceAccountDoc,
+  getServiceAccountStatus,
+  isServiceAccountConfigured,
+  listServiceAccountSubcollection,
+  patchServiceAccountDoc,
+  queryServiceAccountCollection,
+  recordCronPurgeState,
+  setServiceAccountDoc,
+} from './firebaseServiceAccount.ts';
 
 function resolveListenPort(): number {
   const argv = process.argv.slice(2);
@@ -422,23 +435,36 @@ async function verifyCompanyOwnsJob(
   }
 }
 
-const activeInterviewCache = new Map<string, { valid: boolean; expiresAt: number }>();
+interface ActiveInterviewCheck {
+  valid: boolean;
+  expired: boolean;
+  expiresAtMs?: number;
+}
 
-async function verifyActiveTokenInterview(interviewId: string): Promise<boolean> {
-  if (!/^[a-zA-Z0-9_-]{8,128}$/.test(interviewId)) return false;
+const activeInterviewCache = new Map<string, ActiveInterviewCheck & { cachedUntil: number }>();
+
+async function verifyActiveTokenInterview(interviewId: string): Promise<ActiveInterviewCheck> {
+  if (!/^[a-zA-Z0-9_-]{8,128}$/.test(interviewId)) {
+    return { valid: false, expired: false };
+  }
   const now = Date.now();
   const cached = activeInterviewCache.get(interviewId);
-  if (cached && now < cached.expiresAt) {
-    return cached.valid;
+  if (cached && now < cached.cachedUntil) {
+    const expiredNow = Boolean(cached.expiresAtMs && now > cached.expiresAtMs);
+    return {
+      valid: cached.valid && !expiredNow,
+      expired: cached.expired || expiredNow,
+      expiresAtMs: cached.expiresAtMs,
+    };
   }
   if (activeInterviewCache.size > 500) {
     for (const [k, v] of activeInterviewCache.entries()) {
-      if (now >= v.expiresAt) activeInterviewCache.delete(k);
+      if (now >= v.cachedUntil) activeInterviewCache.delete(k);
     }
   }
 
   const fb = getFirebaseConfigMeta();
-  if (!fb) return false;
+  if (!fb) return { valid: false, expired: false };
 
   try {
     const controller = new AbortController();
@@ -446,18 +472,39 @@ async function verifyActiveTokenInterview(interviewId: string): Promise<boolean>
     const url = `https://firestore.googleapis.com/v1/projects/${fb.projectId}/databases/${fb.databaseId}/documents/interviews/${encodeURIComponent(interviewId)}`;
     const resp = await fetch(url, { signal: controller.signal }).finally(() => clearTimeout(timer));
     if (!resp.ok) {
-      activeInterviewCache.set(interviewId, { valid: false, expiresAt: now + 15_000 });
-      return false;
+      activeInterviewCache.set(interviewId, {
+        valid: false,
+        expired: false,
+        cachedUntil: now + 15_000,
+      });
+      return { valid: false, expired: false };
     }
-    const docData = (await resp.json()) as { fields?: Record<string, { stringValue?: string }> };
+    const docData = (await resp.json()) as {
+      fields?: Record<string, { stringValue?: string; timestampValue?: string }>;
+    };
     const fields = docData.fields;
     const accessMode = fields?.accessMode?.stringValue;
     const status = fields?.status?.stringValue;
-    const valid = accessMode === 'token_link' && (status === 'pending' || status === 'in_progress');
-    activeInterviewCache.set(interviewId, { valid, expiresAt: now + (valid ? 120_000 : 15_000) });
-    return valid;
+    const expiresIso = fields?.expiresAt?.timestampValue || '';
+    const expiresAtMs = expiresIso ? Date.parse(expiresIso) : undefined;
+    const isExpired = Boolean(expiresAtMs && !Number.isNaN(expiresAtMs) && now > expiresAtMs);
+    const valid =
+      !isExpired &&
+      accessMode === 'token_link' &&
+      (status === 'pending' || status === 'in_progress');
+    activeInterviewCache.set(interviewId, {
+      valid,
+      expired: isExpired,
+      expiresAtMs: expiresAtMs && !Number.isNaN(expiresAtMs) ? expiresAtMs : undefined,
+      cachedUntil: now + (valid ? 60_000 : 15_000),
+    });
+    return {
+      valid,
+      expired: isExpired,
+      expiresAtMs: expiresAtMs && !Number.isNaN(expiresAtMs) ? expiresAtMs : undefined,
+    };
   } catch {
-    return false;
+    return { valid: false, expired: false };
   }
 }
 
@@ -551,12 +598,50 @@ function parseGeminiJson<T>(rawText: string | undefined, fallback: T): T {
   }
 }
 
+async function verifyTurnstileToken(
+  token: unknown,
+  clientIp: string
+): Promise<{ ok: boolean; status?: number; error?: string }> {
+  const turnstileSecret = (process.env.TURNSTILE_SECRET_KEY || '').trim();
+  if (!turnstileSecret) return { ok: true };
+
+  const cleanToken = typeof token === 'string' ? token.trim() : '';
+  if (!cleanToken) {
+    return { ok: false, status: 400, error: 'Please complete the Cloudflare security check first.' };
+  }
+
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), 5000);
+  try {
+    const verifyBody = new URLSearchParams({
+      secret: turnstileSecret,
+      response: cleanToken,
+      remoteip: clientIp === 'unknown' ? '' : clientIp,
+    });
+    const tsRes = await fetch('https://challenges.cloudflare.com/turnstile/v0/siteverify', {
+      method: 'POST',
+      body: verifyBody,
+      signal: controller.signal,
+    });
+    const tsJson = (await tsRes.json().catch(() => ({}))) as { success?: boolean };
+    if (!tsJson.success) {
+      return { ok: false, status: 403, error: 'Cloudflare security verification failed. Please retry.' };
+    }
+    return { ok: true };
+  } catch {
+    return { ok: false, status: 503, error: 'Security verification service timed out. Please retry.' };
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
 // ---------------------------------------------------------------------------
 // 0. Health Probe & Global Company Onboarding Verification (Cloudflare / Cloud Run Ready)
 // ---------------------------------------------------------------------------
 app.get('/api/health', (_req, res) => {
   const aiStatus = geminiRotator.getPublicStatus();
   const emailStatus = emailConfigManager.getPublicStatus();
+  const saStatus = getServiceAccountStatus();
   res.json({
     ok: true,
     service: 'hireme',
@@ -564,6 +649,8 @@ app.get('/api/health', (_req, res) => {
     uptimeSec: Math.round(process.uptime()),
     aiConfigured: aiStatus.activeSlots > 0,
     smtpConfigured: emailStatus.configured,
+    turnstileEnabled: Boolean((process.env.TURNSTILE_SECRET_KEY || '').trim()),
+    serviceAccount: saStatus,
   });
 });
 
@@ -677,28 +764,10 @@ app.post('/api/onboarding/verify-company', requireFirebaseAuth, async (req, res)
       return;
     }
 
-    // Optional Cloudflare Turnstile verification when deployed behind Cloudflare
-    const turnstileSecret = (process.env.TURNSTILE_SECRET_KEY || '').trim();
-    if (turnstileSecret) {
-      const turnstileToken = typeof body.turnstileToken === 'string' ? body.turnstileToken.trim() : '';
-      if (!turnstileToken) {
-        res.status(400).json({ error: 'Please complete the Cloudflare security check first.' });
-        return;
-      }
-      const verifyBody = new URLSearchParams({
-        secret: turnstileSecret,
-        response: turnstileToken,
-        remoteip: clientIp === 'unknown' ? '' : clientIp,
-      });
-      const tsRes = await fetch('https://challenges.cloudflare.com/turnstile/v0/siteverify', {
-        method: 'POST',
-        body: verifyBody,
-      });
-      const tsJson = (await tsRes.json().catch(() => ({}))) as { success?: boolean };
-      if (!tsJson.success) {
-        res.status(403).json({ error: 'Cloudflare security verification failed. Please retry.' });
-        return;
-      }
+    const tsCheck = await verifyTurnstileToken(body.turnstileToken, clientIp);
+    if (!tsCheck.ok) {
+      res.status(tsCheck.status || 403).json({ error: tsCheck.error || 'Security verification failed.' });
+      return;
     }
 
     const rawContactEmail = String(body.contactEmail || '').trim().toLowerCase();
@@ -903,8 +972,194 @@ app.post('/api/agents/generate-job', requireActiveCompanyAuth, async (req, res) 
 });
 
 // ---------------------------------------------------------------------------
-// 2. Public CV Upload & AI Structured Data Extraction (Per-Job Endpoint)
+// 2. Public CV Upload, OCR Fallback, Duplicate Lock & Status Token Preparation
 // ---------------------------------------------------------------------------
+interface InMemoryAppLockEntry {
+  lockKey: string;
+  jobId: string;
+  normalizedEmail: string;
+  statusToken: string;
+  createdAtMs: number;
+}
+
+const inMemoryAppLocks = new Map<string, InMemoryAppLockEntry>();
+
+function pruneInMemoryAppLocks(now = Date.now()): void {
+  if (inMemoryAppLocks.size <= 1500) return;
+  for (const [k, v] of inMemoryAppLocks.entries()) {
+    if (now - v.createdAtMs > 24 * 60 * 60_000) {
+      inMemoryAppLocks.delete(k);
+    }
+  }
+}
+
+function buildApplicationLockKey(jobId: string, normalizedEmail: string): string {
+  return crypto.createHash('sha256').update(`${jobId}:${normalizedEmail}`).digest('hex');
+}
+
+app.post('/api/jobs/:jobId/prepare-application', async (req, res) => {
+  try {
+    const jobId = String(req.params.jobId || '').trim();
+    if (!/^[a-zA-Z0-9_-]{4,128}$/.test(jobId)) {
+      res.status(400).json({ error: 'A valid job ID is required.' });
+      return;
+    }
+
+    const isLiveJob = await verifyPublishedJob(jobId);
+    if (!isLiveJob) {
+      res.status(403).json({
+        error: 'CV intake is closed for this job post. New applications are no longer accepted.',
+      });
+      return;
+    }
+
+    const clientIp = getClientIp(req);
+    if (!checkPublicRateLimit(`prep:${clientIp}`, 25, 15 * 60_000)) {
+      res.status(429).json({ error: 'Too many application attempts. Please wait a few minutes and try again.' });
+      return;
+    }
+
+    const body = req.body || {};
+    const tsCheck = await verifyTurnstileToken(body.turnstileToken, clientIp);
+    if (!tsCheck.ok) {
+      res.status(tsCheck.status || 403).json({ error: tsCheck.error || 'Cloudflare verification failed.' });
+      return;
+    }
+
+    const rawEmail = sanitizeEmailHeaderValue(body.email || '', 140);
+    if (!isStrictSingleEmail(rawEmail)) {
+      res.status(400).json({ error: 'Please enter a valid email address.' });
+      return;
+    }
+    const normalizedEmail = rawEmail.toLowerCase();
+    const lockKey = buildApplicationLockKey(jobId, normalizedEmail);
+
+    pruneInMemoryAppLocks();
+    if (inMemoryAppLocks.has(lockKey)) {
+      res.status(409).json({
+        error: 'An application with this email has already been submitted for this role.',
+      });
+      return;
+    }
+
+    if (isServiceAccountConfigured()) {
+      try {
+        const existingLock = await getServiceAccountDoc(`application_locks/${lockKey}`);
+        if (existingLock?.found) {
+          res.status(409).json({
+            error: 'An application with this email has already been submitted for this role.',
+          });
+          return;
+        }
+      } catch (err) {
+        console.warn('[prepare-application] Service account lock lookup failed:', sanitizeServerError(err, 'lock_check'));
+      }
+    }
+
+    const statusToken = `st_${crypto.randomBytes(16).toString('hex')}`;
+    const applicationId = String(body.applicationId || '').trim().slice(0, 128);
+    let serverPersistedStatus = false;
+
+    if (isServiceAccountConfigured()) {
+      try {
+        const jobDoc = await getServiceAccountDoc(`jobs/${jobId}`);
+        const jobData = jobDoc?.data || {};
+        const companyId = String(jobData.companyId || '').trim();
+        const jobTitle = String(jobData.title || 'Open Position').slice(0, 140);
+        const companyName = String(jobData.companyName || 'Company').slice(0, 120);
+
+        await setServiceAccountDoc(
+          `application_locks/${lockKey}`,
+          {
+            jobId,
+            emailHash: lockKey,
+            ...(applicationId ? { applicationId } : {}),
+            statusToken,
+          },
+          ['createdAt']
+        );
+
+        if (companyId) {
+          await setServiceAccountDoc(
+            `application_statuses/${statusToken}`,
+            {
+              jobId,
+              companyId,
+              jobTitle,
+              companyName,
+              stageLabel: 'Received',
+            },
+            ['updatedAt']
+          );
+          serverPersistedStatus = true;
+        }
+      } catch (err) {
+        console.warn(
+          '[prepare-application] Service account write skipped:',
+          sanitizeServerError(err, 'sa_write_skipped')
+        );
+      }
+    }
+
+    inMemoryAppLocks.set(lockKey, {
+      lockKey,
+      jobId,
+      normalizedEmail,
+      statusToken,
+      createdAtMs: Date.now(),
+    });
+
+    res.json({
+      ok: true,
+      statusToken,
+      lockKey,
+      serverPersistedStatus,
+    });
+  } catch (err) {
+    res.status(500).json({ error: sanitizeServerError(err, 'Failed to prepare application') });
+  }
+});
+
+app.post('/api/jobs/:jobId/rollback-prepare', async (req, res) => {
+  try {
+    const jobId = String(req.params.jobId || '').trim();
+    const body = req.body || {};
+    const lockKey = String(body.lockKey || '').trim();
+    const statusToken = String(body.statusToken || '').trim();
+    if (!/^[a-f0-9]{64}$/i.test(lockKey) || !/^st_[a-f0-9]{24,60}$/i.test(statusToken)) {
+      res.status(400).json({ error: 'Invalid lock rollback token.' });
+      return;
+    }
+
+    const memEntry = inMemoryAppLocks.get(lockKey);
+    if (memEntry && memEntry.jobId === jobId && memEntry.statusToken === statusToken) {
+      inMemoryAppLocks.delete(lockKey);
+    }
+
+    if (isServiceAccountConfigured()) {
+      try {
+        const lockDoc = await getServiceAccountDoc(`application_locks/${lockKey}`);
+        if (
+          lockDoc?.found &&
+          lockDoc.data.jobId === jobId &&
+          lockDoc.data.statusToken === statusToken
+        ) {
+          await deleteServiceAccountDocs([
+            `application_locks/${lockKey}`,
+            `application_statuses/${statusToken}`,
+          ]);
+        }
+      } catch {
+        // Best-effort cleanup
+      }
+    }
+
+    res.json({ ok: true });
+  } catch (err) {
+    res.status(500).json({ error: sanitizeServerError(err, 'Rollback failed') });
+  }
+});
+
 async function handleExtractCvRequest(
   req: express.Request,
   res: express.Response,
@@ -927,6 +1182,12 @@ async function handleExtractCvRequest(
     const clientIp = getClientIp(req);
     if (!checkPublicRateLimit(`extract:${clientIp}`, 25, 15 * 60_000)) {
       res.status(429).json({ error: 'Too many CV uploads. Please wait a few minutes and try again.' });
+      return;
+    }
+
+    const tsCheck = await verifyTurnstileToken(req.body?.turnstileToken, clientIp);
+    if (!tsCheck.ok) {
+      res.status(tsCheck.status || 403).json({ error: tsCheck.error || 'Cloudflare verification failed.' });
       return;
     }
 
@@ -954,13 +1215,16 @@ async function handleExtractCvRequest(
     // For PDFs, decode cleanly using PDF.js (unpdf) before compression & contact heuristics
     const nodePdfText = isPdf && file ? await extractPdfTextWithUnpdf(file.buffer) : '';
 
-    // Step 1: Python Document Parser handles DOCX/TXT parsing, compression & contact heuristics
-    const parsedDoc = await runPythonAgent<{
+    // Step 1: Python Document Parser handles DOCX/TXT/scanned PDF OCR (pdftoppm+tesseract), compression & contact heuristics
+    let parsedDoc = await runPythonAgent<{
       sourceFormat: string;
       cleanedText: string;
       charCount?: number;
       originalCharCount?: number;
       compressionSavedPct?: number;
+      ocrUsed?: boolean;
+      ocrSource?: string;
+      ocrImagesBase64?: string[];
       heuristics: {
         fullName: string;
         email: string;
@@ -968,34 +1232,45 @@ async function handleExtractCvRequest(
         yearsExperience: number;
         skills: string[];
       };
-    }>('parse_document', {
-      fileName,
-      mimeType,
-      rawText: rawTextInput || nodePdfText,
-      fileBase64,
-    });
+    }>(
+      'parse_document',
+      {
+        fileName,
+        mimeType,
+        rawText: rawTextInput || nodePdfText,
+        fileBase64,
+      },
+      35_000
+    );
 
-    const usableCvText = isReadableCvText(parsedDoc.cleanedText) ? parsedDoc.cleanedText : '';
-    const useGeminiPdfMultimodal =
+    let usableCvText = isReadableCvText(parsedDoc.cleanedText) ? parsedDoc.cleanedText : '';
+    let ocrUsed = Boolean(parsedDoc.ocrUsed);
+    let ocrSource = String(parsedDoc.ocrSource || '');
+    let visionSlotId = '';
+
+    // Step 1b: If scanned PDF has rendered PNG pages and Tesseract yielded < 30 chars, try OpenRouter Vision OCR
+    if (
       isPdf &&
-      usableCvText.length < 120 &&
-      geminiRotator.hasConfiguredKeysFor('gemini');
+      usableCvText.length < 30 &&
+      Array.isArray(parsedDoc.ocrImagesBase64) &&
+      parsedDoc.ocrImagesBase64.length > 0
+    ) {
+      const visionOcr = await geminiRotator.extractTextFromImagesViaOpenRouter(parsedDoc.ocrImagesBase64);
+      if (visionOcr && isReadableCvText(visionOcr.text)) {
+        ocrUsed = true;
+        ocrSource = 'openrouter_vision';
+        visionSlotId = visionOcr.usedSlotId;
+        parsedDoc = await runPythonAgent<typeof parsedDoc>('parse_document', {
+          fileName,
+          mimeType: 'text/plain',
+          rawText: visionOcr.text,
+          fileBase64: '',
+        });
+        usableCvText = isReadableCvText(parsedDoc.cleanedText) ? parsedDoc.cleanedText : '';
+      }
+    }
 
-    const contents = useGeminiPdfMultimodal
-      ? {
-          parts: [
-            {
-              inlineData: {
-                mimeType: 'application/pdf',
-                data: fileBase64,
-              },
-            },
-            {
-              text: 'Extract this candidate CV into structured JSON with keys: fullName, email, phone, yearsExperience (integer), education (concise degree/institution), skills (array of max 15 skills), summary (2-3 sentence career overview), and fullExtractedText (compressed high-signal career digest up to 2400 characters keeping skills, experience, projects, and education without boilerplate). Use empty string "" for unknown fields.',
-            },
-          ],
-        }
-      : `Extract this candidate CV into valid JSON with keys: fullName (string), email (string), phone (string), yearsExperience (integer, 0 if unknown), education (string), skills (string array, max 15), summary (2-3 sentence overview), fullExtractedText (compressed digest up to 2400 chars). Use "" for unknown text fields.\n\nCV TEXT:\n${usableCvText}`;
+    const contents = `Extract this candidate CV into valid JSON with keys: fullName (string), email (string), phone (string), yearsExperience (integer, 0 if unknown), education (string), skills (string array, max 15), summary (2-3 sentence overview), fullExtractedText (compressed digest up to 2400 chars). Use "" for unknown text fields.\n\nCV TEXT:\n${usableCvText}`;
 
     let aiData: {
       fullName?: string;
@@ -1007,16 +1282,15 @@ async function handleExtractCvRequest(
       summary?: string;
       fullExtractedText?: string;
     } = {};
-    let usedSlotId = 'python-fallback';
+    let usedSlotId = visionSlotId || 'python-fallback';
     let fallbackUsed = false;
     let fallbackReason = '';
 
     try {
-      if (isPdf && !useGeminiPdfMultimodal && usableCvText.length < 30) {
-        throw new Error('Scanned PDF requires Gemini OCR or pasted CV text.');
+      if (isPdf && usableCvText.length < 30) {
+        throw new Error('Scanned PDF requires OCR or pasted CV text.');
       }
       const geminiResult = await geminiRotator.generateForAgent('cv_extract', {
-        ...(useGeminiPdfMultimodal ? { forceProvider: 'gemini' as AIProvider } : {}),
         contents,
         config: {
           responseMimeType: 'application/json',
@@ -1044,7 +1318,7 @@ async function handleExtractCvRequest(
         return;
       }
       fallbackUsed = true;
-      fallbackReason = isPdf && usableCvText.length < 30 ? 'pdf_requires_gemini' : 'ai_unavailable';
+      fallbackReason = isPdf && usableCvText.length < 30 ? 'pdf_requires_ocr' : 'ai_unavailable';
       const msg = geminiErr instanceof Error ? geminiErr.message : String(geminiErr);
       console.warn('[extract-cv] AI unavailable, falling back to Python heuristics:', msg);
     }
@@ -1111,9 +1385,11 @@ async function handleExtractCvRequest(
       cvFileName: fileName.slice(0, 120),
       meta: {
         jobId: targetJobId || undefined,
-        sourceFormat: parsedDoc.sourceFormat,
+        sourceFormat: ocrUsed ? 'pdf_ocr' : parsedDoc.sourceFormat,
         rotatedSlot: usedSlotId,
         fallbackUsed,
+        ocrUsed,
+        ...(ocrSource ? { ocrSource } : {}),
         compressedCharCount: finalText.length,
         compressionSavedPct,
         ...(fallbackReason ? { fallbackReason } : {}),
@@ -1428,8 +1704,166 @@ Mix practical technical/role-specific questions, real-world scenario problem-sol
 });
 
 // ---------------------------------------------------------------------------
-// 4b. Dynamic Conversational Follow-Up Question (Per-Interview Endpoint + Fallback)
+// 4b. Server-Side Interview Turn Timing + Conversational Follow-Up Question
 // ---------------------------------------------------------------------------
+interface ServerTurnTimingEntry {
+  turnIndex: number;
+  questionId: string;
+  elapsedSec: number;
+  wordCount: number;
+  charsCount: number;
+  wpm: number;
+  suspicious: boolean;
+  recordedAtIso: string;
+}
+
+const serverTurnState = new Map<
+  string,
+  { lastPromptAtMs: number; updatedAtMs: number; turnTimings: ServerTurnTimingEntry[] }
+>();
+
+function pruneServerTurnState(now = Date.now()): void {
+  if (serverTurnState.size <= 500) return;
+  for (const [k, v] of serverTurnState.entries()) {
+    if (now - v.updatedAtMs > 4 * 60 * 60_000) {
+      serverTurnState.delete(k);
+    }
+  }
+}
+
+function recordServerTurnAnswer(
+  interviewId: string,
+  params: {
+    questionId?: string;
+    turnIndex?: number;
+    answerText?: string;
+    clientElapsedSec?: number;
+  }
+): { entry: ServerTurnTimingEntry; allTimings: ServerTurnTimingEntry[] } {
+  const now = Date.now();
+  pruneServerTurnState(now);
+  const existing = serverTurnState.get(interviewId) || {
+    lastPromptAtMs: now,
+    updatedAtMs: now,
+    turnTimings: [],
+  };
+
+  const rawAnswer = String(params.answerText || '').trim();
+  const wordCount = rawAnswer ? rawAnswer.split(/\s+/).filter(Boolean).length : 0;
+  const charsCount = rawAnswer.length;
+
+  const serverElapsed = existing.lastPromptAtMs
+    ? Math.max(0, Math.round((now - existing.lastPromptAtMs) / 1000))
+    : Math.max(0, Math.round(Number(params.clientElapsedSec || 0)));
+  const elapsedSec =
+    existing.lastPromptAtMs > 0
+      ? serverElapsed
+      : Math.max(0, Math.round(Number(params.clientElapsedSec || 0)));
+  const wpm = elapsedSec > 0 && wordCount > 0 ? Math.round(wordCount / (elapsedSec / 60)) : 0;
+  const suspicious =
+    (elapsedSec <= 2 && (wordCount >= 12 || charsCount >= 60)) ||
+    (wpm > 220 && wordCount >= 25);
+
+  const turnIndex = Math.max(1, Math.min(10, Number(params.turnIndex) || existing.turnTimings.length + 1));
+  const questionId = String(params.questionId || `q-${turnIndex}`).slice(0, 64);
+
+  const entry: ServerTurnTimingEntry = {
+    turnIndex,
+    questionId,
+    elapsedSec,
+    wordCount,
+    charsCount,
+    wpm,
+    suspicious,
+    recordedAtIso: new Date(now).toISOString(),
+  };
+
+  const filtered = existing.turnTimings.filter((t) => t.turnIndex !== turnIndex && t.questionId !== questionId);
+  const nextTimings = [...filtered, entry].slice(0, 10);
+
+  serverTurnState.set(interviewId, {
+    lastPromptAtMs: now,
+    updatedAtMs: now,
+    turnTimings: nextTimings,
+  });
+
+  return { entry, allTimings: nextTimings };
+}
+
+function markServerTurnPromptStart(interviewId: string): void {
+  const now = Date.now();
+  const existing = serverTurnState.get(interviewId) || {
+    lastPromptAtMs: now,
+    updatedAtMs: now,
+    turnTimings: [],
+  };
+  existing.lastPromptAtMs = now;
+  existing.updatedAtMs = now;
+  serverTurnState.set(interviewId, existing);
+}
+
+app.post('/api/interviews/:interviewId/record-turn', async (req, res) => {
+  try {
+    const cleanInterviewId = String(req.params.interviewId || '').trim();
+    if (!/^[a-zA-Z0-9_-]{8,128}$/.test(cleanInterviewId)) {
+      res.status(400).json({ error: 'A valid interview session ID is required.' });
+      return;
+    }
+
+    const clientIp = getClientIp(req);
+    if (!checkPublicRateLimit(`turn:${clientIp}`, 120, 15 * 60_000)) {
+      res.status(429).json({ error: 'Too many interview turn updates.' });
+      return;
+    }
+
+    const sessionCheck = await verifyActiveTokenInterview(cleanInterviewId);
+    if (sessionCheck.expired) {
+      res.status(410).json({ error: 'This mock interview link has expired.', expired: true });
+      return;
+    }
+    if (!sessionCheck.valid) {
+      res.status(403).json({ error: 'Active mock interview session not found or already submitted.' });
+      return;
+    }
+
+    const body = req.body || {};
+    const phase = body.phase === 'start' ? 'start' : 'answer';
+    if (phase === 'start') {
+      markServerTurnPromptStart(cleanInterviewId);
+      const st = serverTurnState.get(cleanInterviewId);
+      res.json({ ok: true, expired: false, turnTimings: st?.turnTimings || [] });
+      return;
+    }
+
+    const { entry, allTimings } = recordServerTurnAnswer(cleanInterviewId, {
+      questionId: typeof body.questionId === 'string' ? body.questionId : undefined,
+      turnIndex: typeof body.turnIndex === 'number' ? body.turnIndex : Number(body.turnIndex) || undefined,
+      answerText: typeof body.answerText === 'string' ? body.answerText : '',
+      clientElapsedSec:
+        typeof body.clientElapsedSec === 'number'
+          ? body.clientElapsedSec
+          : Number(body.clientElapsedSec) || 0,
+    });
+
+    if (isServiceAccountConfigured()) {
+      void patchServiceAccountDoc(
+        `interviews/${cleanInterviewId}`,
+        { turnTimings: allTimings },
+        ['updatedAt']
+      ).catch(() => undefined);
+    }
+
+    res.json({
+      ok: true,
+      expired: false,
+      turnTiming: entry,
+      turnTimings: allTimings,
+    });
+  } catch (err) {
+    res.status(500).json({ error: sanitizeServerError(err, 'Failed to record interview turn') });
+  }
+});
+
 async function handleFollowupQuestionRequest(
   req: express.Request,
   res: express.Response,
@@ -1448,7 +1882,9 @@ async function handleFollowupQuestionRequest(
       requiredSkills = [],
       responsibilities = [],
       previousQuestion = '',
+      questionId = '',
       candidateAnswer = '',
+      clientElapsedSec = 0,
       nextPlannedQuestion = null,
       turnIndex = 1,
       language = 'en',
@@ -1460,8 +1896,12 @@ async function handleFollowupQuestionRequest(
       return;
     }
 
-    const sessionValid = await verifyActiveTokenInterview(cleanInterviewId);
-    if (!sessionValid) {
+    const sessionCheck = await verifyActiveTokenInterview(cleanInterviewId);
+    if (sessionCheck.expired) {
+      res.status(410).json({ error: 'This mock interview link has expired.', expired: true });
+      return;
+    }
+    if (!sessionCheck.valid) {
       res.status(403).json({ error: 'Active mock interview session not found or already submitted.' });
       return;
     }
@@ -1470,6 +1910,13 @@ async function handleFollowupQuestionRequest(
       res.status(400).json({ error: 'Candidate answer is required to continue the interview.' });
       return;
     }
+
+    const { entry: recordedTurnTiming, allTimings } = recordServerTurnAnswer(cleanInterviewId, {
+      questionId: String(questionId || ''),
+      turnIndex: Number(turnIndex) || 1,
+      answerText: String(candidateAnswer || ''),
+      clientElapsedSec: Number(clientElapsedSec) || 0,
+    });
 
     let result: {
       isFollowUp?: boolean;
@@ -1547,12 +1994,23 @@ Decide the next interviewer message:
       });
     }
 
+    markServerTurnPromptStart(cleanInterviewId);
+    if (isServiceAccountConfigured()) {
+      void patchServiceAccountDoc(
+        `interviews/${cleanInterviewId}`,
+        { turnTimings: allTimings },
+        ['updatedAt']
+      ).catch(() => undefined);
+    }
+
     res.json({
       isFollowUp: Boolean(result.isFollowUp),
       category: String(result.category || (result.isFollowUp ? 'Follow-up' : 'Role Assessment')).slice(0, 40),
       question: String(result.question || '').slice(0, 600),
       rubric: String(result.rubric || '').slice(0, 400),
       timeLimitSec: Math.max(90, Math.min(300, Number(result.timeLimitSec) || 150)),
+      turnTiming: recordedTurnTiming,
+      turnTimings: allTimings,
       meta: {
         interviewId: cleanInterviewId,
         model: fallbackUsed ? 'python-fallback' : usedModel,
@@ -1584,11 +2042,13 @@ app.post('/api/agents/evaluate-interview', requireActiveCompanyAuth, async (req,
       return;
     }
     const {
+      interviewId = '',
       jobId = '',
       jobTitle,
       questions = [],
       answers = [],
       securityTelemetry = {},
+      turnTimings = [],
       requiredSkills = [],
       responsibilities = [],
     } = req.body || {};
@@ -1725,11 +2185,18 @@ app.post('/api/agents/evaluate-interview', requireActiveCompanyAuth, async (req,
       });
     }
 
+    const cleanInterviewId = String(interviewId || '').trim();
+    const serverRecordedTimings = cleanInterviewId ? serverTurnState.get(cleanInterviewId)?.turnTimings || [] : [];
+    const clientTimings = Array.isArray(turnTimings) ? turnTimings : [];
+    const mergedTurnTimings =
+      serverRecordedTimings.length >= clientTimings.length ? serverRecordedTimings : clientTimings;
+
     // Python Mock Interview Agent computes objective Proctoring Security Integrity Score & Verdict
     const report = await runPythonAgent<Record<string, unknown>>('synthesize_report', {
       aiEvaluation,
       answers,
       securityTelemetry,
+      turnTimings: mergedTurnTimings,
     });
 
     res.json({
@@ -1970,6 +2437,8 @@ app.post('/api/agents/send-invites', requireActiveCompanyAuth, async (req, res) 
       meetingLink,
       customMessage,
       hadMockInterview = true,
+      replyToEmail = '',
+      emailSignature = '',
       recipients,
     } = req.body || {};
 
@@ -1990,7 +2459,10 @@ app.post('/api/agents/send-invites', requireActiveCompanyAuth, async (req, res) 
 
     const boundedRecipients = recipients.slice(0, 50);
     const cleanCompany = sanitizeEmailHeaderValue(companyName || 'Our Company', 80) || 'Our Company';
-    const recruiterReplyTo = sanitizeEmailHeaderValue(req.firebaseUser?.email || '', 140);
+    const customReplyTo = sanitizeEmailHeaderValue(replyToEmail || '', 140);
+    const recruiterReplyTo = isStrictSingleEmail(customReplyTo)
+      ? customReplyTo
+      : sanitizeEmailHeaderValue(req.firebaseUser?.email || '', 140);
 
     const prepared: PreparedEmailItem[] = boundedRecipients.map((r) => {
       const fullName = sanitizeEmailHeaderValue(r.fullName || 'Candidate', 100) || 'Candidate';
@@ -2005,6 +2477,7 @@ app.post('/api/agents/send-invites', requireActiveCompanyAuth, async (req, res) 
         customMessage: String(customMessage || ''),
         hadMockInterview:
           typeof r.hadMockInterview === 'boolean' ? r.hadMockInterview : Boolean(hadMockInterview),
+        emailSignature: String(emailSignature || '').slice(0, 300),
       });
 
       return {
@@ -2037,7 +2510,16 @@ app.post('/api/agents/send-mock-invites', requireActiveCompanyAuth, async (req, 
       return;
     }
 
-    const { jobId, companyName, jobTitle, scheduledAtText = '', customMessage = '', recipients } = req.body || {};
+    const {
+      jobId,
+      companyName,
+      jobTitle,
+      scheduledAtText = '',
+      customMessage = '',
+      replyToEmail = '',
+      emailSignature = '',
+      recipients,
+    } = req.body || {};
 
     const owned = await verifyCompanyOwnsJob(String(jobId || ''), req, [
       'published',
@@ -2057,7 +2539,10 @@ app.post('/api/agents/send-mock-invites', requireActiveCompanyAuth, async (req, 
 
     const boundedRecipients = recipients.slice(0, 50);
     const cleanCompany = sanitizeEmailHeaderValue(companyName || 'Our Company', 80) || 'Our Company';
-    const recruiterReplyTo = sanitizeEmailHeaderValue(req.firebaseUser?.email || '', 140);
+    const customReplyTo = sanitizeEmailHeaderValue(replyToEmail || '', 140);
+    const recruiterReplyTo = isStrictSingleEmail(customReplyTo)
+      ? customReplyTo
+      : sanitizeEmailHeaderValue(req.firebaseUser?.email || '', 140);
 
     const prepared: PreparedEmailItem[] = boundedRecipients.map((r) => {
       const fullName = sanitizeEmailHeaderValue(r.fullName || 'Candidate', 100) || 'Candidate';
@@ -2070,6 +2555,7 @@ app.post('/api/agents/send-mock-invites', requireActiveCompanyAuth, async (req, 
         interviewUrl,
         scheduledAtText: String(scheduledAtText || ''),
         customMessage: String(customMessage || ''),
+        emailSignature: String(emailSignature || '').slice(0, 300),
       });
 
       return {
@@ -2102,7 +2588,16 @@ app.post('/api/agents/send-feedback', requireActiveCompanyAuth, async (req, res)
       return;
     }
 
-    const { jobId, companyName, jobTitle, customMessage = '', hadMockInterview = true, recipients } = req.body || {};
+    const {
+      jobId,
+      companyName,
+      jobTitle,
+      customMessage = '',
+      hadMockInterview = true,
+      replyToEmail = '',
+      emailSignature = '',
+      recipients,
+    } = req.body || {};
 
     const owned = await verifyCompanyOwnsJob(String(jobId || ''), req, [
       'mock_interview',
@@ -2121,7 +2616,10 @@ app.post('/api/agents/send-feedback', requireActiveCompanyAuth, async (req, res)
 
     const boundedRecipients = recipients.slice(0, 50);
     const cleanCompany = sanitizeEmailHeaderValue(companyName || 'Our Company', 80) || 'Our Company';
-    const recruiterReplyTo = sanitizeEmailHeaderValue(req.firebaseUser?.email || '', 140);
+    const customReplyTo = sanitizeEmailHeaderValue(replyToEmail || '', 140);
+    const recruiterReplyTo = isStrictSingleEmail(customReplyTo)
+      ? customReplyTo
+      : sanitizeEmailHeaderValue(req.firebaseUser?.email || '', 140);
 
     const prepared: PreparedEmailItem[] = boundedRecipients.map((r) => {
       const fullName = sanitizeEmailHeaderValue(r.fullName || 'Candidate', 100) || 'Candidate';
@@ -2133,6 +2631,7 @@ app.post('/api/agents/send-feedback', requireActiveCompanyAuth, async (req, res)
         customMessage: String(customMessage || ''),
         hadMockInterview:
           typeof r.hadMockInterview === 'boolean' ? r.hadMockInterview : Boolean(hadMockInterview),
+        emailSignature: String(emailSignature || '').slice(0, 300),
       });
 
       return {
@@ -2155,7 +2654,7 @@ app.post('/api/agents/send-feedback', requireActiveCompanyAuth, async (req, res)
 });
 
 // ---------------------------------------------------------------------------
-// 7. 24-Hour Auto-Cleanup & Compact History Planner (Company / Admin)
+// 7. 24-Hour Auto-Cleanup & Compact History Planner + Cron Worker
 // ---------------------------------------------------------------------------
 app.post('/api/agents/plan-retention', requireActiveCompanyAuth, async (req, res) => {
   try {
@@ -2163,6 +2662,229 @@ app.post('/api/agents/plan-retention', requireActiveCompanyAuth, async (req, res
     res.json(plan);
   } catch (err) {
     res.status(500).json({ error: sanitizeServerError(err, 'Failed to plan retention cleanup') });
+  }
+});
+
+let activeRetentionRunPromise: Promise<{
+  skipped?: boolean;
+  reason?: string;
+  checkedJobs: number;
+  purgedJobs: number;
+  deletedApplications: number;
+  deletedInterviews: number;
+  deletedStatuses: number;
+  purgedJobIds: string[];
+}> | null = null;
+
+async function runAutomatedRetentionPurge() {
+  if (activeRetentionRunPromise) {
+    return activeRetentionRunPromise;
+  }
+
+  activeRetentionRunPromise = (async () => {
+    if (!isServiceAccountConfigured()) {
+      return {
+        skipped: true,
+        reason: 'FIREBASE_SERVICE_ACCOUNT_JSON is not configured.',
+        checkedJobs: 0,
+        purgedJobs: 0,
+        deletedApplications: 0,
+        deletedInterviews: 0,
+        deletedStatuses: 0,
+        purgedJobIds: [],
+      };
+    }
+
+    const nowMs = Date.now();
+    let checkedJobs = 0;
+    let purgedJobs = 0;
+    let deletedApplications = 0;
+    let deletedInterviews = 0;
+    let deletedStatuses = 0;
+    const purgedJobIds: string[] = [];
+
+    try {
+      const completedJobs = await queryServiceAccountCollection(
+        'jobs',
+        [{ field: 'status', op: 'EQUAL', value: 'completed' }],
+        100
+      );
+
+      let retentionHours = 24;
+      try {
+        const settingsDoc = await getServiceAccountDoc('system_settings/global');
+        if (settingsDoc?.found && typeof settingsDoc.data.retentionHours === 'number') {
+          retentionHours = Math.max(1, Math.min(168, Math.round(settingsDoc.data.retentionHours)));
+        }
+      } catch {
+        // Default 24h
+      }
+
+      for (const jobDoc of completedJobs) {
+        checkedJobs += 1;
+        const jobId = jobDoc.id;
+        const jData = jobDoc.data;
+        const purgeIso = typeof jData.purgeAfterAt === 'string' ? jData.purgeAfterAt : '';
+        const completedIso =
+          typeof jData.completedAt === 'string'
+            ? jData.completedAt
+            : typeof jData.updatedAt === 'string'
+              ? jData.updatedAt
+              : '';
+        const purgeMs = purgeIso
+          ? Date.parse(purgeIso)
+          : completedIso
+            ? Date.parse(completedIso) + retentionHours * 3600_000
+            : NaN;
+        if (Number.isNaN(purgeMs) || nowMs < purgeMs) {
+          continue;
+        }
+
+        const [apps, interviews, dispatches, locks] = await Promise.all([
+          listServiceAccountSubcollection(`jobs/${jobId}/applications`, 1000),
+          queryServiceAccountCollection('interviews', [{ field: 'jobId', op: 'EQUAL', value: jobId }], 500),
+          queryServiceAccountCollection('email_dispatches', [{ field: 'jobId', op: 'EQUAL', value: jobId }], 500),
+          queryServiceAccountCollection('application_locks', [{ field: 'jobId', op: 'EQUAL', value: jobId }], 1000),
+        ]);
+
+        const plan = await runPythonAgent<{
+          compactHistory: {
+            jobId: string;
+            jobTitle: string;
+            companyName: string;
+            department: string;
+            totalApplicants: number;
+            shortlistedCount: number;
+            interviewedCount: number;
+            invitedTopCount: number;
+            invitedCandidateNames: string[];
+            retentionHours: number;
+            completedAtIso: string;
+            purgeAfterIso: string;
+          };
+        }>('build_retention_plan', {
+          job: {
+            id: jobId,
+            title: jData.title || '',
+            companyName: jData.companyName || '',
+            department: jData.department || '',
+            completedAtIso: completedIso || new Date(purgeMs - retentionHours * 3600_000).toISOString(),
+          },
+          applications: apps.map((a) => ({ id: a.id, ...a.data })),
+          interviews: interviews.map((i) => ({ id: i.id, ...i.data })),
+          retentionHours,
+        });
+
+        await setServiceAccountDoc(
+          `hiring_histories/${jobId}`,
+          {
+            jobId,
+            companyId: String(jData.companyId || ''),
+            jobTitle: plan.compactHistory.jobTitle,
+            companyName: plan.compactHistory.companyName,
+            department: plan.compactHistory.department,
+            totalApplicants: plan.compactHistory.totalApplicants,
+            shortlistedCount: plan.compactHistory.shortlistedCount,
+            interviewedCount: plan.compactHistory.interviewedCount,
+            invitedTopCount: plan.compactHistory.invitedTopCount,
+            invitedCandidateNames: plan.compactHistory.invitedCandidateNames,
+            retentionHours: plan.compactHistory.retentionHours,
+            retentionStatus: 'purged',
+            completedAt: { __timestampIso: plan.compactHistory.completedAtIso },
+            purgeAfterAt: { __timestampIso: plan.compactHistory.purgeAfterIso },
+          },
+          ['purgedAt', 'createdAt']
+        );
+
+        const statusPaths = apps
+          .map((a) => String(a.data.statusToken || '').trim())
+          .filter((tok) => /^st_[a-f0-9]{24,60}$/i.test(tok))
+          .map((tok) => `application_statuses/${tok}`);
+
+        const docPathsToDelete = [
+          ...apps.map((a) => a.path),
+          ...interviews.map((i) => `interviews/${i.id}`),
+          ...dispatches.map((d) => `email_dispatches/${d.id}`),
+          ...locks.map((l) => `application_locks/${l.id}`),
+          ...statusPaths,
+          `jobs/${jobId}`,
+        ];
+
+        await deleteServiceAccountDocs(docPathsToDelete);
+        for (const [k, v] of inMemoryAppLocks.entries()) {
+          if (v.jobId === jobId) inMemoryAppLocks.delete(k);
+        }
+
+        purgedJobs += 1;
+        deletedApplications += apps.length;
+        deletedInterviews += interviews.length;
+        deletedStatuses += statusPaths.length;
+        purgedJobIds.push(jobId);
+      }
+
+      recordCronPurgeState({
+        lastCronPurgeAt: new Date().toISOString(),
+        lastCronPurgedJobs: purgedJobs,
+        lastCronError: null,
+      });
+
+      return {
+        checkedJobs,
+        purgedJobs,
+        deletedApplications,
+        deletedInterviews,
+        deletedStatuses,
+        purgedJobIds,
+      };
+    } catch (err) {
+      const errMsg = sanitizeServerError(err, 'Automated retention sweep failed');
+      recordCronPurgeState({
+        lastCronPurgeAt: new Date().toISOString(),
+        lastCronError: errMsg,
+      });
+      throw err;
+    }
+  })().finally(() => {
+    activeRetentionRunPromise = null;
+  });
+
+  return activeRetentionRunPromise;
+}
+
+function isValidCronSecret(req: express.Request): { ok: boolean; status?: number; error?: string } {
+  const expected = (process.env.CRON_SECRET || '').trim();
+  if (!expected) {
+    return { ok: false, status: 503, error: 'CRON_SECRET is not configured on the server.' };
+  }
+  const authHeader = req.headers.authorization;
+  const headerToken =
+    typeof req.headers['x-cron-secret'] === 'string'
+      ? req.headers['x-cron-secret'].trim()
+      : typeof authHeader === 'string' && authHeader.startsWith('Bearer ')
+        ? authHeader.slice(7).trim()
+        : '';
+  if (!headerToken) {
+    return { ok: false, status: 401, error: 'Missing cron authorization secret.' };
+  }
+  const expectedDigest = crypto.createHash('sha256').update(expected).digest();
+  const actualDigest = crypto.createHash('sha256').update(headerToken).digest();
+  if (!crypto.timingSafeEqual(expectedDigest, actualDigest)) {
+    return { ok: false, status: 403, error: 'Invalid cron authorization secret.' };
+  }
+  return { ok: true };
+}
+
+app.post('/api/cron/run-retention', async (req, res) => {
+  const authCheck = isValidCronSecret(req);
+  if (!authCheck.ok) {
+    res.status(authCheck.status || 403).json({ error: authCheck.error });
+    return;
+  }
+  try {
+    const result = await runAutomatedRetentionPurge();
+    res.json({ ok: true, ...result });
+  } catch (err) {
+    res.status(500).json({ error: sanitizeServerError(err, 'Failed to run retention purge') });
   }
 });
 
@@ -2269,6 +2991,8 @@ app.get('/api/admin/agent-status', requireSuperAdmin, async (req, res) => {
       smtpHost: emailHealth.smtpHost,
       emailConfig: emailPublic,
       firestoreSync,
+      serviceAccount: getServiceAccountStatus(),
+      cronConfigured: Boolean((process.env.CRON_SECRET || '').trim()),
     });
   } catch (err) {
     res.status(500).json({ error: sanitizeServerError(err, 'Failed to read agent status') });
@@ -2732,6 +3456,14 @@ function resolveDistDir(): string | null {
 }
 
 async function startServer() {
+  const bootHydration = await hydrateAdminSecretsOnBoot(geminiRotator, emailConfigManager).catch(() => ({
+    hydrated: false,
+    source: 'skipped' as const,
+  }));
+  if (bootHydration.hydrated) {
+    console.log('[boot] Hydrated admin AI pool & email config from Firestore via Service Account.');
+  }
+
   let warmupVite: (() => void) | null = null;
 
   if (process.env.NODE_ENV !== 'production') {
@@ -2815,6 +3547,18 @@ async function startServer() {
     console.log(`HireMe server running on http://${HOST}:${PORT}`);
     if (warmupVite) {
       setImmediate(warmupVite);
+    }
+    if (isServiceAccountConfigured()) {
+      setTimeout(() => {
+        void runAutomatedRetentionPurge().catch((err) =>
+          console.warn('[retention-sweep] Initial sweep warning:', sanitizeServerError(err, 'sweep_failed'))
+        );
+      }, 30_000).unref();
+      setInterval(() => {
+        void runAutomatedRetentionPurge().catch((err) =>
+          console.warn('[retention-sweep] Hourly sweep warning:', sanitizeServerError(err, 'sweep_failed'))
+        );
+      }, 60 * 60_000).unref();
     }
   });
   httpServer.on('error', (err) => {

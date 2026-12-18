@@ -12,8 +12,8 @@ import {
   MessageSquare,
 } from 'lucide-react';
 import { db, handleFirestoreError, OperationType } from '../lib/firebase';
-import { apiFollowupQuestion } from '../lib/api';
-import type { InterviewAnswer, MockInterviewSession, SecurityTelemetry } from '../types';
+import { ApiError, apiFollowupQuestion, apiRecordInterviewTurn } from '../lib/api';
+import type { InterviewAnswer, MockInterviewSession, SecurityTelemetry, TurnTimingEntry } from '../types';
 
 interface MockInterviewExamPageProps {
   interviewId: string;
@@ -69,6 +69,8 @@ export const MockInterviewExamPage: React.FC<MockInterviewExamPageProps> = ({
   const [submitting, setSubmitting] = useState(false);
   const [submittedDone, setSubmittedDone] = useState(false);
   const [confirmFinishEarly, setConfirmFinishEarly] = useState(false);
+  const [turnTimings, setTurnTimings] = useState<TurnTimingEntry[]>([]);
+  const [serverExpired, setServerExpired] = useState(false);
 
   const [telemetry, setTelemetry] = useState<SecurityTelemetry>({
     tabSwitches: 0,
@@ -106,6 +108,9 @@ export const MockInterviewExamPage: React.FC<MockInterviewExamPageProps> = ({
         }
         const data = { id: snap.id, ...(snap.data() as Omit<MockInterviewSession, 'id'>) };
         setSession(data);
+        if (Array.isArray(data.turnTimings)) {
+          setTurnTimings(data.turnTimings);
+        }
 
         if (data.status === 'submitted' || data.status === 'evaluated') {
           setSubmittedDone(true);
@@ -289,11 +294,13 @@ export const MockInterviewExamPage: React.FC<MockInterviewExamPageProps> = ({
   const scheduledIso = session?.securityTelemetry?.scheduledAtIso || null;
   const scheduledMs = scheduledIso ? new Date(scheduledIso).getTime() : 0;
   const isLockedUntilSchedule = Boolean(scheduledMs && !Number.isNaN(scheduledMs) && nowTick < scheduledMs);
+  const expiresAtMs = session?.expiresAt?.toMillis ? session.expiresAt.toMillis() : 0;
+  const isExpired = Boolean((expiresAtMs && nowTick > expiresAtMs) || serverExpired);
 
   const maxTurns = session ? Math.min(8, Math.max(session.questions.length, 3) + 1) : 5;
 
   const handleStartExam = async () => {
-    if (!session || isLockedUntilSchedule || session.questions.length === 0) return;
+    if (!session || isLockedUntilSchedule || isExpired || session.questions.length === 0) return;
     examStartEpochRef.current = Date.now();
     try {
       if (document.documentElement.requestFullscreen) {
@@ -313,6 +320,15 @@ export const MockInterviewExamPage: React.FC<MockInterviewExamPageProps> = ({
     } catch {
       // Proceed even if already in_progress
     }
+
+    void apiRecordInterviewTurn({
+      interviewId: session.id,
+      phase: 'start',
+    }).catch((err) => {
+      if (err instanceof ApiError && (err.status === 410 || err.expired)) {
+        setServerExpired(true);
+      }
+    });
 
     const firstQ = session.questions[0];
     const initialPrompt: ActivePrompt = {
@@ -348,7 +364,7 @@ export const MockInterviewExamPage: React.FC<MockInterviewExamPageProps> = ({
   };
 
   const handleSendAnswer = async () => {
-    if (!session || !activeQuestion || sendingTurn || chatComplete) return;
+    if (!session || !activeQuestion || sendingTurn || chatComplete || isExpired) return;
     const cleanAnswer = draftText.trim();
     if (!cleanAnswer) return;
 
@@ -379,6 +395,33 @@ export const MockInterviewExamPage: React.FC<MockInterviewExamPageProps> = ({
       (!nextPlanned && nextAnswersList.length >= session.questions.length + 1);
 
     if (shouldWrapUp) {
+      setSendingTurn(true);
+      try {
+        const rec = await apiRecordInterviewTurn({
+          interviewId: session.id,
+          phase: 'answer',
+          questionId: activeQuestion.id,
+          turnIndex: nextAnswersList.length,
+          answerText: cleanAnswer,
+          clientElapsedSec: currentElapsedSec,
+        });
+        if (Array.isArray(rec.turnTimings) && rec.turnTimings.length > 0) {
+          setTurnTimings(rec.turnTimings);
+          void updateDoc(doc(db, 'interviews', session.id), {
+            turnTimings: rec.turnTimings,
+            updatedAt: serverTimestamp(),
+          }).catch(() => undefined);
+        }
+      } catch (err) {
+        if (err instanceof ApiError && (err.status === 410 || err.expired)) {
+          setServerExpired(true);
+          setSendingTurn(false);
+          return;
+        }
+      } finally {
+        setSendingTurn(false);
+      }
+
       setActiveQuestion(null);
       setChatComplete(true);
       setChatMessages((prev) => [
@@ -402,11 +445,21 @@ export const MockInterviewExamPage: React.FC<MockInterviewExamPageProps> = ({
         requiredSkills: session.securityTelemetry?.requiredSkills || [],
         responsibilities: session.securityTelemetry?.responsibilities || [],
         previousQuestion: activeQuestion.question,
+        questionId: activeQuestion.id,
         candidateAnswer: cleanAnswer,
+        clientElapsedSec: currentElapsedSec,
         nextPlannedQuestion: nextPlanned,
         turnIndex: nextAnswersList.length,
         language: telemetry.language || session.securityTelemetry?.language || 'en',
       });
+
+      if (Array.isArray(followup.turnTimings) && followup.turnTimings.length > 0) {
+        setTurnTimings(followup.turnTimings);
+        void updateDoc(doc(db, 'interviews', session.id), {
+          turnTimings: followup.turnTimings,
+          updatedAt: serverTimestamp(),
+        }).catch(() => undefined);
+      }
 
       const usedPlanned = !followup.isFollowUp && Boolean(nextPlanned);
       const nextQId =
@@ -439,7 +492,11 @@ export const MockInterviewExamPage: React.FC<MockInterviewExamPageProps> = ({
           questionId: nextPrompt.id,
         },
       ]);
-    } catch {
+    } catch (err) {
+      if (err instanceof ApiError && (err.status === 410 || err.expired)) {
+        setServerExpired(true);
+        return;
+      }
       if (nextPlanned) {
         const nextPrompt: ActivePrompt = {
           id: nextPlanned.id,
@@ -488,16 +545,38 @@ export const MockInterviewExamPage: React.FC<MockInterviewExamPageProps> = ({
       totalDurationSec,
     };
 
+    let latestTimings = [...turnTimings];
     let finalAnswers = [...answersList];
     if (activeQuestion && draftText.trim()) {
+      const draftAnswerText = draftText.trim().slice(0, 2500);
       finalAnswers.push({
         questionId: activeQuestion.id,
         questionText: activeQuestion.question.slice(0, 400),
         category: activeQuestion.category.slice(0, 40),
         isFollowUp: activeQuestion.isFollowUp,
-        answerText: draftText.trim().slice(0, 2500),
+        answerText: draftAnswerText,
         secondsSpent: currentElapsedSec,
       });
+      try {
+        const rec = await apiRecordInterviewTurn({
+          interviewId: session.id,
+          phase: 'answer',
+          questionId: activeQuestion.id,
+          turnIndex: finalAnswers.length,
+          answerText: draftAnswerText,
+          clientElapsedSec: currentElapsedSec,
+        });
+        if (Array.isArray(rec.turnTimings) && rec.turnTimings.length > 0) {
+          latestTimings = rec.turnTimings;
+          setTurnTimings(rec.turnTimings);
+        }
+      } catch (err) {
+        if (err instanceof ApiError && (err.status === 410 || err.expired)) {
+          setServerExpired(true);
+          setSubmitting(false);
+          return;
+        }
+      }
     }
     finalAnswers = finalAnswers.slice(0, 10);
 
@@ -506,6 +585,7 @@ export const MockInterviewExamPage: React.FC<MockInterviewExamPageProps> = ({
       await updateDoc(doc(db, 'interviews', session.id), {
         answers: finalAnswers,
         securityTelemetry: finalTelemetry,
+        ...(latestTimings.length > 0 ? { turnTimings: latestTimings.slice(0, 10) } : {}),
         status: 'submitted',
         submittedAt: serverTimestamp(),
         updatedAt: serverTimestamp(),
@@ -556,6 +636,30 @@ export const MockInterviewExamPage: React.FC<MockInterviewExamPageProps> = ({
             Session Unavailable
           </h1>
           <p className="mt-1.5 text-sm text-neutral-600">{error}</p>
+          <button
+            type="button"
+            onClick={() => onNavigate('/')}
+            className="mt-6 px-4 py-2 text-xs font-medium text-white bg-neutral-950 rounded-lg hover:bg-neutral-800 transition-colors"
+          >
+            Return Home
+          </button>
+        </div>
+      </div>
+    );
+  }
+
+  if (isExpired && !submittedDone) {
+    return (
+      <div className="min-h-screen bg-[#FAFAFA] flex items-center justify-center p-6">
+        <div className="max-w-md w-full bg-white border border-black/[0.07] rounded-xl p-8 text-center">
+          <ShieldAlert className="w-8 h-8 text-amber-700 mx-auto mb-3" />
+          <h1 className="font-display text-lg font-semibold tracking-tight text-neutral-950">
+            Interview Window Expired
+          </h1>
+          <p className="mt-1.5 text-sm text-neutral-600 leading-relaxed">
+            This mock interview link for <span className="font-medium text-neutral-950">{session.jobTitle}</span> closed
+            {expiresAtMs ? ` on ${new Date(expiresAtMs).toLocaleString()}` : ''}. Please contact {session.companyName} if you need a new invitation.
+          </p>
           <button
             type="button"
             onClick={() => onNavigate('/')}
@@ -668,12 +772,18 @@ export const MockInterviewExamPage: React.FC<MockInterviewExamPageProps> = ({
               </div>
               <div className="flex items-center gap-2.5">
                 <ShieldCheck className="w-4 h-4 text-neutral-400 shrink-0" />
-                <span>Tab switches, focus changes, and paste attempts are logged</span>
+                <span>Tab switches, focus changes, paste attempts, and turn pacing are logged</span>
               </div>
               <div className="flex items-center gap-2.5">
                 <Maximize2 className="w-4 h-4 text-neutral-400 shrink-0" />
                 <span>Complete in one sitting without reloading</span>
               </div>
+              {expiresAtMs > 0 && (
+                <div className="flex items-center gap-2.5 text-neutral-700">
+                  <CalendarClock className="w-4 h-4 text-neutral-400 shrink-0" />
+                  <span>Link closes {new Date(expiresAtMs).toLocaleString()}</span>
+                </div>
+              )}
             </div>
 
             <div className="mt-7 flex items-center justify-end">

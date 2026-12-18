@@ -1751,6 +1751,109 @@ class MultiProviderAIRouter {
 
     return results;
   }
+
+  public async extractTextFromImagesViaOpenRouter(
+    imagesBase64: string[],
+    promptHint?: string
+  ): Promise<{ text: string; usedSlotId: string; usedModel: string } | null> {
+    if (!Array.isArray(imagesBase64) || imagesBase64.length === 0) {
+      return null;
+    }
+    if (this.slots.length === 0) {
+      this.reloadFromEnv();
+    }
+
+    const now = Date.now();
+    const openRouterSlots = this.slots.filter(
+      (s) => s.enabled && s.provider === 'openai_compatible' && s.cooldownUntil <= now
+    );
+    const fallbackOpenRouterSlots =
+      openRouterSlots.length > 0
+        ? openRouterSlots
+        : this.slots.filter((s) => s.enabled && s.provider === 'openai_compatible');
+
+    if (fallbackOpenRouterSlots.length === 0) {
+      return null;
+    }
+
+    const cleanImages = imagesBase64
+      .filter((img) => typeof img === 'string' && img.length > 64)
+      .slice(0, 3);
+    if (cleanImages.length === 0) return null;
+
+    const instruction =
+      promptHint ||
+      'Transcribe all readable text from these resume/CV pages accurately into clean plain text preserving section order, email, phone, skills, experience, and education. Do not summarize or invent missing details.';
+
+    for (const slot of fallbackOpenRouterSlots.slice(0, 4)) {
+      const candidateModels = Array.from(
+        new Set(
+          [
+            slot.model && /(vl|vision|multimodal|free)/i.test(slot.model) ? slot.model : '',
+            'nvidia/nemotron-3.5-super-vl:free',
+            'openrouter/free',
+          ].filter(Boolean)
+        )
+      );
+
+      for (const visionModel of candidateModels) {
+        const controller = new AbortController();
+        const timer = setTimeout(() => controller.abort(), 35_000);
+        try {
+          const endpoint = `${(slot.baseUrl || 'https://openrouter.ai/api/v1').replace(/\/+$/, '')}/chat/completions`;
+          const contentParts: Array<Record<string, unknown>> = [
+            { type: 'text', text: instruction },
+            ...cleanImages.map((b64) => ({
+              type: 'image_url',
+              image_url: { url: `data:image/png;base64,${b64}` },
+            })),
+          ];
+
+          const resp = await fetch(endpoint, {
+            method: 'POST',
+            headers: {
+              Authorization: `Bearer ${slot.apiKey}`,
+              'Content-Type': 'application/json',
+            },
+            body: JSON.stringify({
+              model: visionModel,
+              messages: [{ role: 'user', content: contentParts }],
+              temperature: 0.1,
+            }),
+            signal: controller.signal,
+          });
+
+          if (!resp.ok) {
+            if (resp.status === 429) {
+              slot.cooldownUntil = Date.now() + 60_000;
+              break;
+            }
+            continue;
+          }
+
+          const json = (await resp.json()) as {
+            choices?: Array<{ message?: { content?: string } }>;
+          };
+          const text = stripThinkAndFences(json.choices?.[0]?.message?.content || '').trim();
+          if (text.length >= 30) {
+            slot.requestsHandled += 1;
+            slot.lastUsedAt = new Date().toISOString();
+            return {
+              text: text.slice(0, 10000),
+              usedSlotId: slot.slotId,
+              usedModel: visionModel,
+            };
+          }
+        } catch {
+          // Try next vision model/slot
+        } finally {
+          clearTimeout(timer);
+        }
+      }
+    }
+
+    return null;
+  }
 }
 
 export const geminiRotator = new MultiProviderAIRouter();

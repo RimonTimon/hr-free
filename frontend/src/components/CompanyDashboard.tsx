@@ -46,6 +46,7 @@ import {
   Sparkles,
   ChevronDown,
   ChevronUp,
+  Printer,
 } from 'lucide-react';
 import { db, generateSafeId, getEffectiveUserEmail, isUserEmailEffectivelyVerified } from '../lib/firebase';
 import {
@@ -80,6 +81,7 @@ import {
 } from '../lib/workflow';
 import {
   isBootstrapAdminEmail,
+  type ApplicationStatusStage,
   type CandidateApplication,
   type EmailDispatchRecord,
   type HiringHistoryRecord,
@@ -195,6 +197,36 @@ function formatEmailStatusMeta(res: EmailDispatchItemResult): { label: string; c
   return { label: 'Failed', className: 'text-red-700' };
 }
 
+const VALID_STATUS_TOKEN_RE = /^st_[A-Za-z0-9_-]{20,60}$/;
+
+function sanitizeCsvCell(val: unknown): string {
+  const raw = String(val ?? '').replace(/\r\n/g, '\n').replace(/\r/g, '\n');
+  const formulaSafe = /^[=+\-@\t]/.test(raw) ? `'${raw}` : raw;
+  return `"${formulaSafe.replace(/"/g, '""')}"`;
+}
+
+function overrideRankWeight(override?: CandidateApplication['manualOverride']): number {
+  if (override === 'promoted') return 0;
+  if (override === 'rejected') return 2;
+  return 1;
+}
+
+function applicationStatusToTrackerStage(status: CandidateApplication['status']): ApplicationStatusStage {
+  switch (status) {
+    case 'shortlisted':
+      return 'Under Review';
+    case 'interview_sent':
+      return 'Mock Interview Scheduled';
+    case 'final_review':
+    case 'invited_main':
+      return 'Final Stage';
+    case 'rejected':
+      return 'Not Selected';
+    default:
+      return 'Received';
+  }
+}
+
 export const CompanyDashboard: React.FC<CompanyDashboardProps> = ({
   user,
   profile,
@@ -223,10 +255,19 @@ export const CompanyDashboard: React.FC<CompanyDashboardProps> = ({
   const [bannerMsg, setBannerMsg] = useState<{ type: 'info' | 'error'; text: string } | null>(null);
   const [copiedId, setCopiedId] = useState('');
 
-  // Company name quick edit
+  // Company profile & HR outbound email preferences
   const [companyNameInput, setCompanyNameInput] = useState(
     profile?.companyName || `${user.displayName || 'My'} Company`
   );
+  const [hrReplyToInput, setHrReplyToInput] = useState(profile?.hrReplyToEmail || '');
+  const [emailSignatureInput, setEmailSignatureInput] = useState(profile?.emailSignature || '');
+  const [savingHrEmailSettings, setSavingHrEmailSettings] = useState(false);
+
+  // Reviewer note, manual override & printable scorecard
+  const [inspectedNoteInput, setInspectedNoteInput] = useState('');
+  const [inspectedOverrideInput, setInspectedOverrideInput] = useState<'none' | 'promoted' | 'rejected'>('none');
+  const [savingReviewerEdits, setSavingReviewerEdits] = useState(false);
+  const [printScorecardOpen, setPrintScorecardOpen] = useState(false);
 
   // Job studio form (neutral defaults — never force tech/React onto non-tech companies)
   const [roleTitle, setRoleTitle] = useState('');
@@ -336,7 +377,14 @@ export const CompanyDashboard: React.FC<CompanyDashboardProps> = ({
     if (profile?.companyName) {
       setCompanyNameInput(profile.companyName);
     }
-  }, [profile?.companyName]);
+    setHrReplyToInput(profile?.hrReplyToEmail || '');
+    setEmailSignatureInput(profile?.emailSignature || '');
+  }, [profile?.companyName, profile?.hrReplyToEmail, profile?.emailSignature]);
+
+  useEffect(() => {
+    setInspectedNoteInput(inspectedApp?.reviewerNote || '');
+    setInspectedOverrideInput(inspectedApp?.manualOverride || 'none');
+  }, [inspectedApp?.id, inspectedApp?.reviewerNote, inspectedApp?.manualOverride]);
 
   useEffect(() => {
     setExcludedMailerIds([]);
@@ -356,7 +404,9 @@ export const CompanyDashboard: React.FC<CompanyDashboardProps> = ({
         return;
       }
       if (e.key === 'Escape') {
-        if (commandOpen) {
+        if (printScorecardOpen) {
+          setPrintScorecardOpen(false);
+        } else if (commandOpen) {
           setCommandOpen(false);
         } else if (previewInterviewQuestions) {
           setPreviewInterviewQuestions(null);
@@ -369,7 +419,7 @@ export const CompanyDashboard: React.FC<CompanyDashboardProps> = ({
     };
     window.addEventListener('keydown', onKeyDown);
     return () => window.removeEventListener('keydown', onKeyDown);
-  }, [commandOpen, inspectedApp, selectedInterviewReport, previewInterviewQuestions]);
+  }, [commandOpen, inspectedApp, selectedInterviewReport, previewInterviewQuestions, printScorecardOpen]);
 
   const showBanner = (text: string, type: 'info' | 'error' = 'info') => {
     setBannerMsg({ type, text });
@@ -543,6 +593,8 @@ export const CompanyDashboard: React.FC<CompanyDashboardProps> = ({
         const list = snap.docs
           .map((d) => ({ id: d.id, ...(d.data() as Omit<CandidateApplication, 'id'>) }))
           .sort((a, b) => {
+            const ovDiff = overrideRankWeight(a.manualOverride) - overrideRankWeight(b.manualOverride);
+            if (ovDiff !== 0) return ovDiff;
             if (a.aiRank > 0 && b.aiRank > 0) return a.aiRank - b.aiRank;
             if (b.aiScore !== a.aiScore) return b.aiScore - a.aiScore;
             return (b.createdAt?.toMillis?.() || 0) - (a.createdAt?.toMillis?.() || 0);
@@ -577,6 +629,8 @@ export const CompanyDashboard: React.FC<CompanyDashboardProps> = ({
         const list = snap.docs
           .map((d) => ({ id: d.id, ...(d.data() as Omit<CandidateApplication, 'id'>) }))
           .sort((a, b) => {
+            const ovDiff = overrideRankWeight(a.manualOverride) - overrideRankWeight(b.manualOverride);
+            if (ovDiff !== 0) return ovDiff;
             if (a.aiRank > 0 && b.aiRank > 0) return a.aiRank - b.aiRank;
             if (b.aiScore !== a.aiScore) return b.aiScore - a.aiScore;
             return (b.createdAt?.toMillis?.() || 0) - (a.createdAt?.toMillis?.() || 0);
@@ -767,6 +821,8 @@ export const CompanyDashboard: React.FC<CompanyDashboardProps> = ({
       }
     }
     return Array.from(dedupedByEmail.values()).sort((a, b) => {
+      const ovDiff = overrideRankWeight(a.manualOverride) - overrideRankWeight(b.manualOverride);
+      if (ovDiff !== 0) return ovDiff;
       if (mailerSortBy === 'cv') {
         if (b.aiScore !== a.aiScore) return b.aiScore - a.aiScore;
         return b.mockScore - a.mockScore;
@@ -822,6 +878,8 @@ export const CompanyDashboard: React.FC<CompanyDashboardProps> = ({
   const shortlistedPendingMock = useMemo(() => {
     const sortByRank = (list: CandidateApplication[]) =>
       [...list].sort((a, b) => {
+        const ovDiff = overrideRankWeight(a.manualOverride) - overrideRankWeight(b.manualOverride);
+        if (ovDiff !== 0) return ovDiff;
         const rankA = a.aiRank > 0 ? a.aiRank : 9999;
         const rankB = b.aiRank > 0 ? b.aiRank : 9999;
         if (rankA !== rankB) return rankA - rankB;
@@ -1030,15 +1088,23 @@ export const CompanyDashboard: React.FC<CompanyDashboardProps> = ({
           }
         }
 
-        // Delete applications BEFORE deleting parent job (required by security rules)
+        // Delete applications & candidate status tracker tokens BEFORE deleting parent job (required by security rules)
         while (true) {
           const appSnap = await getDocs(
             query(collection(db, 'jobs', job.id, 'applications'), where('companyId', '==', user.uid), limit(100))
           );
           if (appSnap.empty) break;
+          const statusTokens = appSnap.docs
+            .map((d) => String(d.data()?.statusToken || ''))
+            .filter((tkn) => VALID_STATUS_TOKEN_RE.test(tkn));
           const batch = writeBatch(db);
           appSnap.docs.forEach((d) => batch.delete(d.ref));
           await batch.commit();
+          if (statusTokens.length > 0) {
+            await Promise.all(
+              statusTokens.map((tkn) => deleteDoc(doc(db, 'application_statuses', tkn)).catch(() => undefined))
+            );
+          }
           deletedApps += appSnap.size;
         }
 
@@ -1114,6 +1180,24 @@ export const CompanyDashboard: React.FC<CompanyDashboardProps> = ({
     return () => window.clearTimeout(timer);
   }, [jobs, retentionBusyJobId, executePurgeForJob]);
 
+  const syncStatusTokensForTokens = useCallback(
+    async (tokens: Array<string | undefined>, stageLabel: ApplicationStatusStage) => {
+      const valid = Array.from(
+        new Set(tokens.filter((tkn): tkn is string => typeof tkn === 'string' && VALID_STATUS_TOKEN_RE.test(tkn)))
+      );
+      if (valid.length === 0) return;
+      await Promise.all(
+        valid.map((tkn) =>
+          updateDoc(doc(db, 'application_statuses', tkn), {
+            stageLabel,
+            updatedAt: serverTimestamp(),
+          }).catch(() => undefined)
+        )
+      );
+    },
+    []
+  );
+
   const handleSaveCompanyName = async () => {
     const clean = companyNameInput.trim().slice(0, 120);
     if (!clean) return;
@@ -1129,6 +1213,35 @@ export const CompanyDashboard: React.FC<CompanyDashboardProps> = ({
     } catch (err) {
       console.error('Failed to update company name:', err);
       showBanner(err instanceof Error ? err.message : 'Unable to update company name.', 'error');
+    }
+  };
+
+  const handleSaveHrEmailSettings = async () => {
+    const cleanReplyTo = hrReplyToInput.trim().slice(0, 140);
+    const cleanSig = emailSignatureInput.trim().slice(0, 300);
+    if (cleanReplyTo && !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(cleanReplyTo)) {
+      showBanner('Enter a valid HR Reply-To email address or leave it empty.', 'error');
+      return;
+    }
+    setSavingHrEmailSettings(true);
+    try {
+      await updateDoc(doc(db, 'users', user.uid), {
+        hrReplyToEmail: cleanReplyTo,
+        emailSignature: cleanSig,
+        updatedAt: serverTimestamp(),
+      });
+      if (profile) {
+        onProfileUpdate({
+          ...profile,
+          hrReplyToEmail: cleanReplyTo,
+          emailSignature: cleanSig,
+        });
+      }
+      showBanner('HR email preferences saved for outbound candidate invitations.');
+    } catch (err) {
+      showBanner(err instanceof Error ? err.message : 'Unable to save HR email settings.', 'error');
+    } finally {
+      setSavingHrEmailSettings(false);
     }
   };
 
@@ -1565,6 +1678,10 @@ export const CompanyDashboard: React.FC<CompanyDashboardProps> = ({
         });
       }
       await batch.commit();
+      await syncStatusTokensForTokens(
+        Array.from(evaluatedIds).map((id) => applicationById.get(id)?.statusToken),
+        'Final Stage'
+      );
       await Promise.all([loadWorkspaceData(), loadApplicationsForJob(job.id, true)]);
       setActiveTab('mailer');
       showBanner(
@@ -1587,9 +1704,17 @@ export const CompanyDashboard: React.FC<CompanyDashboardProps> = ({
           query(collection(db, 'jobs', job.id, 'applications'), where('companyId', '==', user.uid), limit(100))
         );
         if (appSnap.empty) break;
+        const statusTokens = appSnap.docs
+          .map((d) => String(d.data()?.statusToken || ''))
+          .filter((tkn) => VALID_STATUS_TOKEN_RE.test(tkn));
         const batch = writeBatch(db);
         appSnap.docs.forEach((d) => batch.delete(d.ref));
         await batch.commit();
+        if (statusTokens.length > 0) {
+          await Promise.all(
+            statusTokens.map((tkn) => deleteDoc(doc(db, 'application_statuses', tkn)).catch(() => undefined))
+          );
+        }
       }
       while (true) {
         const intSnap = await getDocs(
@@ -1725,13 +1850,21 @@ export const CompanyDashboard: React.FC<CompanyDashboardProps> = ({
         });
       }
 
+      const shortlistedStatusTokens: string[] = [];
       for (let i = 0; i < dirtyUpdates.length; i += 400) {
         const chunk = dirtyUpdates.slice(i, i + 400);
         const batch = writeBatch(db);
         for (const upd of chunk) {
           batch.update(doc(db, 'jobs', selectedJob.id, 'applications', upd.id), upd.data);
+          if (upd.data.status === 'shortlisted') {
+            const st = appById.get(upd.id)?.statusToken;
+            if (st) shortlistedStatusTokens.push(st);
+          }
         }
         await batch.commit();
+      }
+      if (shortlistedStatusTokens.length > 0) {
+        await syncStatusTokensForTokens(shortlistedStatusTokens, 'Under Review');
       }
       await Promise.all([
         closedIntakeNow ? loadWorkspaceData() : Promise.resolve(),
@@ -1786,6 +1919,7 @@ export const CompanyDashboard: React.FC<CompanyDashboardProps> = ({
         status,
         updatedAt: serverTimestamp(),
       });
+      await syncStatusTokensForTokens([app.statusToken], applicationStatusToTrackerStage(status));
       await loadApplicationsForJob(selectedJob.id, true);
       if (status === 'rejected' || status === 'final_review' || status === 'invited_main') {
         if (inspectedApp?.id === app.id) {
@@ -1808,6 +1942,7 @@ export const CompanyDashboard: React.FC<CompanyDashboardProps> = ({
     setBulkAppActionBusy(true);
     try {
       const targetIds = [...selectedAppIds];
+      const tokens = targetIds.map((id) => applicationById.get(id)?.statusToken);
       for (let i = 0; i < targetIds.length; i += 400) {
         const chunk = targetIds.slice(i, i + 400);
         const batch = writeBatch(db);
@@ -1819,6 +1954,7 @@ export const CompanyDashboard: React.FC<CompanyDashboardProps> = ({
         }
         await batch.commit();
       }
+      await syncStatusTokensForTokens(tokens, applicationStatusToTrackerStage(status));
       setSelectedAppIds([]);
       await loadApplicationsForJob(selectedJob.id, true);
       showBanner(`Updated ${targetIds.length} candidate(s) to "${status.replace('_', ' ')}".`);
@@ -1829,12 +1965,120 @@ export const CompanyDashboard: React.FC<CompanyDashboardProps> = ({
     }
   };
 
+  const handleSaveReviewerFeedback = async (
+    app: CandidateApplication,
+    nextNote: string,
+    nextOverride: 'none' | 'promoted' | 'rejected'
+  ) => {
+    if (!selectedJob) return;
+    setSavingReviewerEdits(true);
+    try {
+      const cleanNote = nextNote.trim().slice(0, 600);
+      const nextStatus: CandidateApplication['status'] =
+        nextOverride === 'rejected'
+          ? 'rejected'
+          : nextOverride === 'promoted' && app.status === 'submitted'
+            ? 'shortlisted'
+            : app.status;
+      await updateDoc(doc(db, 'jobs', selectedJob.id, 'applications', app.id), {
+        reviewerNote: cleanNote,
+        manualOverride: nextOverride,
+        status: nextStatus,
+        updatedAt: serverTimestamp(),
+      });
+      if (nextStatus !== app.status) {
+        await syncStatusTokensForTokens([app.statusToken], applicationStatusToTrackerStage(nextStatus));
+      }
+      if (nextStatus === 'rejected') {
+        setInspectedApp(null);
+      } else {
+        setInspectedApp({
+          ...app,
+          reviewerNote: cleanNote,
+          manualOverride: nextOverride,
+          status: nextStatus,
+        });
+      }
+      await loadApplicationsForJob(selectedJob.id, true);
+      showBanner(`Saved reviewer note & override for ${app.fullName}.`);
+    } catch (err) {
+      showBanner(err instanceof Error ? err.message : 'Unable to save reviewer feedback.', 'error');
+    } finally {
+      setSavingReviewerEdits(false);
+    }
+  };
+
+  const handleExportApplicationsCsv = () => {
+    if (!selectedJob || applications.length === 0) return;
+    const headers = [
+      'Rank',
+      'Full Name',
+      'Email',
+      'Phone',
+      'Experience (Yrs)',
+      'Education',
+      'Pipeline Status',
+      'Manual Override',
+      'AI Match (%)',
+      'Skills Match (%)',
+      'Scope Match (%)',
+      'Mock Score (%)',
+      'Integrity Score (%)',
+      'Matched Skills',
+      'Missing Skills',
+      'Private Reviewer Note',
+      'Status Token',
+    ];
+    const rows = applications.map((app, index) =>
+      [
+        app.aiRank > 0 ? `#${app.aiRank}` : `#${index + 1}`,
+        app.fullName,
+        app.email,
+        app.phone || '',
+        app.yearsExperience,
+        app.education || '',
+        app.status,
+        app.manualOverride || 'none',
+        app.aiScore,
+        app.skillMatchScore,
+        app.responsibilityMatchScore,
+        app.mockScore,
+        app.integrityScore,
+        (app.matchedSkills || []).join(', '),
+        (app.missingSkills || []).join(', '),
+        app.reviewerNote || '',
+        app.statusToken || '',
+      ]
+        .map(sanitizeCsvCell)
+        .join(',')
+    );
+    const csvContent = `\uFEFF${[headers.map(sanitizeCsvCell).join(','), ...rows].join('\r\n')}`;
+    const blob = new Blob([csvContent], { type: 'text/csv;charset=utf-8' });
+    const url = URL.createObjectURL(blob);
+    const anchor = document.createElement('a');
+    const slug = (selectedJob.title || 'candidates')
+      .toLowerCase()
+      .replace(/[^a-z0-9]+/g, '-')
+      .replace(/^-+|-+$/g, '')
+      .slice(0, 48);
+    anchor.href = url;
+    anchor.download = `${slug || 'candidates'}-export.csv`;
+    document.body.appendChild(anchor);
+    anchor.click();
+    anchor.remove();
+    window.setTimeout(() => URL.revokeObjectURL(url), 1000);
+    showBanner(`Exported ${applications.length} candidate(s) to CSV.`);
+  };
+
   const handleDeleteApplication = async (app: CandidateApplication) => {
     setBusyAppId(app.id);
     try {
       await deleteDoc(doc(db, 'jobs', app.jobId, 'applications', app.id));
       if (app.interviewId) {
         await deleteDoc(doc(db, 'interviews', app.interviewId)).catch(() => undefined);
+      }
+      if (app.statusToken && VALID_STATUS_TOKEN_RE.test(app.statusToken)) {
+        await deleteDoc(doc(db, 'application_statuses', app.statusToken)).catch(() => undefined);
       }
       if (inspectedApp?.id === app.id) {
         setInspectedApp(null);
@@ -1919,11 +2163,15 @@ export const CompanyDashboard: React.FC<CompanyDashboardProps> = ({
     setBannerMsg(null);
     try {
       const scheduledIso = session.securityTelemetry?.scheduledAtIso;
+      const replyToEmail = (hrReplyToInput || profile?.hrReplyToEmail || '').trim() || undefined;
+      const emailSignature = (emailSignatureInput || profile?.emailSignature || '').trim() || undefined;
       const inviteRes = await apiSendMockInvites({
         jobId: session.jobId,
         companyName: session.companyName,
         jobTitle: session.jobTitle,
         scheduledAtText: scheduledIso ? new Date(scheduledIso).toLocaleString() : '',
+        replyToEmail,
+        emailSignature,
         recipients: [
           {
             id: app.id,
@@ -1975,11 +2223,15 @@ export const CompanyDashboard: React.FC<CompanyDashboardProps> = ({
 
       if (recipients.length === 0) return;
       const firstScheduled = pendingMockInviteSessions[0]?.securityTelemetry?.scheduledAtIso;
+      const replyToEmail = (hrReplyToInput || profile?.hrReplyToEmail || '').trim() || undefined;
+      const emailSignature = (emailSignatureInput || profile?.emailSignature || '').trim() || undefined;
       const inviteRes = await apiSendMockInvites({
         jobId: selectedJob.id,
         companyName: selectedJob.companyName,
         jobTitle: selectedJob.title,
         scheduledAtText: firstScheduled ? new Date(firstScheduled).toLocaleString() : '',
+        replyToEmail,
+        emailSignature,
         recipients,
       });
       setMockInviteResults(inviteRes.results);
@@ -2028,6 +2280,7 @@ export const CompanyDashboard: React.FC<CompanyDashboardProps> = ({
 
       const scheduledAtIso = resolveScheduledIso();
       const scheduledAtTs = scheduledAtIso ? Timestamp.fromDate(new Date(scheduledAtIso)) : null;
+      const expiresAt = Timestamp.fromMillis(Date.now() + 72 * 3600_000);
       const interviewId = generateSafeId('int');
       const batch = writeBatch(db);
 
@@ -2051,6 +2304,7 @@ export const CompanyDashboard: React.FC<CompanyDashboardProps> = ({
         questions: generated.questions,
         answers: [],
         scheduledAtTs,
+        expiresAt,
         securityTelemetry: {
           tabSwitches: 0,
           focusLosses: 0,
@@ -2077,15 +2331,20 @@ export const CompanyDashboard: React.FC<CompanyDashboardProps> = ({
       });
 
       await batch.commit();
+      await syncStatusTokensForTokens([app.statusToken], 'Mock Interview Scheduled');
 
       let inviteRes: Awaited<ReturnType<typeof apiSendMockInvites>> | null = null;
       let emailDispatchError = '';
+      const replyToEmail = (hrReplyToInput || profile?.hrReplyToEmail || '').trim() || undefined;
+      const emailSignature = (emailSignatureInput || profile?.emailSignature || '').trim() || undefined;
       try {
         inviteRes = await apiSendMockInvites({
           jobId: selectedJob.id,
           companyName: selectedJob.companyName,
           jobTitle: selectedJob.title,
           scheduledAtText: scheduledAtIso ? new Date(scheduledAtIso).toLocaleString() : '',
+          replyToEmail,
+          emailSignature,
           recipients: [
             {
               id: app.id,
@@ -2157,6 +2416,7 @@ export const CompanyDashboard: React.FC<CompanyDashboardProps> = ({
 
       const scheduledAtIso = resolveScheduledIso();
       const scheduledAtTs = scheduledAtIso ? Timestamp.fromDate(new Date(scheduledAtIso)) : null;
+      const expiresAt = Timestamp.fromMillis(Date.now() + 72 * 3600_000);
       const batch = writeBatch(db);
       const recipients: Array<{ id: string; fullName: string; email: string; interviewUrl: string }> = [];
 
@@ -2211,6 +2471,7 @@ export const CompanyDashboard: React.FC<CompanyDashboardProps> = ({
           questions: generated.questions,
           answers: [],
           scheduledAtTs,
+          expiresAt,
           securityTelemetry: {
             tabSwitches: 0,
             focusLosses: 0,
@@ -2245,15 +2506,23 @@ export const CompanyDashboard: React.FC<CompanyDashboardProps> = ({
       }
 
       await batch.commit();
+      await syncStatusTokensForTokens(
+        targetBatch.map((a) => a.statusToken),
+        'Mock Interview Scheduled'
+      );
 
       let inviteRes: Awaited<ReturnType<typeof apiSendMockInvites>> | null = null;
       let emailDispatchError = '';
+      const replyToEmail = (hrReplyToInput || profile?.hrReplyToEmail || '').trim() || undefined;
+      const emailSignature = (emailSignatureInput || profile?.emailSignature || '').trim() || undefined;
       try {
         inviteRes = await apiSendMockInvites({
           jobId: selectedJob.id,
           companyName: selectedJob.companyName,
           jobTitle: selectedJob.title,
           scheduledAtText: scheduledAtIso ? new Date(scheduledAtIso).toLocaleString() : '',
+          replyToEmail,
+          emailSignature,
           recipients,
         });
       } catch (emailErr) {
@@ -2298,11 +2567,13 @@ export const CompanyDashboard: React.FC<CompanyDashboardProps> = ({
     setBannerMsg(null);
     try {
       const { report } = await apiEvaluateInterview({
+        interviewId: session.id,
         jobId: session.jobId,
         jobTitle: session.jobTitle,
         questions: session.questions as unknown as Array<Record<string, unknown>>,
         answers: session.answers as unknown as Array<Record<string, unknown>>,
         securityTelemetry: session.securityTelemetry as unknown as Record<string, unknown>,
+        turnTimings: session.turnTimings,
         requiredSkills: session.securityTelemetry?.requiredSkills || selectedJob?.requiredSkills || [],
         responsibilities: session.securityTelemetry?.responsibilities || selectedJob?.responsibilities || [],
       });
@@ -2346,6 +2617,10 @@ export const CompanyDashboard: React.FC<CompanyDashboardProps> = ({
         });
       }
       await batch.commit();
+      await syncStatusTokensForTokens(
+        [applicationById.get(session.applicationId)?.statusToken],
+        'Final Stage'
+      );
       if (selectedInterviewReport?.id === session.id) {
         setSelectedInterviewReport(null);
       }
@@ -2379,6 +2654,10 @@ export const CompanyDashboard: React.FC<CompanyDashboardProps> = ({
         });
       }
       await batch.commit();
+      await syncStatusTokensForTokens(
+        evaluatedMockSessions.map((s) => applicationById.get(s.applicationId)?.statusToken),
+        'Final Stage'
+      );
       await Promise.all([loadWorkspaceData(), loadApplicationsForJob(selectedJob.id, true)]);
       setActiveTab('mailer');
       showBanner(
@@ -2399,6 +2678,10 @@ export const CompanyDashboard: React.FC<CompanyDashboardProps> = ({
         status: 'rejected',
         updatedAt: serverTimestamp(),
       });
+      await syncStatusTokensForTokens(
+        [applicationById.get(session.applicationId)?.statusToken],
+        'Not Selected'
+      );
       if (selectedInterviewReport?.id === session.id) {
         setSelectedInterviewReport(null);
       }
@@ -2424,11 +2707,13 @@ export const CompanyDashboard: React.FC<CompanyDashboardProps> = ({
       for (const session of submitted) {
         try {
           const { report } = await apiEvaluateInterview({
+            interviewId: session.id,
             jobId: session.jobId,
             jobTitle: session.jobTitle,
             questions: session.questions as unknown as Array<Record<string, unknown>>,
             answers: session.answers as unknown as Array<Record<string, unknown>>,
             securityTelemetry: session.securityTelemetry as unknown as Record<string, unknown>,
+            turnTimings: session.turnTimings,
             requiredSkills: session.securityTelemetry?.requiredSkills || selectedJob?.requiredSkills || [],
             responsibilities: session.securityTelemetry?.responsibilities || selectedJob?.responsibilities || [],
           });
@@ -2481,12 +2766,16 @@ export const CompanyDashboard: React.FC<CompanyDashboardProps> = ({
     setBannerMsg(null);
     try {
       const targetBatch = activeNotSelectedRecipients.slice(0, 50);
+      const replyToEmail = (hrReplyToInput || profile?.hrReplyToEmail || '').trim() || undefined;
+      const emailSignature = (emailSignatureInput || profile?.emailSignature || '').trim() || undefined;
       const res = await apiSendCandidateFeedback({
         jobId: selectedJob.id,
         companyName: selectedJob.companyName,
         jobTitle: selectedJob.title,
         customMessage: feedbackCustomMessage,
         hadMockInterview: true,
+        replyToEmail,
+        emailSignature,
         recipients: targetBatch.map((c) => {
           const linked = c.interviewId ? interviewById.get(c.interviewId) : undefined;
           const completedMock =
@@ -2512,15 +2801,18 @@ export const CompanyDashboard: React.FC<CompanyDashboardProps> = ({
       }
 
       const batch = writeBatch(db);
+      const rejectedTokens: Array<string | undefined> = [];
       for (const item of res.results) {
         if (item.status !== 'failed' && item.candidateId) {
           batch.update(doc(db, 'jobs', selectedJob.id, 'applications', item.candidateId), {
             status: 'rejected',
             updatedAt: serverTimestamp(),
           });
+          rejectedTokens.push(applicationById.get(item.candidateId)?.statusToken);
         }
       }
       await batch.commit();
+      await syncStatusTokensForTokens(rejectedTokens, 'Not Selected');
       await loadApplicationsForJob(selectedJob.id, true);
 
       const sentCount = res.results.filter((r) => r.status === 'sent_smtp').length;
@@ -2564,6 +2856,8 @@ export const CompanyDashboard: React.FC<CompanyDashboardProps> = ({
           hadMockInterview: completedMock,
         };
       });
+      const replyToEmail = (hrReplyToInput || profile?.hrReplyToEmail || '').trim() || undefined;
+      const emailSignature = (emailSignatureInput || profile?.emailSignature || '').trim() || undefined;
       const res = await apiSendTopInvites({
         jobId: selectedJob.id,
         companyName: selectedJob.companyName,
@@ -2573,6 +2867,8 @@ export const CompanyDashboard: React.FC<CompanyDashboardProps> = ({
         meetingLink,
         customMessage,
         hadMockInterview: recipientPayloads.some((r) => r.hadMockInterview),
+        replyToEmail,
+        emailSignature,
         recipients: recipientPayloads,
       });
 
@@ -2597,6 +2893,7 @@ export const CompanyDashboard: React.FC<CompanyDashboardProps> = ({
         });
       }
       const invitedIds = new Set<string>();
+      const invitedTokens: Array<string | undefined> = [];
       for (const item of res.results) {
         if (item.status !== 'failed' && item.candidateId) {
           invitedIds.add(item.candidateId);
@@ -2604,6 +2901,7 @@ export const CompanyDashboard: React.FC<CompanyDashboardProps> = ({
             status: 'invited_main',
             updatedAt: serverTimestamp(),
           });
+          invitedTokens.push(applicationById.get(item.candidateId)?.statusToken);
         }
       }
       const dispatchId = generateSafeId('mail');
@@ -2622,6 +2920,7 @@ export const CompanyDashboard: React.FC<CompanyDashboardProps> = ({
         createdAt: serverTimestamp(),
       });
       await batch.commit();
+      await syncStatusTokensForTokens(invitedTokens, 'Final Stage');
 
       // Exclude remaining un-invited final_review candidates from Top-N auto-selection so they wait in Polite Notices instead of auto-promoting
       const remainingFinalIds = finalReviewEligibleApps
@@ -2735,6 +3034,13 @@ export const CompanyDashboard: React.FC<CompanyDashboardProps> = ({
         });
       }
 
+      await syncStatusTokensForTokens(
+        jobApps
+          .filter((a) => String(a.status || '') !== 'rejected')
+          .map((a) => (typeof a.statusToken === 'string' ? a.statusToken : undefined)),
+        'Hiring Closed'
+      );
+
       await loadWorkspaceData();
       if (!options?.silentTabSwitch) {
         setActiveTab('retention');
@@ -2747,7 +3053,7 @@ export const CompanyDashboard: React.FC<CompanyDashboardProps> = ({
     } finally {
       setRetentionBusyJobId('');
     }
-  }, [loadWorkspaceData, platformRetentionHours, user.uid]);
+  }, [loadWorkspaceData, platformRetentionHours, syncStatusTokensForTokens, user.uid]);
 
   const navItems: Array<{ key: TabKey; label: string; icon: React.ComponentType<{ className?: string }> }> = [
     { key: 'overview', label: t(lang, 'overview'), icon: LayoutDashboard },
@@ -2783,7 +3089,8 @@ export const CompanyDashboard: React.FC<CompanyDashboardProps> = ({
   }, [commandQuery, navItems, jobs, applications]);
 
   return (
-    <div className="min-h-screen bg-[#FAFAFA] text-neutral-900 flex">
+    <>
+    <div className={printScorecardOpen ? 'min-h-screen bg-[#FAFAFA] text-neutral-900 flex no-print' : 'min-h-screen bg-[#FAFAFA] text-neutral-900 flex'}>
       {/* Desktop Sidebar (248px Linear-grade rail) */}
       <aside className="hidden lg:flex lg:flex-col lg:w-[248px] bg-[#F7F7F8] border-r border-black/[0.06] shrink-0">
         <div className="h-14 px-4 flex items-center justify-between border-b border-black/[0.06]">
@@ -3252,26 +3559,66 @@ export const CompanyDashboard: React.FC<CompanyDashboardProps> = ({
 
                   {/* Company Profile & Verification Summary Bar */}
                   <div className="saas-surface rounded-xl p-5 space-y-4">
-                    <div className="max-w-md">
-                      <label className="block text-xs font-medium text-neutral-600 mb-1.5">
-                        {t(lang, 'companyNameLabel')}
-                      </label>
-                      <div className="flex items-center gap-2">
+                    <div className="grid grid-cols-1 lg:grid-cols-2 gap-5">
+                      <div>
+                        <label className="block text-xs font-medium text-neutral-600 mb-1.5">
+                          {t(lang, 'companyNameLabel')}
+                        </label>
+                        <div className="flex items-center gap-2">
+                          <input
+                            type="text"
+                            maxLength={120}
+                            value={companyNameInput}
+                            onChange={(e) => setCompanyNameInput(e.target.value)}
+                            className="saas-input"
+                          />
+                          <button
+                            type="button"
+                            onClick={() => void handleSaveCompanyName()}
+                            className="px-3.5 py-2 text-xs font-medium text-neutral-800 bg-neutral-100 hover:bg-neutral-200 rounded-lg transition-colors whitespace-nowrap shrink-0"
+                          >
+                            {t(lang, 'save')}
+                          </button>
+                        </div>
+                      </div>
+
+                      <div>
+                        <label className="block text-xs font-medium text-neutral-600 mb-1.5">
+                          HR Reply-To Email (Outbound Candidate Replies)
+                        </label>
                         <input
-                          type="text"
-                          maxLength={120}
-                          value={companyNameInput}
-                          onChange={(e) => setCompanyNameInput(e.target.value)}
+                          type="email"
+                          maxLength={140}
+                          value={hrReplyToInput}
+                          onChange={(e) => setHrReplyToInput(e.target.value)}
+                          placeholder="hr@yourcompany.com"
                           className="saas-input"
                         />
-                        <button
-                          type="button"
-                          onClick={() => void handleSaveCompanyName()}
-                          className="px-3.5 py-2 text-xs font-medium text-neutral-800 bg-neutral-100 hover:bg-neutral-200 rounded-lg transition-colors whitespace-nowrap shrink-0"
-                        >
-                          {t(lang, 'save')}
-                        </button>
                       </div>
+                    </div>
+
+                    <div className="flex flex-col sm:flex-row sm:items-end justify-between gap-3">
+                      <div className="flex-1">
+                        <label className="block text-xs font-medium text-neutral-600 mb-1.5">
+                          Default Email Signature (Mock & Final Interview Emails)
+                        </label>
+                        <textarea
+                          rows={2}
+                          maxLength={300}
+                          value={emailSignatureInput}
+                          onChange={(e) => setEmailSignatureInput(e.target.value)}
+                          placeholder="e.g. Talent Team · Hiring Desk"
+                          className="saas-input text-xs"
+                        />
+                      </div>
+                      <button
+                        type="button"
+                        disabled={savingHrEmailSettings}
+                        onClick={() => void handleSaveHrEmailSettings()}
+                        className="px-3.5 py-2 text-xs font-medium text-white bg-neutral-950 hover:bg-neutral-800 rounded-lg disabled:opacity-50 transition-colors whitespace-nowrap shrink-0"
+                      >
+                        {savingHrEmailSettings ? 'Saving...' : 'Save HR Email Settings'}
+                      </button>
                     </div>
 
                     <div className="pt-3 border-t border-black/[0.05] flex flex-wrap items-center justify-between gap-3 text-xs text-neutral-500">
@@ -4498,7 +4845,7 @@ export const CompanyDashboard: React.FC<CompanyDashboardProps> = ({
                           />
                         </div>
 
-                        <div className="flex flex-wrap items-center gap-3 text-xs text-neutral-500">
+                        <div className="flex flex-wrap items-center gap-2.5 text-xs text-neutral-500">
                           <span className="font-mono tabular-nums text-neutral-700">
                             Active in CV Rank: <strong>{cvRankStageApps.length}</strong>
                           </span>
@@ -4515,6 +4862,26 @@ export const CompanyDashboard: React.FC<CompanyDashboardProps> = ({
                             <span className="font-mono tabular-nums text-neutral-400">
                               {cvRejectedCount} rejected
                             </span>
+                          )}
+                          {applications.length > 0 && (
+                            <div className="inline-flex items-center gap-1.5 pl-1">
+                              <button
+                                type="button"
+                                onClick={handleExportApplicationsCsv}
+                                className="inline-flex items-center gap-1.5 px-2.5 py-1.5 text-xs font-medium text-neutral-700 bg-white border border-black/[0.1] rounded-lg hover:bg-neutral-100 transition-colors"
+                              >
+                                <Download className="w-3.5 h-3.5" />
+                                <span>Export CSV</span>
+                              </button>
+                              <button
+                                type="button"
+                                onClick={() => setPrintScorecardOpen(true)}
+                                className="inline-flex items-center gap-1.5 px-2.5 py-1.5 text-xs font-medium text-neutral-700 bg-white border border-black/[0.1] rounded-lg hover:bg-neutral-100 transition-colors"
+                              >
+                                <Printer className="w-3.5 h-3.5" />
+                                <span>Print Scorecard</span>
+                              </button>
+                            </div>
                           )}
                         </div>
                       </div>
@@ -4657,13 +5024,30 @@ export const CompanyDashboard: React.FC<CompanyDashboardProps> = ({
                                       {app.aiRank > 0 ? `#${app.aiRank}` : '—'}
                                     </td>
                                     <td className="py-3 px-4">
-                                      <button
-                                        type="button"
-                                        onClick={() => setInspectedApp(app)}
-                                        className="font-medium text-[13px] text-neutral-950 hover:text-blue-600 text-left transition-colors"
-                                      >
-                                        {app.fullName}
-                                      </button>
+                                      <div className="flex flex-wrap items-center gap-2">
+                                        <button
+                                          type="button"
+                                          onClick={() => setInspectedApp(app)}
+                                          className="font-medium text-[13px] text-neutral-950 hover:text-blue-600 text-left transition-colors"
+                                        >
+                                          {app.fullName}
+                                        </button>
+                                        {app.manualOverride === 'promoted' && (
+                                          <span className="text-[10px] font-mono uppercase tracking-wide px-1.5 py-0.5 rounded bg-emerald-50 text-emerald-700 border border-emerald-200/80">
+                                            Promoted
+                                          </span>
+                                        )}
+                                        {app.manualOverride === 'rejected' && (
+                                          <span className="text-[10px] font-mono uppercase tracking-wide px-1.5 py-0.5 rounded bg-red-50 text-red-700 border border-red-200/80">
+                                            Rejected
+                                          </span>
+                                        )}
+                                        {app.reviewerNote && (
+                                          <span className="text-[10px] font-mono px-1.5 py-0.5 rounded bg-neutral-100 text-neutral-600 border border-black/[0.06]">
+                                            Note
+                                          </span>
+                                        )}
+                                      </div>
                                       <p className="text-xs text-neutral-500 mt-0.5">
                                         {app.yearsExperience} yrs · {app.skills.slice(0, 4).join(', ')}
                                       </p>
@@ -5287,6 +5671,11 @@ export const CompanyDashboard: React.FC<CompanyDashboardProps> = ({
                                         #{idx + 1}
                                       </span>
                                       {cand.fullName}
+                                      {cand.manualOverride === 'promoted' && (
+                                        <span className="ml-2 text-[10px] font-mono uppercase px-1.5 py-0.5 rounded bg-emerald-50 text-emerald-700 border border-emerald-200/80">
+                                          Promoted
+                                        </span>
+                                      )}
                                     </p>
                                     <p className="text-xs text-neutral-500 truncate">{cand.email}</p>
                                   </div>
@@ -5736,6 +6125,50 @@ export const CompanyDashboard: React.FC<CompanyDashboardProps> = ({
                 </div>
               )}
 
+              <div className="border border-black/[0.07] rounded-xl p-4 bg-[#FAFAFA] space-y-3">
+                <div className="flex items-center justify-between gap-2">
+                  <p className="text-xs font-semibold text-neutral-900">
+                    Private Reviewer Note & Ranking Override
+                  </p>
+                  <span className="text-[11px] text-neutral-400">Visible only to your team</span>
+                </div>
+                <textarea
+                  rows={2}
+                  maxLength={600}
+                  value={inspectedNoteInput}
+                  onChange={(e) => setInspectedNoteInput(e.target.value)}
+                  placeholder="Add private screening comments, salary fit, or interview observations..."
+                  className="saas-input text-xs bg-white"
+                />
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <select
+                    value={inspectedOverrideInput}
+                    onChange={(e) =>
+                      setInspectedOverrideInput(e.target.value as 'none' | 'promoted' | 'rejected')
+                    }
+                    className="saas-input w-auto py-1.5 text-xs bg-white"
+                  >
+                    <option value="none">Manual Override: None</option>
+                    <option value="promoted">Manual Override: Promoted (Priority)</option>
+                    <option value="rejected">Manual Override: Rejected</option>
+                  </select>
+                  <button
+                    type="button"
+                    disabled={savingReviewerEdits}
+                    onClick={() =>
+                      void handleSaveReviewerFeedback(
+                        inspectedApp,
+                        inspectedNoteInput,
+                        inspectedOverrideInput
+                      )
+                    }
+                    className="px-3.5 py-1.5 text-xs font-medium text-white bg-neutral-950 hover:bg-neutral-800 rounded-lg disabled:opacity-50 transition-colors"
+                  >
+                    {savingReviewerEdits ? 'Saving...' : 'Save Note & Override'}
+                  </button>
+                </div>
+              </div>
+
               <div>
                 <div className="flex items-center justify-between gap-2 mb-1.5">
                   <p className="text-xs font-medium text-neutral-600">
@@ -6154,5 +6587,127 @@ export const CompanyDashboard: React.FC<CompanyDashboardProps> = ({
         </div>
       )}
     </div>
+
+    {printScorecardOpen && selectedJob && (
+      <div className="fixed inset-0 z-50 bg-black/40 backdrop-blur-[1px] flex items-start justify-center p-4 sm:p-8 overflow-y-auto print-scorecard-overlay">
+        <div className="w-full max-w-4xl bg-white border border-black/[0.1] rounded-xl shadow-2xl overflow-hidden print-scorecard-sheet">
+          <div className="px-6 py-4 border-b border-black/[0.08] flex flex-wrap items-center justify-between gap-3 no-print">
+            <div>
+              <h3 className="font-display text-base font-semibold text-neutral-950">
+                Candidate Evaluation Scorecard
+              </h3>
+              <p className="text-xs text-neutral-500">
+                Print or Save as PDF via your browser print dialog.
+              </p>
+            </div>
+            <div className="flex items-center gap-2">
+              <button
+                type="button"
+                onClick={() => window.print()}
+                className="inline-flex items-center gap-1.5 px-3.5 py-1.5 text-xs font-medium text-white bg-neutral-950 hover:bg-neutral-800 rounded-lg transition-colors"
+              >
+                <Printer className="w-3.5 h-3.5" />
+                <span>Print / Save PDF</span>
+              </button>
+              <button
+                type="button"
+                onClick={() => setPrintScorecardOpen(false)}
+                className="px-3 py-1.5 text-xs font-medium text-neutral-700 bg-neutral-100 hover:bg-neutral-200 rounded-lg transition-colors"
+              >
+                Close
+              </button>
+            </div>
+          </div>
+
+          <div className="p-6 sm:p-8 space-y-6">
+            <div className="border-b border-black/[0.1] pb-4 flex flex-wrap items-start justify-between gap-4">
+              <div>
+                <p className="text-[11px] font-mono uppercase tracking-wider text-neutral-500">
+                  {selectedJob.companyName} · Hiring Scorecard
+                </p>
+                <h2 className="font-display text-xl font-bold text-neutral-950 mt-1">
+                  {selectedJob.title}
+                </h2>
+                <p className="text-xs text-neutral-600 mt-1">
+                  {[selectedJob.department, selectedJob.location, selectedJob.employmentType, selectedJob.experienceLevel]
+                    .filter(Boolean)
+                    .join(' · ')}
+                </p>
+              </div>
+              <div className="text-right font-mono text-xs text-neutral-500">
+                <p>Candidates: {applications.length}</p>
+                <p>Generated: {new Date().toLocaleDateString()}</p>
+              </div>
+            </div>
+
+            <div className="space-y-4">
+              {applications.map((app, index) => (
+                <div
+                  key={app.id}
+                  className="border border-black/[0.08] rounded-xl p-4 space-y-2.5 print-break-inside-avoid"
+                >
+                  <div className="flex flex-wrap items-start justify-between gap-3">
+                    <div>
+                      <div className="flex flex-wrap items-center gap-2">
+                        <span className="font-mono text-xs font-semibold text-neutral-500">
+                          {app.aiRank > 0 ? `#${app.aiRank}` : `#${index + 1}`}
+                        </span>
+                        <h3 className="font-display text-sm font-semibold text-neutral-950">
+                          {app.fullName}
+                        </h3>
+                        <span className="text-[11px] font-mono uppercase px-1.5 py-0.5 rounded bg-neutral-100 text-neutral-700">
+                          {app.status.replace('_', ' ')}
+                        </span>
+                        {app.manualOverride && app.manualOverride !== 'none' && (
+                          <span className="text-[11px] font-mono uppercase px-1.5 py-0.5 rounded bg-neutral-900 text-white">
+                            {app.manualOverride}
+                          </span>
+                        )}
+                      </div>
+                      <p className="text-xs text-neutral-600 mt-0.5">
+                        {app.email}
+                        {app.phone ? ` · ${app.phone}` : ''} · {app.yearsExperience} yrs exp
+                        {app.education ? ` · ${app.education}` : ''}
+                      </p>
+                    </div>
+                    <div className="font-mono text-xs text-right tabular-nums text-neutral-700">
+                      <p>
+                        CV Match: <strong>{app.aiScore}%</strong> (Skills {app.skillMatchScore}% · Scope {app.responsibilityMatchScore}%)
+                      </p>
+                      {(app.mockScore > 0 || app.integrityScore > 0) && (
+                        <p>
+                          Mock Exam: <strong>{app.mockScore}%</strong> · Integrity: <strong>{app.integrityScore}%</strong>
+                        </p>
+                      )}
+                    </div>
+                  </div>
+
+                  {app.matchedSkills.length > 0 && (
+                    <p className="text-xs text-neutral-700">
+                      <span className="font-medium text-neutral-900">Matched Skills:</span>{' '}
+                      {app.matchedSkills.join(', ')}
+                    </p>
+                  )}
+
+                  {app.aiReasoning && (
+                    <p className="text-xs text-neutral-600 leading-relaxed">
+                      <span className="font-medium text-neutral-900">AI Assessment:</span>{' '}
+                      {app.aiReasoning}
+                    </p>
+                  )}
+
+                  {app.reviewerNote && (
+                    <p className="text-xs text-neutral-800 bg-neutral-50 border border-black/[0.06] rounded-md px-3 py-2">
+                      <span className="font-medium">Reviewer Note:</span> {app.reviewerNote}
+                    </p>
+                  )}
+                </div>
+              ))}
+            </div>
+          </div>
+        </div>
+      </div>
+    )}
+    </>
   );
 };

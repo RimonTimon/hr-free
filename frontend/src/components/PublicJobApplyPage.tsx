@@ -1,8 +1,8 @@
 import React, { useEffect, useRef, useState } from 'react';
 import { doc, onSnapshot, serverTimestamp, setDoc } from 'firebase/firestore';
-import { Upload, CheckCircle2, FileText, ArrowLeft, Loader2, ChevronDown, X } from 'lucide-react';
+import { Upload, CheckCircle2, FileText, ArrowLeft, Loader2, ChevronDown, X, Copy, Check, ExternalLink } from 'lucide-react';
 import { db, generateSafeId, handleFirestoreError, OperationType } from '../lib/firebase';
-import { apiExtractCv } from '../lib/api';
+import { apiExtractCv, apiPrepareApplication, apiRollbackPrepareApplication, ApiError } from '../lib/api';
 import type { JobPost, LanguageCode } from '../types';
 
 interface PublicJobApplyPageProps {
@@ -93,7 +93,7 @@ const applyCopy: Record<
     hideText: 'Hide text input',
     dropHint: 'Drop your CV here or click to browse',
     dropSub: 'PDF, DOCX, or TXT · Max 5 MB',
-    parsing: 'Parsing resume...',
+    parsing: 'Parsing & scanning resume...',
     removeFile: 'Remove file',
     autoFill: 'Auto-Fill',
     pastePlaceholder: 'Paste your CV text...',
@@ -131,7 +131,7 @@ const applyCopy: Record<
     hideText: 'টেক্সট বক্স লুকান',
     dropHint: 'আপনার সিভি এখানে ড্রপ করুন বা ফাইল বেছে নিন',
     dropSub: 'PDF, DOCX, বা TXT · সর্বোচ্চ ৫ MB',
-    parsing: 'সিভি পড়া হচ্ছে...',
+    parsing: 'সিভি পড়া ও স্ক্যান হচ্ছে...',
     removeFile: 'ফাইল সরান',
     autoFill: 'অটো-ফিল',
     pastePlaceholder: 'আপনার সিভি টেক্সট এখানে পেস্ট করুন...',
@@ -186,9 +186,74 @@ export const PublicJobApplyPage: React.FC<PublicJobApplyPageProps> = ({ jobId, o
   const [cvText, setCvText] = useState('');
   const [cvFileName, setCvFileName] = useState('');
 
+  const turnstileSiteKey = ((import.meta.env.VITE_TURNSTILE_SITE_KEY as string | undefined) || '').trim();
+  const turnstileRef = useRef<HTMLDivElement | null>(null);
+  const turnstileWidgetIdRef = useRef<string | null>(null);
+  const [turnstileToken, setTurnstileToken] = useState('');
+
   const [submitting, setSubmitting] = useState(false);
   const [submitError, setSubmitError] = useState('');
   const [submittedRef, setSubmittedRef] = useState('');
+  const [submittedStatusToken, setSubmittedStatusToken] = useState('');
+  const [copiedStatusLink, setCopiedStatusLink] = useState(false);
+
+  const resetTurnstileWidget = () => {
+    if (!turnstileSiteKey) return;
+    setTurnstileToken('');
+    const wid = turnstileWidgetIdRef.current;
+    if (wid) {
+      (window.turnstile as { reset?: (id?: string) => void } | undefined)?.reset?.(wid);
+    }
+  };
+
+  useEffect(() => {
+    if (!turnstileSiteKey || loading || loadError || !job || submittedRef || !turnstileRef.current) return;
+    let mounted = true;
+
+    const renderWidget = () => {
+      if (!mounted || !turnstileRef.current || !window.turnstile) return;
+      if (turnstileWidgetIdRef.current && window.turnstile.remove) {
+        window.turnstile.remove(turnstileWidgetIdRef.current);
+        turnstileWidgetIdRef.current = null;
+      }
+      turnstileWidgetIdRef.current = window.turnstile.render(turnstileRef.current, {
+        sitekey: turnstileSiteKey,
+        theme: 'light',
+        callback: (token: string) => {
+          if (mounted) setTurnstileToken(token);
+        },
+        'expired-callback': () => {
+          if (mounted) setTurnstileToken('');
+        },
+      });
+    };
+
+    if (window.turnstile) {
+      renderWidget();
+    } else {
+      const existingScript = document.querySelector<HTMLScriptElement>(
+        'script[src*="challenges.cloudflare.com/turnstile"]'
+      );
+      if (!existingScript) {
+        const script = document.createElement('script');
+        script.src = 'https://challenges.cloudflare.com/turnstile/v0/api.js?render=explicit';
+        script.async = true;
+        script.defer = true;
+        script.onload = renderWidget;
+        document.head.appendChild(script);
+      } else {
+        existingScript.addEventListener('load', renderWidget);
+      }
+    }
+
+    return () => {
+      mounted = false;
+      if (turnstileWidgetIdRef.current && window.turnstile?.remove) {
+        window.turnstile.remove(turnstileWidgetIdRef.current);
+        turnstileWidgetIdRef.current = null;
+      }
+    };
+  }, [turnstileSiteKey, loading, loadError, job, submittedRef]);
 
   useEffect(() => {
     setLoading(true);
@@ -238,11 +303,16 @@ export const PublicJobApplyPage: React.FC<PublicJobApplyPageProps> = ({ jobId, o
       setExtractError('Upload a PDF, DOCX, or TXT file, or paste at least 30 characters of CV text.');
       return;
     }
+    if (turnstileSiteKey && !turnstileToken) {
+      setExtractError('Please complete the security verification check below, then click Auto-Fill or re-upload your CV.');
+      return;
+    }
     setExtractError('');
     setExtractNotice('');
     setExtracting(true);
+    const tokenUsed = turnstileToken;
     try {
-      const data = await apiExtractCv(fileToUse, pastedCv, job?.id || jobId);
+      const data = await apiExtractCv(fileToUse, pastedCv, job?.id || jobId, tokenUsed);
       setFullName(data.fullName || fullName);
       setEmail(data.email || email);
       setPhone(data.phone || phone);
@@ -254,12 +324,18 @@ export const PublicJobApplyPage: React.FC<PublicJobApplyPageProps> = ({ jobId, o
       setCvFileName(data.cvFileName || fileToUse?.name || 'pasted-cv.txt');
 
       if (data.meta?.fallbackUsed) {
-        if (data.meta.fallbackReason === 'pdf_requires_gemini') {
+        if (data.meta.fallbackReason === 'pdf_requires_ocr' || data.meta.fallbackReason === 'pdf_requires_gemini') {
           setShowPasteBox(true);
-          setExtractNotice('Scanned PDF detected. Paste your CV text or verify fields below.');
+          setExtractNotice('Scanned PDF could not be read automatically. Paste your CV text or verify fields below.');
+        } else if (data.meta?.ocrUsed) {
+          const ocrLabel = data.meta.ocrSource === 'openrouter_vision' ? 'OpenRouter Vision' : 'Tesseract';
+          setExtractNotice(`OCR applied (${ocrLabel}) & fields auto-filled from document parser. Please review before submitting.`);
         } else {
           setExtractNotice('Fields auto-filled from document parser. Please review before submitting.');
         }
+      } else if (data.meta?.ocrUsed) {
+        const ocrLabel = data.meta.ocrSource === 'openrouter_vision' ? 'OpenRouter Vision' : 'Tesseract';
+        setExtractNotice(`OCR applied (${ocrLabel}) — review extracted details below before submitting.`);
       } else if ((data.meta?.compressionSavedPct ?? 0) >= 15) {
         setExtractNotice(
           `CV parsed & compressed (~${data.meta.compressionSavedPct}% smaller) for fast review and minimal storage.`
@@ -269,6 +345,9 @@ export const PublicJobApplyPage: React.FC<PublicJobApplyPageProps> = ({ jobId, o
       setExtractError(err instanceof Error ? err.message : 'CV extraction failed.');
     } finally {
       setExtracting(false);
+      if (tokenUsed) {
+        resetTurnstileWidget();
+      }
     }
   };
 
@@ -350,6 +429,11 @@ export const PublicJobApplyPage: React.FC<PublicJobApplyPageProps> = ({ jobId, o
       // Ignore storage read errors
     }
 
+    if (turnstileSiteKey && !turnstileToken) {
+      setSubmitError('Please complete the security verification check before submitting.');
+      return;
+    }
+
     const skills = skillsText
       .split(',')
       .map((s) => s.trim())
@@ -359,7 +443,17 @@ export const PublicJobApplyPage: React.FC<PublicJobApplyPageProps> = ({ jobId, o
     const appId = generateSafeId('app');
     const path = `jobs/${job.id}/applications/${appId}`;
     setSubmitting(true);
+    let preparedLock: { lockKey: string; statusToken: string } | null = null;
+    const tokenUsed = turnstileToken;
     try {
+      const prep = await apiPrepareApplication({
+        jobId: job.id,
+        email: cleanEmail,
+        applicationId: appId,
+        turnstileToken: tokenUsed,
+      });
+      preparedLock = { lockKey: prep.lockKey, statusToken: prep.statusToken };
+
       await setDoc(doc(db, 'jobs', job.id, 'applications', appId), {
         jobId: job.id,
         companyId: job.companyId,
@@ -383,9 +477,28 @@ export const PublicJobApplyPage: React.FC<PublicJobApplyPageProps> = ({ jobId, o
         interviewId: '',
         mockScore: 0,
         integrityScore: 0,
+        reviewerNote: '',
+        manualOverride: 'none',
+        statusToken: prep.statusToken,
         createdAt: serverTimestamp(),
         updatedAt: serverTimestamp(),
       });
+
+      if (!prep.serverPersistedStatus) {
+        try {
+          await setDoc(doc(db, 'application_statuses', prep.statusToken), {
+            jobId: job.id,
+            companyId: job.companyId,
+            jobTitle: job.title.slice(0, 140),
+            companyName: job.companyName.slice(0, 120),
+            stageLabel: 'Received',
+            updatedAt: serverTimestamp(),
+          });
+        } catch {
+          // Non-fatal if status doc write is blocked
+        }
+      }
+
       try {
         const priorList = JSON.parse(localStorage.getItem(appliedStorageKey) || '[]') as string[];
         const nextList = Array.isArray(priorList) ? Array.from(new Set([...priorList, normalizedEmail])) : [normalizedEmail];
@@ -393,19 +506,36 @@ export const PublicJobApplyPage: React.FC<PublicJobApplyPageProps> = ({ jobId, o
       } catch {
         // Ignore storage write errors
       }
+      setSubmittedStatusToken(prep.statusToken);
       setSubmittedRef(appId);
     } catch (err) {
-      const code = (err as { code?: string })?.code || '';
-      const rawMsg = err instanceof Error ? err.message : '';
-      if (code === 'permission-denied' || rawMsg.toLowerCase().includes('permission')) {
-        setSubmitError(
-          'CV intake has closed for this position (moved to screening/interviews), so new applications cannot be submitted.'
-        );
+      if (preparedLock) {
+        void apiRollbackPrepareApplication({
+          jobId: job.id,
+          lockKey: preparedLock.lockKey,
+          statusToken: preparedLock.statusToken,
+        });
+      }
+      if (tokenUsed) {
+        resetTurnstileWidget();
+      }
+      if (err instanceof ApiError && err.status === 409) {
+        setSubmitError(err.message || 'An application with this email has already been submitted for this role.');
+      } else if (err instanceof ApiError) {
+        setSubmitError(err.message || 'Unable to verify application. Please try again.');
       } else {
-        try {
-          handleFirestoreError(err, OperationType.CREATE, path);
-        } catch {
-          setSubmitError('Unable to submit application. Please check your details and try again.');
+        const code = (err as { code?: string })?.code || '';
+        const rawMsg = err instanceof Error ? err.message : '';
+        if (code === 'permission-denied' || rawMsg.toLowerCase().includes('permission')) {
+          setSubmitError(
+            'CV intake has closed for this position (moved to screening/interviews), so new applications cannot be submitted.'
+          );
+        } else {
+          try {
+            handleFirestoreError(err, OperationType.CREATE, path);
+          } catch {
+            setSubmitError('Unable to submit application. Please check your details and try again.');
+          }
         }
       }
     } finally {
@@ -493,7 +623,7 @@ export const PublicJobApplyPage: React.FC<PublicJobApplyPageProps> = ({ jobId, o
             </button>
           </div>
         ) : submittedRef ? (
-          <div className="saas-surface rounded-xl p-10 text-center max-w-md mx-auto">
+          <div className="saas-surface rounded-xl p-10 text-center max-w-lg mx-auto">
             <CheckCircle2 className="w-9 h-9 text-emerald-700 mx-auto mb-4" />
             <h1 className="font-display text-xl font-semibold tracking-tight text-neutral-950">
               {applyCopy[lang].receivedTitle}
@@ -503,9 +633,51 @@ export const PublicJobApplyPage: React.FC<PublicJobApplyPageProps> = ({ jobId, o
               <span className="font-medium text-neutral-950">{job.title}</span> {applyCopy[lang].atWord}{' '}
               <span className="font-medium text-neutral-950">{job.companyName}</span>.
             </p>
-            <div className="mt-6 pt-5 border-t border-black/[0.06] text-xs text-neutral-500 font-mono tabular-nums">
+            <div className="mt-5 pt-5 border-t border-black/[0.06] text-xs text-neutral-500 font-mono tabular-nums">
               Ref · {submittedRef}
             </div>
+            {submittedStatusToken && (
+              <div className="mt-5 rounded-xl bg-neutral-50 border border-black/[0.07] p-4 text-left space-y-3">
+                <div>
+                  <p className="text-xs font-semibold text-neutral-900">Track Your Application Status</p>
+                  <p className="mt-0.5 text-[11px] text-neutral-500">
+                    Bookmark this private link to see real-time progress without signing in.
+                  </p>
+                </div>
+                <div className="flex flex-wrap items-center gap-2">
+                  <button
+                    type="button"
+                    onClick={() => {
+                      const url = `${window.location.origin}/status/${submittedStatusToken}`;
+                      void navigator.clipboard.writeText(url);
+                      setCopiedStatusLink(true);
+                      window.setTimeout(() => setCopiedStatusLink(false), 2000);
+                    }}
+                    className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium text-neutral-800 bg-white border border-black/[0.09] hover:bg-neutral-100 rounded-lg transition-colors"
+                  >
+                    {copiedStatusLink ? (
+                      <>
+                        <Check className="w-3.5 h-3.5 text-emerald-700" />
+                        <span>Copied Link</span>
+                      </>
+                    ) : (
+                      <>
+                        <Copy className="w-3.5 h-3.5" />
+                        <span>Copy Status Link</span>
+                      </>
+                    )}
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => onNavigate(`/status/${submittedStatusToken}`)}
+                    className="inline-flex items-center gap-1.5 px-3.5 py-1.5 text-xs font-medium text-white bg-neutral-950 hover:bg-neutral-800 rounded-lg transition-colors"
+                  >
+                    <ExternalLink className="w-3.5 h-3.5" />
+                    <span>Open Tracker</span>
+                  </button>
+                </div>
+              </div>
+            )}
           </div>
         ) : (
           <div className="grid grid-cols-1 lg:grid-cols-12 gap-10 items-start">
@@ -788,13 +960,19 @@ export const PublicJobApplyPage: React.FC<PublicJobApplyPageProps> = ({ jobId, o
                   <p className="text-xs text-red-600 font-medium">{submitError}</p>
                 )}
 
+                {turnstileSiteKey && (
+                  <div className="pt-1">
+                    <div ref={turnstileRef} />
+                  </div>
+                )}
+
                 <div className="pt-2 flex flex-wrap items-center justify-between gap-4">
                   <span className="text-xs text-neutral-400">
                     {applyCopy[lang].autoPurgeNote}
                   </span>
                   <button
                     type="submit"
-                    disabled={submitting || extracting}
+                    disabled={submitting || extracting || (Boolean(turnstileSiteKey) && !turnstileToken)}
                     className="px-5 py-2.5 text-sm font-medium text-white bg-neutral-950 rounded-lg hover:bg-neutral-800 transition-colors disabled:opacity-60 whitespace-nowrap shrink-0"
                   >
                     {submitting ? applyCopy[lang].submittingBtn : applyCopy[lang].submitBtn}

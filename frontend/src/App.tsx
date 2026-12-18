@@ -48,6 +48,9 @@ const MockInterviewExamPage = lazy(() =>
 const SuperAdminPanel = lazy(() =>
   import('./components/SuperAdminPanel').then((m) => ({ default: m.SuperAdminPanel }))
 );
+const CandidateStatusPage = lazy(() =>
+  import('./components/CandidateStatusPage').then((m) => ({ default: m.CandidateStatusPage }))
+);
 
 function RouteLoader() {
   return (
@@ -344,6 +347,16 @@ function AppShell() {
     return (
       <Suspense fallback={<RouteLoader />}>
         <MockInterviewExamPage interviewId={interviewMatch[1]} onNavigate={navigate} />
+      </Suspense>
+    );
+  }
+
+  // Read-only Candidate Application Status Tracker (/status/:token) — no auth required
+  const statusMatch = pathname.match(/^\/status\/([a-zA-Z0-9_-]{24,64})\/?$/);
+  if (statusMatch) {
+    return (
+      <Suspense fallback={<RouteLoader />}>
+        <CandidateStatusPage statusToken={statusMatch[1]} onNavigate={navigate} />
       </Suspense>
     );
   }

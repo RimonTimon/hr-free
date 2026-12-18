@@ -98,6 +98,7 @@ service cloud.firestore {
           'uid', 'displayName', 'email', 'companyName',
           'companyWebsite', 'country', 'companySize', 'industry',
           'recruiterRole', 'linkedInUrl', 'verificationStatus', 'onboardingCompleted',
+          'hrReplyToEmail', 'emailSignature',
           'role', 'status', 'createdAt', 'updatedAt'
         ])
         && isValidId(data.uid)
@@ -112,6 +113,8 @@ service cloud.firestore {
         && (!('linkedInUrl' in data) || isValidString(data.linkedInUrl, 0, 240))
         && (!('verificationStatus' in data) || data.verificationStatus in ['domain_verified', 'website_verified', 'pending_review'])
         && (!('onboardingCompleted' in data) || data.onboardingCompleted is bool)
+        && (!('hrReplyToEmail' in data) || isValidString(data.hrReplyToEmail, 0, 140))
+        && (!('emailSignature' in data) || isValidString(data.emailSignature, 0, 300))
         && data.role in ['company', 'moderator', 'super_admin']
         && data.status in ['active', 'suspended']
         && data.createdAt is timestamp
@@ -194,7 +197,9 @@ service cloud.firestore {
           'cvText', 'cvFileName', 'status', 'aiScore',
           'skillMatchScore', 'responsibilityMatchScore', 'aiRank',
           'matchedSkills', 'missingSkills', 'aiReasoning',
-          'interviewId', 'mockScore', 'integrityScore', 'createdAt', 'updatedAt'
+          'interviewId', 'mockScore', 'integrityScore',
+          'reviewerNote', 'manualOverride', 'statusToken',
+          'createdAt', 'updatedAt'
         ])
         && data.jobId == jobId
         && isValidId(data.companyId)
@@ -218,6 +223,9 @@ service cloud.firestore {
         && isValidString(data.interviewId, 0, 128)
         && data.mockScore is number && data.mockScore >= 0 && data.mockScore <= 100
         && data.integrityScore is number && data.integrityScore >= 0 && data.integrityScore <= 100
+        && (!('reviewerNote' in data) || isValidString(data.reviewerNote, 0, 600))
+        && (!('manualOverride' in data) || data.manualOverride in ['none', 'promoted', 'rejected'])
+        && (!('statusToken' in data) || data.statusToken == '' || (isValidId(data.statusToken) && data.statusToken.size() >= 24 && data.statusToken.size() <= 64))
         && data.createdAt is timestamp
         && data.updatedAt is timestamp;
     }
@@ -249,8 +257,8 @@ service cloud.firestore {
         && data.keys().hasOnly([
           'jobId', 'companyId', 'applicationId', 'candidateFirstName',
           'jobTitle', 'companyName', 'accessMode', 'status',
-          'questions', 'answers', 'securityTelemetry', 'aiReport',
-          'scheduledAtTs', 'startedAt', 'submittedAt', 'createdAt', 'updatedAt'
+          'questions', 'answers', 'securityTelemetry', 'turnTimings', 'aiReport',
+          'scheduledAtTs', 'expiresAt', 'startedAt', 'submittedAt', 'createdAt', 'updatedAt'
         ])
         && isValidId(data.jobId)
         && isValidId(data.companyId)
@@ -263,11 +271,24 @@ service cloud.firestore {
         && data.questions is list && data.questions.size() >= 1 && data.questions.size() <= 10
         && data.answers is list && data.answers.size() <= 10
         && isValidTelemetryMap(data.securityTelemetry)
+        && (!('turnTimings' in data) || (data.turnTimings is list && data.turnTimings.size() <= 10))
         && (!('aiReport' in data) || data.aiReport == null || data.aiReport is map)
         && (!('scheduledAtTs' in data) || data.scheduledAtTs == null || data.scheduledAtTs is timestamp)
+        && (!('expiresAt' in data) || data.expiresAt == null || data.expiresAt is timestamp)
         && (!('startedAt' in data) || data.startedAt == null || data.startedAt is timestamp)
         && (!('submittedAt' in data) || data.submittedAt == null || data.submittedAt is timestamp)
         && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidApplicationStatus(data) {
+      return data.keys().hasAll(['jobId', 'companyId', 'jobTitle', 'companyName', 'stageLabel', 'updatedAt'])
+        && data.keys().hasOnly(['jobId', 'companyId', 'jobTitle', 'companyName', 'stageLabel', 'updatedAt'])
+        && isValidId(data.jobId)
+        && isValidId(data.companyId)
+        && isValidString(data.jobTitle, 1, 140)
+        && isValidString(data.companyName, 1, 120)
+        && data.stageLabel in ['Received', 'Under Review', 'Mock Interview Scheduled', 'Final Stage', 'Hiring Closed', 'Not Selected']
         && data.updatedAt is timestamp;
     }
 
@@ -418,7 +439,7 @@ service cloud.firestore {
             && incoming().diff(existing()).affectedKeys().hasOnly([
               'displayName', 'companyName', 'companyWebsite', 'country',
               'companySize', 'industry', 'recruiterRole', 'linkedInUrl',
-              'onboardingCompleted', 'updatedAt'
+              'onboardingCompleted', 'hrReplyToEmail', 'emailSignature', 'updatedAt'
             ]))
         );
       allow delete: if isValidId(userId)
@@ -590,6 +611,8 @@ service cloud.firestore {
           && incoming().mockScore == 0
           && incoming().integrityScore == 0
           && incoming().interviewId == ''
+          && (!('reviewerNote' in incoming()) || incoming().reviewerNote == '')
+          && (!('manualOverride' in incoming()) || incoming().manualOverride == 'none')
           && incoming().createdAt == request.time
           && incoming().updatedAt == request.time
           && exists(/databases/$(database)/documents/jobs/$(jobId))
@@ -615,7 +638,8 @@ service cloud.firestore {
                 ]) ||
                 incoming().diff(existing()).affectedKeys().hasOnly(['status', 'updatedAt']) ||
                 incoming().diff(existing()).affectedKeys().hasOnly(['interviewId', 'status', 'updatedAt']) ||
-                incoming().diff(existing()).affectedKeys().hasOnly(['mockScore', 'integrityScore', 'updatedAt'])
+                incoming().diff(existing()).affectedKeys().hasOnly(['mockScore', 'integrityScore', 'updatedAt']) ||
+                incoming().diff(existing()).affectedKeys().hasOnly(['reviewerNote', 'manualOverride', 'status', 'updatedAt'])
               ))
           );
         allow delete: if isValidId(jobId)
@@ -660,6 +684,7 @@ service cloud.firestore {
           (existing().status in ['pending', 'in_progress']
             && incoming().status in ['in_progress', 'submitted']
             && (!('scheduledAtTs' in existing()) || existing().scheduledAtTs == null || request.time >= existing().scheduledAtTs)
+            && (!('expiresAt' in existing()) || existing().expiresAt == null || request.time <= existing().expiresAt)
             && (!('startedAt' in incoming()) || incoming().startedAt == null || (
               ('startedAt' in existing()) && existing().startedAt != null
                 ? incoming().startedAt == existing().startedAt
@@ -667,11 +692,12 @@ service cloud.firestore {
             ))
             && (incoming().status != 'submitted' || incoming().submittedAt == request.time)
             && isTelemetryMonotonic(existing().securityTelemetry, incoming().securityTelemetry)
+            && (!('turnTimings' in existing()) || !('turnTimings' in incoming()) || incoming().turnTimings.size() >= existing().turnTimings.size())
             && (!('scheduledAtIso' in existing().securityTelemetry) || incoming().securityTelemetry.scheduledAtIso == existing().securityTelemetry.scheduledAtIso)
             && exists(/databases/$(database)/documents/jobs/$(existing().jobId))
             && get(/databases/$(database)/documents/jobs/$(existing().jobId)).data.status in ['published', 'mock_interview', 'final_interview']
             && incoming().diff(existing()).affectedKeys().hasOnly([
-              'answers', 'securityTelemetry', 'status', 'startedAt', 'submittedAt', 'updatedAt'
+              'answers', 'securityTelemetry', 'turnTimings', 'status', 'startedAt', 'submittedAt', 'updatedAt'
             ])) ||
           (isVerifiedUser()
             && (existing().companyId == request.auth.uid || isAdmin())
@@ -738,6 +764,43 @@ service cloud.firestore {
       allow create: if isValidId(secretId) && isAdmin() && isValidAdminSecrets(incoming()) && incoming().updatedAt == request.time;
       allow update: if isValidId(secretId) && isAdmin() && isValidAdminSecrets(incoming()) && incoming().updatedAt == request.time;
       allow delete: if isValidId(secretId) && isAdmin();
+    }
+
+    // 9. Candidate Public Status Tracker (Get-Only by Unguessable Token, Zero PII)
+    match /application_statuses/{statusToken} {
+      allow get: if isValidId(statusToken) && statusToken.size() >= 24 && statusToken.size() <= 64;
+      allow list: if false;
+      allow create: if isValidId(statusToken)
+        && statusToken.size() >= 24
+        && statusToken.size() <= 64
+        && isValidApplicationStatus(incoming())
+        && incoming().stageLabel == 'Received'
+        && incoming().updatedAt == request.time
+        && (
+          (exists(/databases/$(database)/documents/jobs/$(incoming().jobId))
+            && get(/databases/$(database)/documents/jobs/$(incoming().jobId)).data.status == 'published'
+            && incoming().companyId == get(/databases/$(database)/documents/jobs/$(incoming().jobId)).data.companyId)
+          || (isVerifiedUser() && (incoming().companyId == request.auth.uid || isAdmin()))
+        );
+      allow update: if isValidId(statusToken)
+        && statusToken.size() >= 24
+        && statusToken.size() <= 64
+        && isVerifiedUser()
+        && isValidApplicationStatus(incoming())
+        && incoming().jobId == existing().jobId
+        && incoming().companyId == existing().companyId
+        && incoming().updatedAt == request.time
+        && (existing().companyId == request.auth.uid || isAdmin());
+      allow delete: if isValidId(statusToken)
+        && statusToken.size() >= 24
+        && statusToken.size() <= 64
+        && isVerifiedUser()
+        && (existing().companyId == request.auth.uid || isAdmin());
+    }
+
+    // 10. Server-Managed Duplicate CV Prevention Locks (Client Access Strictly Denied)
+    match /application_locks/{lockKey} {
+      allow read, write: if false;
     }
   }
 }
