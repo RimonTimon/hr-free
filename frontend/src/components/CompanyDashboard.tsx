@@ -188,12 +188,18 @@ function downloadEmlFile(res: EmailDispatchItemResult): void {
 
 function formatEmailStatusMeta(res: EmailDispatchItemResult): { label: string; className: string } {
   if (res.status === 'sent_smtp') {
-    return { label: 'Sent (Gmail SMTP)', className: 'text-zinc-950 font-semibold' };
+    return {
+      label: 'Sent (Gmail SMTP)',
+      className: 'text-emerald-800 bg-emerald-50 border border-emerald-200 px-2 py-0.5 rounded-md font-semibold',
+    };
   }
   if (res.status === 'queued_ready') {
     return { label: 'Ready (Browser Send)', className: 'text-zinc-700' };
   }
-  return { label: 'Failed', className: 'text-zinc-950 font-semibold underline' };
+  return {
+    label: 'Failed',
+    className: 'text-red-800 bg-red-50 border border-red-200 px-2 py-0.5 rounded-md font-semibold',
+  };
 }
 
 const VALID_STATUS_TOKEN_RE = /^st_[A-Za-z0-9_-]{20,60}$/;
@@ -937,7 +943,7 @@ export const CompanyDashboard: React.FC<CompanyDashboardProps> = ({
               {res.fullName} ({res.email})
             </p>
             {variant === 'card' && <p className="text-zinc-500 truncate">{res.subject}</p>}
-            {res.error && <p className="text-zinc-900 font-medium text-[11px] truncate">{res.error}</p>}
+            {res.error && <p className="text-red-700 font-medium text-[11px] truncate">{res.error}</p>}
           </div>
           <div className="flex flex-wrap items-center gap-3 shrink-0">
             <span className={`font-medium ${statusMeta.className}`}>{statusMeta.label}</span>
@@ -3306,17 +3312,23 @@ export const CompanyDashboard: React.FC<CompanyDashboardProps> = ({
 
           {bannerMsg && (
             <div
+              role="status"
+              aria-live="polite"
               className={`rounded-lg border px-4 py-2.5 flex items-center justify-between gap-4 text-xs font-medium ${
                 bannerMsg.type === 'error'
-                  ? 'bg-zinc-100 border-zinc-950/25 text-zinc-950'
-                  : 'bg-white border-zinc-950/[0.08] text-zinc-800'
+                  ? 'bg-red-50 border-red-200 text-red-900'
+                  : 'bg-emerald-50 border-emerald-200 text-emerald-900'
               }`}
             >
               <span>{bannerMsg.text}</span>
               <button
                 type="button"
                 onClick={() => setBannerMsg(null)}
-                className="text-zinc-500 hover:text-zinc-950 underline shrink-0"
+                className={`underline shrink-0 ${
+                  bannerMsg.type === 'error'
+                    ? 'text-red-700 hover:text-red-950'
+                    : 'text-emerald-700 hover:text-emerald-950'
+                }`}
               >
                 {t('dismiss')}
               </button>

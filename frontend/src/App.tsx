@@ -75,9 +75,15 @@ function AppShell() {
 
   const [sendingVerification, setSendingVerification] = useState(false);
   const [checkingVerification, setCheckingVerification] = useState(false);
-  const [verificationFeedback, setVerificationFeedback] = useState('');
+  const [verificationFeedback, setVerificationFeedback] = useState<{
+    type: 'success' | 'error';
+    text: string;
+  } | null>(null);
   const [checkingApproval, setCheckingApproval] = useState(false);
-  const [approvalFeedback, setApprovalFeedback] = useState('');
+  const [approvalFeedback, setApprovalFeedback] = useState<{
+    type: 'success' | 'error' | 'info';
+    text: string;
+  } | null>(null);
   const autoSentVerificationUidsRef = useRef<Set<string>>(new Set());
 
   const navigate = useCallback((nextPath: string) => {
@@ -96,8 +102,8 @@ function AppShell() {
 
   const syncUserWorkspaceState = useCallback(async (firebaseUser: User | null) => {
     setSignupBlocked(false);
-    setVerificationFeedback('');
-    setApprovalFeedback('');
+    setVerificationFeedback(null);
+    setApprovalFeedback(null);
 
     if (!firebaseUser) {
       setUser(null);
@@ -249,20 +255,22 @@ function AppShell() {
       if (!current || sendingVerification) return;
       const targetEmail = getEffectiveUserEmail(current);
       if (!targetEmail) {
-        setVerificationFeedback(
-          'No email address was returned by this login session. Enable "Link accounts that use the same email" in Firebase Console → Authentication → Settings → User account linking, then click Switch Google Account.'
-        );
+        setVerificationFeedback({
+          type: 'error',
+          text: 'No email address was returned by this login session. Enable "Link accounts that use the same email" in Firebase Console → Authentication → Settings → User account linking, then click Switch Google Account.',
+        });
         return;
       }
       setSendingVerification(true);
-      setVerificationFeedback('');
+      setVerificationFeedback(null);
       try {
         await sendVerificationEmail(current);
-        setVerificationFeedback(
-          `Verification link sent to ${targetEmail}. Check Inbox, Spam, or Updates, open the link, then tap "I've Verified — Continue".`
-        );
+        setVerificationFeedback({
+          type: 'success',
+          text: `Verification link sent to ${targetEmail}. Check Inbox, Spam, or Updates, open the link, then tap "I've Verified — Continue".`,
+        });
       } catch (err) {
-        setVerificationFeedback(formatVerificationError(err));
+        setVerificationFeedback({ type: 'error', text: formatVerificationError(err) });
       } finally {
         setSendingVerification(false);
       }
@@ -283,7 +291,7 @@ function AppShell() {
   const handleCheckVerificationStatus = async () => {
     if (!user || checkingVerification) return;
     setCheckingVerification(true);
-    setVerificationFeedback('');
+    setVerificationFeedback(null);
     try {
       await user.reload();
       await user.getIdToken(true);
@@ -291,14 +299,16 @@ function AppShell() {
       if (isUserEmailEffectivelyVerified(refreshed)) {
         await syncUserWorkspaceState(refreshed);
       } else {
-        setVerificationFeedback(
-          'Email is not verified yet. Check your Inbox, Spam, or Updates folder for the Firebase verification link, or switch to a Gmail account.'
-        );
+        setVerificationFeedback({
+          type: 'error',
+          text: 'Email is not verified yet. Check your Inbox, Spam, or Updates folder for the Firebase verification link, or switch to a Gmail account.',
+        });
       }
     } catch (err) {
-      setVerificationFeedback(
-        err instanceof Error ? err.message : 'Could not refresh session. Please try again.'
-      );
+      setVerificationFeedback({
+        type: 'error',
+        text: err instanceof Error ? err.message : 'Could not refresh session. Please try again.',
+      });
     } finally {
       setCheckingVerification(false);
     }
@@ -307,7 +317,7 @@ function AppShell() {
   const handleRefreshApprovalStatus = async () => {
     if (!user || checkingApproval) return;
     setCheckingApproval(true);
-    setApprovalFeedback('');
+    setApprovalFeedback(null);
     try {
       await user.getIdToken(true);
       const [resolvedRole, freshSnap] = await Promise.all([
@@ -319,13 +329,22 @@ function AppShell() {
         const freshProfile = freshSnap.data() as UserProfile;
         setProfile(freshProfile);
         if (freshProfile.verificationStatus === 'pending_review' && !resolvedRole) {
-          setApprovalFeedback('Still awaiting administrator review and approval. Please check back shortly.');
+          setApprovalFeedback({
+            type: 'info',
+            text: 'Still awaiting administrator review and approval. Please check back shortly.',
+          });
+        } else {
+          setApprovalFeedback({
+            type: 'success',
+            text: 'Your company workspace has been approved!',
+          });
         }
       }
     } catch (err) {
-      setApprovalFeedback(
-        err instanceof Error ? err.message : 'Unable to refresh approval status right now.'
-      );
+      setApprovalFeedback({
+        type: 'error',
+        text: err instanceof Error ? err.message : 'Unable to refresh approval status right now.',
+      });
     } finally {
       setCheckingApproval(false);
     }
@@ -382,8 +401,15 @@ function AppShell() {
         </div>
 
         {verificationFeedback && (
-          <div className="rounded-lg bg-zinc-50 border border-zinc-950/[0.08] px-3.5 py-2.5 text-xs text-zinc-700 text-left">
-            {verificationFeedback}
+          <div
+            role="status"
+            className={`rounded-lg border px-3.5 py-2.5 text-xs text-left font-medium ${
+              verificationFeedback.type === 'success'
+                ? 'bg-emerald-50 border-emerald-200 text-emerald-900'
+                : 'bg-red-50 border-red-200 text-red-900'
+            }`}
+          >
+            {verificationFeedback.text}
           </div>
         )}
 
@@ -617,8 +643,17 @@ function AppShell() {
               </div>
 
               {approvalFeedback && (
-                <p className="rounded-lg bg-zinc-50 border border-zinc-950/[0.08] px-3.5 py-2 text-xs text-zinc-700">
-                  {approvalFeedback}
+                <p
+                  role="status"
+                  className={`rounded-lg border px-3.5 py-2 text-xs font-medium ${
+                    approvalFeedback.type === 'success'
+                      ? 'bg-emerald-50 border-emerald-200 text-emerald-900'
+                      : approvalFeedback.type === 'error'
+                        ? 'bg-red-50 border-red-200 text-red-900'
+                        : 'bg-zinc-50 border-zinc-950/[0.08] text-zinc-700'
+                  }`}
+                >
+                  {approvalFeedback.text}
                 </p>
               )}
 

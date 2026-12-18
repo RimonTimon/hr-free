@@ -635,7 +635,9 @@ export const MockInterviewExamPage: React.FC<MockInterviewExamPageProps> = ({
           <h1 className="font-display text-lg font-bold tracking-tight text-zinc-950">
             Session Unavailable
           </h1>
-          <p className="mt-1.5 text-sm text-zinc-600">{error}</p>
+          <p className="mt-2.5 text-sm text-red-900 bg-red-50 border border-red-200 rounded-lg px-3.5 py-2.5">
+            {error || 'Unable to load this assessment session.'}
+          </p>
           <button
             type="button"
             onClick={() => onNavigate('/')}
@@ -723,12 +725,14 @@ export const MockInterviewExamPage: React.FC<MockInterviewExamPageProps> = ({
       <main className="flex-1 max-w-4xl w-full mx-auto px-4 sm:px-6 py-8">
         {submittedDone ? (
           <div className="saas-surface rounded-2xl p-8 sm:p-10 text-center max-w-md mx-auto">
-            <CheckCircle2 className="w-10 h-10 text-zinc-950 mx-auto mb-4" />
+            <div className="w-12 h-12 rounded-full bg-emerald-50 border border-emerald-200 flex items-center justify-center mx-auto mb-4">
+              <CheckCircle2 className="w-6 h-6 text-emerald-600" />
+            </div>
             <h1 className="font-display text-xl font-bold tracking-tight text-zinc-950">
               Assessment Submitted
             </h1>
-            <p className="mt-2 text-sm text-zinc-600 leading-relaxed">
-              Your responses have been delivered to <span className="font-semibold text-zinc-950">{session.companyName}</span>.
+            <p className="mt-3 rounded-lg bg-emerald-50 border border-emerald-200 px-3.5 py-2 text-xs text-emerald-900 font-medium leading-relaxed">
+              Your responses have been delivered to <span className="font-semibold">{session.companyName}</span>.
             </p>
             <div className="mt-6 pt-5 border-t border-zinc-950/[0.08] flex flex-wrap justify-center gap-3 text-xs text-zinc-500 font-mono tabular-nums">
               <span>Answered: {answersList.length || session.answers?.length || session.questions.length}</span>
@@ -818,8 +822,11 @@ export const MockInterviewExamPage: React.FC<MockInterviewExamPageProps> = ({
             </div>
 
             {securityNotice && (
-              <div className="bg-zinc-950 text-white rounded-lg px-4 py-2 flex items-center gap-2 text-xs font-medium">
-                <ShieldAlert className="w-4 h-4 shrink-0" />
+              <div
+                role="alert"
+                className="bg-red-50 border border-red-200 text-red-900 rounded-lg px-4 py-2 flex items-center gap-2 text-xs font-medium"
+              >
+                <ShieldAlert className="w-4 h-4 text-red-600 shrink-0" />
                 <span>{securityNotice}</span>
               </div>
             )}

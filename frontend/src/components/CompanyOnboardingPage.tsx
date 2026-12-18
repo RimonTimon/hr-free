@@ -472,7 +472,10 @@ export const CompanyOnboardingPage: React.FC<CompanyOnboardingPageProps> = ({
             </label>
 
             {errorMsg && (
-              <div className="rounded-lg border border-zinc-950/20 bg-zinc-100 px-3.5 py-2.5 text-xs text-zinc-950 font-medium">
+              <div
+                role="alert"
+                className="rounded-lg border border-red-200 bg-red-50 px-3.5 py-2.5 text-xs text-red-900 font-medium"
+              >
                 {errorMsg}
               </div>
             )}

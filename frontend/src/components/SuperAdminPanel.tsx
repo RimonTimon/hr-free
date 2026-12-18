@@ -236,6 +236,7 @@ export const SuperAdminPanel: React.FC<SuperAdminPanelProps> = ({
 
   const [loading, setLoading] = useState(true);
   const [pingResult, setPingResult] = useState<string>('');
+  const [pingOk, setPingOk] = useState<boolean>(true);
   const [rotationTestResults, setRotationTestResults] = useState<
     Array<{ slotId: string; provider: AIProvider; model: string; ok: boolean; latencyMs: number; error?: string }>
   >([]);
@@ -794,6 +795,7 @@ export const SuperAdminPanel: React.FC<SuperAdminPanelProps> = ({
   const handleTestRotation = async () => {
     setPinging(true);
     setPingResult('');
+    setPingOk(true);
     setRotationTestResults([]);
     try {
       const res = await apiTestRotationPing(true);
@@ -801,10 +803,12 @@ export const SuperAdminPanel: React.FC<SuperAdminPanelProps> = ({
       if (res.results && res.results.length > 0) {
         setRotationTestResults(res.results);
       }
+      setPingOk(Boolean(res.ok));
       setPingResult(
         `${res.reply} · Primary test: ${res.usedProvider} / ${res.usedModel} (${res.latencyMs}ms)`
       );
     } catch (err) {
+      setPingOk(false);
       setPingResult(err instanceof Error ? err.message : 'Connection test failed.');
     } finally {
       setPinging(false);
@@ -1762,17 +1766,23 @@ export const SuperAdminPanel: React.FC<SuperAdminPanelProps> = ({
       <main className="max-w-6xl mx-auto px-4 sm:px-6 lg:px-8 py-7 space-y-6">
         {notice && (
           <div
-            className={`rounded-xl border px-4 py-2.5 flex items-center justify-between gap-4 text-[13px] ${
+            role="status"
+            aria-live="polite"
+            className={`rounded-xl border px-4 py-2.5 flex items-center justify-between gap-4 text-[13px] font-medium ${
               notice.type === 'error'
-                ? 'bg-zinc-100 border-zinc-950/25 text-zinc-950 font-medium'
-                : 'bg-white border-zinc-950/[0.08] text-zinc-800'
+                ? 'bg-red-50 border-red-200 text-red-900'
+                : 'bg-emerald-50 border-emerald-200 text-emerald-900'
             }`}
           >
             <span>{notice.text}</span>
             <button
               type="button"
               onClick={() => setNotice(null)}
-              className="text-xs font-medium text-zinc-500 hover:text-zinc-950 shrink-0"
+              className={`text-xs font-medium shrink-0 ${
+                notice.type === 'error'
+                  ? 'text-red-700 hover:text-red-950'
+                  : 'text-emerald-700 hover:text-emerald-950'
+              }`}
             >
               Dismiss
             </button>
@@ -2574,7 +2584,15 @@ export const SuperAdminPanel: React.FC<SuperAdminPanelProps> = ({
                         className="saas-input text-xs font-mono"
                       />
                       {autoFixedNote && (
-                        <p className="text-[11px] text-zinc-800 font-medium">{autoFixedNote}</p>
+                        <p
+                          className={`text-[11px] rounded-md px-2.5 py-1.5 border font-medium ${
+                            autoFixedNote.startsWith('Only ')
+                              ? 'bg-red-50 border-red-200 text-red-900'
+                              : 'bg-emerald-50 border-emerald-200 text-emerald-900'
+                          }`}
+                        >
+                          {autoFixedNote}
+                        </p>
                       )}
                     </div>
 
@@ -2676,22 +2694,38 @@ export const SuperAdminPanel: React.FC<SuperAdminPanelProps> = ({
                     </div>
 
                     {pingResult && (
-                      <div className="px-5 py-3 bg-zinc-950 text-white text-xs space-y-2">
+                      <div
+                        className={`px-5 py-3 border-y text-xs space-y-2 ${
+                          pingOk
+                            ? 'bg-emerald-50 border-emerald-200 text-emerald-950'
+                            : 'bg-red-50 border-red-200 text-red-950'
+                        }`}
+                      >
                         <div className="flex items-center justify-between gap-3 font-mono">
-                          <span className="truncate">{pingResult}</span>
+                          <span className="truncate font-medium">{pingResult}</span>
                           <button
                             type="button"
                             onClick={() => {
                               setPingResult('');
                               setRotationTestResults([]);
                             }}
-                            className="text-zinc-400 hover:text-white text-[11px] shrink-0"
+                            className={`text-[11px] font-sans font-medium shrink-0 ${
+                              pingOk
+                                ? 'text-emerald-700 hover:text-emerald-950'
+                                : 'text-red-700 hover:text-red-950'
+                            }`}
                           >
                             Clear
                           </button>
                         </div>
                         {rotationTestResults.length > 0 && (
-                          <div className="divide-y divide-white/10 border-t border-white/10 pt-1.5 font-mono text-[11px]">
+                          <div
+                            className={`divide-y border-t pt-1.5 font-mono text-[11px] ${
+                              pingOk
+                                ? 'divide-emerald-200/70 border-emerald-200/80'
+                                : 'divide-red-200/70 border-red-200/80'
+                            }`}
+                          >
                             {rotationTestResults.map((r) => {
                               const isInvalidKey =
                                 !r.ok &&
@@ -2704,12 +2738,18 @@ export const SuperAdminPanel: React.FC<SuperAdminPanelProps> = ({
                                     <span className="truncate">
                                       {r.provider === 'openai_compatible' ? 'OpenRouter' : 'Groq'} · {r.model}
                                     </span>
-                                    <span className={r.ok ? 'text-white font-semibold shrink-0' : 'text-zinc-400 shrink-0'}>
+                                    <span
+                                      className={
+                                        r.ok
+                                          ? 'text-emerald-700 font-semibold shrink-0'
+                                          : 'text-red-700 font-semibold shrink-0'
+                                      }
+                                    >
                                       {r.ok ? `OK (${r.latencyMs}ms)` : `ERR: ${r.error || 'Failed'}`}
                                     </span>
                                   </div>
                                   {isInvalidKey && (
-                                    <p className="font-sans text-[11px] text-zinc-300">
+                                    <p className="font-sans text-[11px] text-red-800">
                                       Tip: Invalid or expired key — click Delete on this row below and paste a fresh API key.
                                     </p>
                                   )}
@@ -3055,10 +3095,10 @@ export const SuperAdminPanel: React.FC<SuperAdminPanelProps> = ({
                           <div
                             role="alert"
                             aria-live="polite"
-                            className={`rounded-lg px-3.5 py-2.5 border text-xs leading-relaxed ${
+                            className={`rounded-lg px-3.5 py-2.5 border text-xs leading-relaxed font-medium ${
                               emailSaveResult.ok
-                                ? 'bg-zinc-950 text-white border-zinc-950 font-medium'
-                                : 'bg-zinc-100 text-zinc-950 border-zinc-950/30 font-medium'
+                                ? 'bg-emerald-50 text-emerald-900 border-emerald-200'
+                                : 'bg-red-50 text-red-900 border-red-200'
                             }`}
                           >
                             {emailSaveResult.text}
@@ -3102,10 +3142,11 @@ export const SuperAdminPanel: React.FC<SuperAdminPanelProps> = ({
                       </button>
                       {emailTestResult && (
                         <p
+                          role="alert"
                           className={`text-[11px] rounded-lg px-3 py-2 border font-medium ${
                             emailTestResult.ok
-                              ? 'bg-white border-zinc-950/15 text-zinc-950'
-                              : 'bg-zinc-100 border-zinc-950/25 text-zinc-950'
+                              ? 'bg-emerald-50 border-emerald-200 text-emerald-900'
+                              : 'bg-red-50 border-red-200 text-red-900'
                           }`}
                         >
                           {emailTestResult.text}
@@ -3184,7 +3225,7 @@ export const SuperAdminPanel: React.FC<SuperAdminPanelProps> = ({
                             </span>
                           </div>
                           {agent.lastError && (
-                            <p className="mt-1 text-[11px] text-zinc-800 font-mono truncate">
+                            <p className="mt-1 text-[11px] text-red-700 font-mono truncate">
                               Last error: {agent.lastError}
                             </p>
                           )}
@@ -3223,10 +3264,12 @@ export const SuperAdminPanel: React.FC<SuperAdminPanelProps> = ({
 
                       {testOut && (
                         <p
-                          className={`text-xs font-mono rounded-lg px-3 py-2 border ${
+                          className={`text-xs font-mono rounded-lg px-3 py-2 border font-medium ${
                             testOut.startsWith('Failed')
-                              ? 'bg-zinc-100 border-zinc-950/25 text-zinc-950'
-                              : 'bg-zinc-50 border-zinc-950/[0.06] text-zinc-700'
+                              ? 'bg-red-50 border-red-200 text-red-900'
+                              : testOut === 'Testing...'
+                                ? 'bg-zinc-50 border-zinc-950/[0.08] text-zinc-700'
+                                : 'bg-emerald-50 border-emerald-200 text-emerald-900'
                           }`}
                         >
                           {testOut}
@@ -3675,7 +3718,7 @@ export const SuperAdminPanel: React.FC<SuperAdminPanelProps> = ({
                                 : 'Set FIREBASE_SERVICE_ACCOUNT_JSON on host'}
                           </p>
                           {agentStatus?.serviceAccount?.lastHydrationError && (
-                            <p className="text-[11px] text-zinc-900 font-medium break-words">
+                            <p className="text-[11px] text-red-700 font-medium break-words">
                               {agentStatus.serviceAccount.lastHydrationError}
                             </p>
                           )}
@@ -3692,7 +3735,7 @@ export const SuperAdminPanel: React.FC<SuperAdminPanelProps> = ({
                               : 'No cron purge executed since boot'}
                           </p>
                           {agentStatus?.serviceAccount?.lastCronError && (
-                            <p className="text-[11px] text-zinc-900 font-medium break-words">
+                            <p className="text-[11px] text-red-700 font-medium break-words">
                               {agentStatus.serviceAccount.lastCronError}
                             </p>
                           )}

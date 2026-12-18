@@ -141,7 +141,9 @@ export const CandidateStatusPage: React.FC<CandidateStatusPageProps> = ({
             <h1 className="font-display text-lg font-bold tracking-tight text-zinc-950">
               Status Tracker Unavailable
             </h1>
-            <p className="mt-2 text-sm text-zinc-600 leading-relaxed">{error}</p>
+            <p className="mt-2.5 text-sm text-red-900 bg-red-50 border border-red-200 rounded-lg px-3.5 py-2.5 leading-relaxed">
+              {error}
+            </p>
             <button
               type="button"
               onClick={() => onNavigate('/')}

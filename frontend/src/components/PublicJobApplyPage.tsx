@@ -243,7 +243,7 @@ export const PublicJobApplyPage: React.FC<PublicJobApplyPageProps> = ({ jobId, o
       if (data.meta?.fallbackUsed) {
         if (data.meta.fallbackReason === 'pdf_requires_ocr' || data.meta.fallbackReason === 'pdf_requires_gemini') {
           setShowPasteBox(true);
-          setExtractNotice('Scanned PDF could not be read automatically. Paste your CV text or verify fields below.');
+          setExtractError('Scanned PDF could not be read automatically. Paste your CV text or verify fields below.');
         } else if (data.meta?.ocrUsed) {
           const ocrLabel = data.meta.ocrSource === 'openrouter_vision' ? 'OpenRouter Vision' : 'Tesseract';
           setExtractNotice(`OCR applied (${ocrLabel}) & fields auto-filled from document parser. Please review before submitting.`);
@@ -510,7 +510,9 @@ export const PublicJobApplyPage: React.FC<PublicJobApplyPageProps> = ({ jobId, o
             <h1 className="font-display text-lg font-bold tracking-tight text-zinc-950">
               {applyCopy.unavailableTitle}
             </h1>
-            <p className="mt-1.5 text-sm text-zinc-600">{loadError}</p>
+            <p className="mt-2.5 text-sm text-red-900 bg-red-50 border border-red-200 rounded-lg px-3.5 py-2.5">
+              {loadError}
+            </p>
             <button
               type="button"
               onClick={() => onNavigate('/')}
@@ -522,7 +524,9 @@ export const PublicJobApplyPage: React.FC<PublicJobApplyPageProps> = ({ jobId, o
         ) : submittedRef ? (
           <div className="saas-surface rounded-2xl p-8 sm:p-10 max-w-lg mx-auto">
             <div className="text-center">
-              <CheckCircle2 className="w-10 h-10 text-zinc-950 mx-auto mb-4" />
+              <div className="w-12 h-12 rounded-full bg-emerald-50 border border-emerald-200 flex items-center justify-center mx-auto mb-4">
+                <CheckCircle2 className="w-6 h-6 text-emerald-600" />
+              </div>
               <h1 className="font-display text-xl font-bold tracking-tight text-zinc-950">
                 {applyCopy.receivedTitle}
               </h1>
@@ -531,7 +535,7 @@ export const PublicJobApplyPage: React.FC<PublicJobApplyPageProps> = ({ jobId, o
                 <span className="font-semibold text-zinc-950">{job.title}</span> {applyCopy.atWord}{' '}
                 <span className="font-semibold text-zinc-950">{job.companyName}</span>.
               </p>
-              <p className="mt-3 text-xs text-zinc-500 font-mono tabular-nums">
+              <p className="mt-3 inline-block rounded-lg bg-emerald-50 border border-emerald-200 px-3 py-1.5 text-xs text-emerald-900 font-mono tabular-nums font-medium">
                 Confirmation · {submittedRef}
               </p>
             </div>
@@ -738,12 +742,18 @@ export const PublicJobApplyPage: React.FC<PublicJobApplyPageProps> = ({ jobId, o
                 )}
 
                 {extractNotice && (
-                  <p className="mt-3 text-xs text-zinc-700 bg-zinc-50 border border-zinc-950/[0.08] rounded-lg px-3 py-2">
+                  <p
+                    role="status"
+                    className="mt-3 text-xs text-emerald-900 bg-emerald-50 border border-emerald-200 rounded-lg px-3 py-2 font-medium"
+                  >
                     {extractNotice}
                   </p>
                 )}
                 {extractError && (
-                  <p className="mt-3 text-xs text-zinc-950 bg-zinc-100 border border-zinc-950/20 rounded-lg px-3 py-2 font-medium">
+                  <p
+                    role="alert"
+                    className="mt-3 text-xs text-red-900 bg-red-50 border border-red-200 rounded-lg px-3 py-2 font-medium"
+                  >
                     {extractError}
                   </p>
                 )}
@@ -861,7 +871,10 @@ export const PublicJobApplyPage: React.FC<PublicJobApplyPageProps> = ({ jobId, o
                 )}
 
                 {submitError && (
-                  <p className="text-xs text-zinc-950 bg-zinc-100 border border-zinc-950/20 rounded-lg px-3 py-2 font-medium">
+                  <p
+                    role="alert"
+                    className="text-xs text-red-900 bg-red-50 border border-red-200 rounded-lg px-3 py-2 font-medium"
+                  >
                     {submitError}
                   </p>
                 )}
