@@ -1,4 +1,4 @@
-import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import React, { useCallback, useEffect, useMemo, useState } from 'react';
 import type { User } from 'firebase/auth';
 import {
   collection,
@@ -7,6 +7,7 @@ import {
   getDoc,
   getDocs,
   limit,
+  onSnapshot,
   query,
   serverTimestamp,
   setDoc,
@@ -221,7 +222,6 @@ export const CompanyDashboard: React.FC<CompanyDashboardProps> = ({
   const [loadingApps, setLoadingApps] = useState(false);
   const [bannerMsg, setBannerMsg] = useState<{ type: 'info' | 'error'; text: string } | null>(null);
   const [copiedId, setCopiedId] = useState('');
-  const appsCacheRef = useRef<Map<string, { items: CandidateApplication[]; cachedAt: number }>>(new Map());
 
   // Company name quick edit
   const [companyNameInput, setCompanyNameInput] = useState(
@@ -386,7 +386,6 @@ export const CompanyDashboard: React.FC<CompanyDashboardProps> = ({
   };
 
   const loadWorkspaceData = useCallback(async () => {
-    setLoadingData(true);
     try {
       const [jobsSnap, interviewsSnap, historiesSnap, dispatchesSnap, settingsSnap] = await Promise.all([
         getDocs(query(collection(db, 'jobs'), where('companyId', '==', user.uid), limit(50))),
@@ -438,22 +437,100 @@ export const CompanyDashboard: React.FC<CompanyDashboardProps> = ({
     }
   }, [user.uid]);
 
+  // Real-time workspace subscriptions: jobs, interviews, archives, mail logs & global policies update live
   useEffect(() => {
-    void loadWorkspaceData();
-  }, [loadWorkspaceData]);
+    setLoadingData(true);
+    const unsubJobs = onSnapshot(
+      query(collection(db, 'jobs'), where('companyId', '==', user.uid), limit(50)),
+      (snap) => {
+        const jobList = snap.docs
+          .map((d) => ({ id: d.id, ...(d.data() as Omit<JobPost, 'id'>) }))
+          .sort((a, b) => (b.createdAt?.toMillis?.() || 0) - (a.createdAt?.toMillis?.() || 0));
+        setJobs(jobList);
+        setSelectedJobId((prev) => {
+          if (prev && jobList.some((j) => j.id === prev)) return prev;
+          return jobList[0]?.id || '';
+        });
+        setLoadingData(false);
+      },
+      (err) => {
+        console.error('Live jobs sync failed:', err);
+        showBanner(err.message || 'Unable to sync jobs live.', 'error');
+        setLoadingData(false);
+      }
+    );
+
+    const unsubInterviews = onSnapshot(
+      query(collection(db, 'interviews'), where('companyId', '==', user.uid), limit(100)),
+      (snap) => {
+        const intList = snap.docs
+          .map((d) => ({ id: d.id, ...(d.data() as Omit<MockInterviewSession, 'id'>) }))
+          .sort((a, b) => (b.createdAt?.toMillis?.() || 0) - (a.createdAt?.toMillis?.() || 0));
+        setInterviews(intList);
+      },
+      (err) => {
+        console.warn('Live interviews sync warning:', err.message);
+      }
+    );
+
+    const unsubHistories = onSnapshot(
+      query(collection(db, 'hiring_histories'), where('companyId', '==', user.uid), limit(50)),
+      (snap) => {
+        const histList = snap.docs
+          .map((d) => ({ id: d.id, ...(d.data() as Omit<HiringHistoryRecord, 'id'>) }))
+          .sort((a, b) => (b.createdAt?.toMillis?.() || 0) - (a.createdAt?.toMillis?.() || 0));
+        setHistories(histList);
+      },
+      (err) => {
+        console.warn('Live histories sync warning:', err.message);
+      }
+    );
+
+    const unsubDispatches = onSnapshot(
+      query(collection(db, 'email_dispatches'), where('companyId', '==', user.uid), limit(50)),
+      (snap) => {
+        const dispList = snap.docs
+          .map((d) => ({ id: d.id, ...(d.data() as Omit<EmailDispatchRecord, 'id'>) }))
+          .sort((a, b) => (b.createdAt?.toMillis?.() || 0) - (a.createdAt?.toMillis?.() || 0));
+        setDispatches(dispList);
+      },
+      (err) => {
+        console.warn('Live dispatches sync warning:', err.message);
+      }
+    );
+
+    const unsubSettings = onSnapshot(
+      doc(db, 'system_settings', 'global'),
+      (snap) => {
+        if (!snap.exists()) return;
+        const s = snap.data() as { retentionHours?: number; maxAppsPerJob?: number };
+        if (typeof s.retentionHours === 'number') {
+          setPlatformRetentionHours(Math.max(1, Math.min(168, s.retentionHours)));
+        }
+        if (typeof s.maxAppsPerJob === 'number') {
+          setPlatformMaxAppsPerJob(Math.max(5, Math.min(500, s.maxAppsPerJob)));
+        }
+      },
+      () => {
+        // Ignore optional global settings read issues
+      }
+    );
+
+    return () => {
+      unsubJobs();
+      unsubInterviews();
+      unsubHistories();
+      unsubDispatches();
+      unsubSettings();
+    };
+  }, [user.uid]);
 
   const loadApplicationsForJob = useCallback(
-    async (jobId: string, forceRefresh = true) => {
+    async (jobId: string, _forceRefresh = true) => {
       if (!jobId) {
         setApplications([]);
         return;
       }
-      const cached = appsCacheRef.current.get(jobId);
-      if (!forceRefresh && cached && Date.now() - cached.cachedAt < 60_000) {
-        setApplications(cached.items);
-        return;
-      }
-      setLoadingApps(true);
       const path = `jobs/${jobId}/applications`;
       try {
         const snap = await getDocs(
@@ -470,7 +547,6 @@ export const CompanyDashboard: React.FC<CompanyDashboardProps> = ({
             if (b.aiScore !== a.aiScore) return b.aiScore - a.aiScore;
             return (b.createdAt?.toMillis?.() || 0) - (a.createdAt?.toMillis?.() || 0);
           });
-        appsCacheRef.current.set(jobId, { items: list, cachedAt: Date.now() });
         setApplications(list);
       } catch (err) {
         console.error(`Failed to load applications for ${path}:`, err);
@@ -482,9 +558,71 @@ export const CompanyDashboard: React.FC<CompanyDashboardProps> = ({
     [user.uid]
   );
 
+  // Real-time applications listener for the active job: new CVs, rankings & mock submissions appear immediately
   useEffect(() => {
-    void loadApplicationsForJob(selectedJobId, false);
-  }, [selectedJobId, loadApplicationsForJob]);
+    if (!selectedJobId) {
+      setApplications([]);
+      setLoadingApps(false);
+      return;
+    }
+    setLoadingApps(true);
+    const path = `jobs/${selectedJobId}/applications`;
+    const unsubscribe = onSnapshot(
+      query(
+        collection(db, 'jobs', selectedJobId, 'applications'),
+        where('companyId', '==', user.uid),
+        limit(500)
+      ),
+      (snap) => {
+        const list = snap.docs
+          .map((d) => ({ id: d.id, ...(d.data() as Omit<CandidateApplication, 'id'>) }))
+          .sort((a, b) => {
+            if (a.aiRank > 0 && b.aiRank > 0) return a.aiRank - b.aiRank;
+            if (b.aiScore !== a.aiScore) return b.aiScore - a.aiScore;
+            return (b.createdAt?.toMillis?.() || 0) - (a.createdAt?.toMillis?.() || 0);
+          });
+        setApplications(list);
+        setLoadingApps(false);
+      },
+      (err) => {
+        console.error(`Failed to sync applications for ${path}:`, err);
+        showBanner(err.message || 'Unable to load candidate applications.', 'error');
+        setLoadingApps(false);
+      }
+    );
+    return unsubscribe;
+  }, [selectedJobId, user.uid]);
+
+  // Keep open inspector drawers dynamically synced with live Firestore snapshots
+  useEffect(() => {
+    if (!inspectedApp) return;
+    const latest = applications.find((a) => a.id === inspectedApp.id);
+    if (!latest) {
+      setInspectedApp(null);
+    } else if (latest !== inspectedApp) {
+      setInspectedApp(latest);
+    }
+  }, [applications, inspectedApp]);
+
+  useEffect(() => {
+    if (!selectedInterviewReport) return;
+    const latest = interviews.find((i) => i.id === selectedInterviewReport.id);
+    if (!latest) {
+      setSelectedInterviewReport(null);
+    } else if (latest !== selectedInterviewReport) {
+      setSelectedInterviewReport(latest);
+    }
+  }, [interviews, selectedInterviewReport]);
+
+  useEffect(() => {
+    if (!previewInterviewQuestions) return;
+    const latest = interviews.find((i) => i.id === previewInterviewQuestions.id);
+    if (!latest) {
+      setPreviewInterviewQuestions(null);
+    } else if (latest !== previewInterviewQuestions) {
+      setPreviewInterviewQuestions(latest);
+    }
+  }, [interviews, previewInterviewQuestions]);
 
   // O(1) Lookup Indexes for Jobs, Interviews, Applications & Candidate Search
   const jobById = useMemo(() => new Map(jobs.map((j) => [j.id, j])), [jobs]);
@@ -936,7 +1074,6 @@ export const CompanyDashboard: React.FC<CompanyDashboardProps> = ({
         // Remove the job post itself from the dashboard so only the compact history remains
         await deleteDoc(doc(db, 'jobs', job.id));
 
-        appsCacheRef.current.delete(job.id);
         if (selectedJobId === job.id) {
           setApplications([]);
           setSelectedJobId('');
@@ -2109,22 +2246,32 @@ export const CompanyDashboard: React.FC<CompanyDashboardProps> = ({
 
       await batch.commit();
 
-      const inviteRes = await apiSendMockInvites({
-        jobId: selectedJob.id,
-        companyName: selectedJob.companyName,
-        jobTitle: selectedJob.title,
-        scheduledAtText: scheduledAtIso ? new Date(scheduledAtIso).toLocaleString() : '',
-        recipients,
-      });
-      setMockInviteResults(inviteRes.results);
+      let inviteRes: Awaited<ReturnType<typeof apiSendMockInvites>> | null = null;
+      let emailDispatchError = '';
+      try {
+        inviteRes = await apiSendMockInvites({
+          jobId: selectedJob.id,
+          companyName: selectedJob.companyName,
+          jobTitle: selectedJob.title,
+          scheduledAtText: scheduledAtIso ? new Date(scheduledAtIso).toLocaleString() : '',
+          recipients,
+        });
+      } catch (emailErr) {
+        emailDispatchError = emailErr instanceof Error ? emailErr.message : 'Email dispatch failed';
+      }
+
+      if (inviteRes?.results) {
+        setMockInviteResults(inviteRes.results);
+      }
       setSelectedAppIds([]);
 
       await Promise.all([loadWorkspaceData(), loadApplicationsForJob(selectedJob.id)]);
       setActiveTab('interviews');
-      const sentCount = inviteRes.results.filter((r) => r.status === 'sent_smtp').length;
-      const failedCount = inviteRes.results.filter((r) => r.status === 'failed').length;
-      const firstErr = inviteRes.results.find((r) => r.status === 'failed')?.error;
-      if (failedCount > 0 && sentCount === 0) {
+      const results = inviteRes?.results || [];
+      const sentCount = results.filter((r) => r.status === 'sent_smtp').length;
+      const failedCount = results.filter((r) => r.status === 'failed').length;
+      const firstErr = results.find((r) => r.status === 'failed')?.error || emailDispatchError;
+      if (emailDispatchError || (failedCount > 0 && sentCount === 0)) {
         showBanner(
           `Created ${recipients.length} mock interview room(s), but Gmail SMTP failed: ${firstErr || 'Check Gmail App Password config.'}`,
           'error'
@@ -2271,41 +2418,50 @@ export const CompanyDashboard: React.FC<CompanyDashboardProps> = ({
     setBulkEvaluatingMocks(true);
     setBannerMsg(null);
     let graded = 0;
+    let failedCount = 0;
+    let firstError = '';
     try {
       for (const session of submitted) {
-        const { report } = await apiEvaluateInterview({
-          jobId: session.jobId,
-          jobTitle: session.jobTitle,
-          questions: session.questions as unknown as Array<Record<string, unknown>>,
-          answers: session.answers as unknown as Array<Record<string, unknown>>,
-          securityTelemetry: session.securityTelemetry as unknown as Record<string, unknown>,
-          requiredSkills: session.securityTelemetry?.requiredSkills || selectedJob?.requiredSkills || [],
-          responsibilities: session.securityTelemetry?.responsibilities || selectedJob?.responsibilities || [],
-        });
-        await updateDoc(doc(db, 'interviews', session.id), {
-          aiReport: report,
-          status: 'evaluated',
-          updatedAt: serverTimestamp(),
-        });
-        await updateDoc(doc(db, 'jobs', session.jobId, 'applications', session.applicationId), {
-          mockScore: report.overallScore,
-          integrityScore: report.integrityScore,
-          updatedAt: serverTimestamp(),
-        });
-        graded += 1;
+        try {
+          const { report } = await apiEvaluateInterview({
+            jobId: session.jobId,
+            jobTitle: session.jobTitle,
+            questions: session.questions as unknown as Array<Record<string, unknown>>,
+            answers: session.answers as unknown as Array<Record<string, unknown>>,
+            securityTelemetry: session.securityTelemetry as unknown as Record<string, unknown>,
+            requiredSkills: session.securityTelemetry?.requiredSkills || selectedJob?.requiredSkills || [],
+            responsibilities: session.securityTelemetry?.responsibilities || selectedJob?.responsibilities || [],
+          });
+          await updateDoc(doc(db, 'interviews', session.id), {
+            aiReport: report,
+            status: 'evaluated',
+            updatedAt: serverTimestamp(),
+          });
+          await updateDoc(doc(db, 'jobs', session.jobId, 'applications', session.applicationId), {
+            mockScore: report.overallScore,
+            integrityScore: report.integrityScore,
+            updatedAt: serverTimestamp(),
+          });
+          graded += 1;
+        } catch (sessionErr) {
+          failedCount += 1;
+          if (!firstError) {
+            firstError = sessionErr instanceof Error ? sessionErr.message : 'Evaluation failed';
+          }
+        }
       }
       await Promise.all([
         loadWorkspaceData(),
         selectedJob ? loadApplicationsForJob(selectedJob.id, true) : Promise.resolve(),
       ]);
-      showBanner(`Graded ${graded} submitted mock interview(s). Advance evaluated candidates to Top-N Mailer.`);
-    } catch (err) {
-      showBanner(
-        err instanceof Error
-          ? `Graded ${graded} of ${submitted.length} exams before error: ${err.message}`
-          : 'Bulk evaluation interrupted.',
-        'error'
-      );
+      if (failedCount > 0) {
+        showBanner(
+          `Graded ${graded} of ${submitted.length} exam(s); ${failedCount} failed (${firstError}).`,
+          graded === 0 ? 'error' : 'info'
+        );
+      } else {
+        showBanner(`Graded ${graded} submitted mock interview(s). Advance evaluated candidates to Top-N Mailer.`);
+      }
     } finally {
       setBulkEvaluatingMocks(false);
     }

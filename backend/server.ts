@@ -555,7 +555,16 @@ function parseGeminiJson<T>(rawText: string | undefined, fallback: T): T {
 // 0. Health Probe & Global Company Onboarding Verification (Cloudflare / Cloud Run Ready)
 // ---------------------------------------------------------------------------
 app.get('/api/health', (_req, res) => {
-  res.json({ ok: true, service: 'hireme', timestamp: new Date().toISOString() });
+  const aiStatus = geminiRotator.getPublicStatus();
+  const emailStatus = emailConfigManager.getPublicStatus();
+  res.json({
+    ok: true,
+    service: 'hireme',
+    timestamp: new Date().toISOString(),
+    uptimeSec: Math.round(process.uptime()),
+    aiConfigured: aiStatus.activeSlots > 0,
+    smtpConfigured: emailStatus.configured,
+  });
 });
 
 const FREE_EMAIL_DOMAINS = new Set([
@@ -1824,13 +1833,14 @@ export async function dispatchEmailBatch(recipients: PreparedEmailItem[]): Promi
   results: EmailDispatchResultItem[];
 }> {
   try {
+    const batchTimeoutMs = Math.min(90_000, Math.max(25_000, recipients.length * 2500));
     const pyResult = await runPythonAgent<{
       smtpConfigured?: boolean;
       emailProvider?: 'python_smtp' | 'manual';
       emailProviderLabel?: string;
       dispatchedCount?: number;
       results?: EmailDispatchResultItem[];
-    }>('send_emails', { recipients }, 25_000);
+    }>('send_emails', { recipients }, batchTimeoutMs);
 
     if (Array.isArray(pyResult?.results)) {
       const results = pyResult.results;
@@ -2175,35 +2185,58 @@ async function persistSecretsToFirestore(req: express.Request): Promise<Firestor
   });
 }
 
+let activeHydrationPromise: Promise<FirestoreSyncStatus> | null = null;
+
 async function hydrateSecretsFromFirestore(req: express.Request): Promise<FirestoreSyncStatus> {
+  if (activeHydrationPromise) {
+    return activeHydrationPromise;
+  }
   const token = extractBearerToken(req);
   if (!token) return getFirestoreSyncStatus();
 
-  const loaded = await loadAdminSecretsFromFirestore(token);
-  if (loaded.ok && loaded.found && loaded.data) {
-    const needAi = !geminiRotator.hasAdminKeysLoaded() && (loaded.data.aiPool.customKeys?.length || 0) > 0;
-    const needEmail = !emailConfigManager.hasAdminConfig() && Boolean(loaded.data.emailConfig);
+  activeHydrationPromise = (async () => {
+    const loaded = await loadAdminSecretsFromFirestore(token);
+    if (loaded.ok && loaded.found && loaded.data) {
+      const needAi = !geminiRotator.hasAdminKeysLoaded() && (loaded.data.aiPool.customKeys?.length || 0) > 0;
+      const needEmail = !emailConfigManager.hasAdminConfig() && Boolean(loaded.data.emailConfig);
 
-    let aiHealed = false;
-    let emailHealed = false;
-    if (needAi) {
-      aiHealed = geminiRotator.importPersistentSnapshot(loaded.data.aiPool);
+      let aiHealed = false;
+      let emailHealed = false;
+      if (needAi) {
+        aiHealed = geminiRotator.importPersistentSnapshot(loaded.data.aiPool);
+      }
+      if (needEmail && loaded.data.emailConfig) {
+        emailHealed = emailConfigManager.importPersistentSnapshot(loaded.data.emailConfig);
+      }
+      if (aiHealed || emailHealed) {
+        return persistSecretsToFirestore(req);
+      }
+      return getFirestoreSyncStatus();
     }
-    if (needEmail && loaded.data.emailConfig) {
-      emailHealed = emailConfigManager.importPersistentSnapshot(loaded.data.emailConfig);
-    }
-    if (aiHealed || emailHealed) {
+
+    if (loaded.ok && !loaded.found && (geminiRotator.hasAdminKeysLoaded() || emailConfigManager.hasAdminConfig())) {
       return persistSecretsToFirestore(req);
     }
+
     return getFirestoreSyncStatus();
-  }
+  })().finally(() => {
+    activeHydrationPromise = null;
+  });
 
-  if (loaded.ok && !loaded.found && (geminiRotator.hasAdminKeysLoaded() || emailConfigManager.hasAdminConfig())) {
-    return persistSecretsToFirestore(req);
-  }
-
-  return getFirestoreSyncStatus();
+  return activeHydrationPromise;
 }
+
+const requireHydratedSuperAdmin: express.RequestHandler = (req, res, next) => {
+  void requireSuperAdmin(req, res, () => {
+    if (!geminiRotator.hasAdminKeysLoaded() || !emailConfigManager.hasAdminConfig()) {
+      void hydrateSecretsFromFirestore(req)
+        .catch(() => undefined)
+        .finally(next);
+    } else {
+      next();
+    }
+  });
+};
 
 app.get('/api/admin/agent-status', requireSuperAdmin, async (req, res) => {
   try {
@@ -2242,7 +2275,7 @@ app.get('/api/admin/agent-status', requireSuperAdmin, async (req, res) => {
   }
 });
 
-app.post('/api/admin/rotation-strategy', requireSuperAdmin, async (req, res) => {
+app.post('/api/admin/rotation-strategy', requireHydratedSuperAdmin, async (req, res) => {
   const { strategy, rotationScope, provider, model, customBaseUrl, toggleSlotId, enabled, resetCooldowns } =
     req.body || {};
   if (provider || model || customBaseUrl || rotationScope) {
@@ -2269,7 +2302,7 @@ app.post('/api/admin/rotation-strategy', requireSuperAdmin, async (req, res) => 
   res.json({ keyRotation: geminiRotator.getPublicStatus(), firestoreSync });
 });
 
-app.post('/api/admin/api-keys', requireSuperAdmin, async (req, res) => {
+app.post('/api/admin/api-keys', requireHydratedSuperAdmin, async (req, res) => {
   try {
     const { provider, apiKey, label, model, baseUrl } = req.body || {};
     const check = await geminiRotator.verifyKeyBeforeAdd({
@@ -2297,7 +2330,7 @@ app.post('/api/admin/api-keys', requireSuperAdmin, async (req, res) => {
   }
 });
 
-app.patch('/api/admin/api-keys/:slotId', requireSuperAdmin, async (req, res) => {
+app.patch('/api/admin/api-keys/:slotId', requireHydratedSuperAdmin, async (req, res) => {
   try {
     const slotId = String(req.params.slotId || '');
     const { label, model, baseUrl } = req.body || {};
@@ -2317,7 +2350,7 @@ app.patch('/api/admin/api-keys/:slotId', requireSuperAdmin, async (req, res) => 
   }
 });
 
-app.delete('/api/admin/api-keys/:slotId', requireSuperAdmin, async (req, res) => {
+app.delete('/api/admin/api-keys/:slotId', requireHydratedSuperAdmin, async (req, res) => {
   const removed = geminiRotator.removeCustomKey(String(req.params.slotId || ''));
   if (!removed) {
     res.status(404).json({ error: 'Only runtime-added API keys can be deleted from the console.' });
@@ -2327,7 +2360,7 @@ app.delete('/api/admin/api-keys/:slotId', requireSuperAdmin, async (req, res) =>
   res.json({ keyRotation: geminiRotator.getPublicStatus(), firestoreSync });
 });
 
-app.post('/api/admin/fetch-models', requireSuperAdmin, async (req, res) => {
+app.post('/api/admin/fetch-models', requireHydratedSuperAdmin, async (req, res) => {
   try {
     const { provider, apiKey, baseUrl } = req.body || {};
     const chosen: AIProvider = provider === 'openai_compatible' ? 'openai_compatible' : 'groq';
@@ -2342,7 +2375,7 @@ app.post('/api/admin/fetch-models', requireSuperAdmin, async (req, res) => {
   }
 });
 
-app.post('/api/admin/agents/:agentId', requireSuperAdmin, async (req, res) => {
+app.post('/api/admin/agents/:agentId', requireHydratedSuperAdmin, async (req, res) => {
   try {
     const { enabled, providerOverride, modelOverride, temperature, customInstruction, reset } = req.body || {};
     const updated = geminiRotator.updateAgentConfig(String(req.params.agentId || ''), {
@@ -2365,7 +2398,7 @@ app.post('/api/admin/agents/:agentId', requireSuperAdmin, async (req, res) => {
   }
 });
 
-app.post('/api/admin/agents/:agentId/test', requireSuperAdmin, async (req, res) => {
+app.post('/api/admin/agents/:agentId/test', requireHydratedSuperAdmin, async (req, res) => {
   try {
     const agentId = String(req.params.agentId || '') as import('./geminiRotator.ts').AgentId;
     const validIds = new Set([
@@ -2413,7 +2446,7 @@ app.post('/api/admin/users/:uid/clear-cache', requireStaffAdmin, (req, res) => {
   res.json({ ok: true });
 });
 
-app.post('/api/admin/test-rotation', requireSuperAdmin, async (req, res) => {
+app.post('/api/admin/test-rotation', requireHydratedSuperAdmin, async (req, res) => {
   try {
     const testAll = Boolean(req.body?.testAll);
     if (testAll) {
@@ -2458,7 +2491,7 @@ app.post('/api/admin/test-rotation', requireSuperAdmin, async (req, res) => {
   }
 });
 
-app.post('/api/admin/email-config', requireSuperAdmin, async (req, res) => {
+app.post('/api/admin/email-config', requireHydratedSuperAdmin, async (req, res) => {
   try {
     const body = req.body || {};
     const prepared = emailConfigManager.prepareRuntimeConfig({
@@ -2528,7 +2561,7 @@ app.post('/api/admin/email-config', requireSuperAdmin, async (req, res) => {
   }
 });
 
-app.delete('/api/admin/email-config', requireSuperAdmin, async (req, res) => {
+app.delete('/api/admin/email-config', requireHydratedSuperAdmin, async (req, res) => {
   const emailConfig = emailConfigManager.clearRuntimeConfig();
   const firestoreSync = await persistSecretsToFirestore(req);
   const emailHealth = await runPythonAgent<{
@@ -2552,7 +2585,7 @@ app.delete('/api/admin/email-config', requireSuperAdmin, async (req, res) => {
   });
 });
 
-app.post('/api/admin/email-test', requireSuperAdmin, async (req, res) => {
+app.post('/api/admin/email-test', requireHydratedSuperAdmin, async (req, res) => {
   try {
     const adminEmail = req.firebaseUser?.email || '';
     const requestedTo = sanitizeEmailHeaderValue(req.body?.toEmail || adminEmail, 140);
@@ -2788,6 +2821,18 @@ async function startServer() {
     console.error(`HireMe server failed to listen on ${HOST}:${PORT}:`, err);
     process.exitCode = 1;
   });
+
+  const gracefulShutdown = (signal: string) => {
+    console.log(`Received ${signal}; shutting down HireMe server cleanly...`);
+    const forceTimer = setTimeout(() => process.exit(1), 10_000);
+    forceTimer.unref();
+    httpServer.close(() => {
+      clearTimeout(forceTimer);
+      process.exit(0);
+    });
+  };
+  process.once('SIGTERM', () => gracefulShutdown('SIGTERM'));
+  process.once('SIGINT', () => gracefulShutdown('SIGINT'));
 }
 
 void startServer();

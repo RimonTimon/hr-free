@@ -7,6 +7,7 @@ import {
   getDoc,
   getDocs,
   limit,
+  onSnapshot,
   query,
   serverTimestamp,
   setDoc,
@@ -395,6 +396,91 @@ export const SuperAdminPanel: React.FC<SuperAdminPanelProps> = ({
   useEffect(() => {
     void loadAllAdminData();
   }, [loadAllAdminData]);
+
+  // Real-time Firestore listeners so new company signups, jobs, archives & staff changes appear live
+  useEffect(() => {
+    if (!isAuthorized) return;
+
+    const unsubUsers = onSnapshot(
+      query(collection(db, 'users'), limit(150)),
+      (snap) => {
+        setUsersList(
+          snap.docs
+            .map((d) => d.data() as UserProfile)
+            .sort((a, b) => {
+              if (a.verificationStatus === 'pending_review' && b.verificationStatus !== 'pending_review') return -1;
+              if (b.verificationStatus === 'pending_review' && a.verificationStatus !== 'pending_review') return 1;
+              return (b.createdAt?.toMillis?.() || 0) - (a.createdAt?.toMillis?.() || 0);
+            })
+        );
+      },
+      (err) => console.warn('Live admin users sync warning:', err.message)
+    );
+
+    const unsubJobs = onSnapshot(
+      query(collection(db, 'jobs'), limit(150)),
+      (snap) => {
+        setAllJobs(
+          snap.docs
+            .map((d) => ({ id: d.id, ...(d.data() as Omit<JobPost, 'id'>) }))
+            .sort((a, b) => (b.createdAt?.toMillis?.() || 0) - (a.createdAt?.toMillis?.() || 0))
+        );
+      },
+      (err) => console.warn('Live admin jobs sync warning:', err.message)
+    );
+
+    const unsubHistories = onSnapshot(
+      query(collection(db, 'hiring_histories'), limit(100)),
+      (snap) => {
+        setAllHistories(
+          snap.docs
+            .map((d) => ({ id: d.id, ...(d.data() as Omit<HiringHistoryRecord, 'id'>) }))
+            .sort((a, b) => (b.createdAt?.toMillis?.() || 0) - (a.createdAt?.toMillis?.() || 0))
+        );
+      },
+      (err) => console.warn('Live admin histories sync warning:', err.message)
+    );
+
+    const unsubAdmins = isAdminUser
+      ? onSnapshot(
+          query(collection(db, 'admins'), limit(100)),
+          (snap) => setAdminsList(snap.docs.map((d) => d.data() as AdminMemberRecord)),
+          (err) => console.warn('Live admins sync warning:', err.message)
+        )
+      : () => undefined;
+
+    const unsubInvites = isAdminUser
+      ? onSnapshot(
+          query(collection(db, 'role_invites'), limit(100)),
+          (snap) =>
+            setRoleInvites(
+              snap.docs
+                .map((d) => ({ id: d.id, ...(d.data() as Omit<RoleInviteRecord, 'id'>) }))
+                .sort((a, b) => (b.updatedAt?.toMillis?.() || 0) - (a.updatedAt?.toMillis?.() || 0))
+            ),
+          (err) => console.warn('Live role invites sync warning:', err.message)
+        )
+      : () => undefined;
+
+    return () => {
+      unsubUsers();
+      unsubJobs();
+      unsubHistories();
+      unsubAdmins();
+      unsubInvites();
+    };
+  }, [isAuthorized, isAdminUser]);
+
+  // Keep open company inspector drawer synced with live user updates
+  useEffect(() => {
+    if (!inspectedUser) return;
+    const latest = usersList.find((u) => u.uid === inspectedUser.uid);
+    if (!latest) {
+      setInspectedUser(null);
+    } else if (latest !== inspectedUser) {
+      setInspectedUser(latest);
+    }
+  }, [usersList, inspectedUser]);
 
   const staffRoleByEmail = useMemo(() => {
     const map = new Map<string, StaffRole>();
@@ -3486,7 +3572,7 @@ export const SuperAdminPanel: React.FC<SuperAdminPanelProps> = ({
                       <p className="text-xs text-neutral-500">
                         {agentStatus?.emailProviderLabel
                           ? `Active driver: ${agentStatus.emailProviderLabel}${agentStatus.smtpHost ? ` (${agentStatus.smtpHost})` : ''}.`
-                          : 'Python email_agent.py ready (Brevo / Resend / Python smtplib) with free 1-click Gmail Web & .eml dispatch in Mailer.'}
+                          : 'Python email_agent.py ready (Google Mail SMTP · smtp.gmail.com) with free 1-click Gmail Web & .eml dispatch in Mailer.'}
                       </p>
                       <button
                         type="button"

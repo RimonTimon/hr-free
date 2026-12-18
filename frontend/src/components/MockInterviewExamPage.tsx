@@ -1,5 +1,5 @@
 import React, { useEffect, useRef, useState } from 'react';
-import { doc, getDoc, serverTimestamp, updateDoc } from 'firebase/firestore';
+import { doc, onSnapshot, serverTimestamp, updateDoc } from 'firebase/firestore';
 import {
   ShieldAlert,
   ShieldCheck,
@@ -91,26 +91,21 @@ export const MockInterviewExamPage: React.FC<MockInterviewExamPageProps> = ({
   }, []);
 
   useEffect(() => {
-    let active = true;
-    async function loadInterview() {
-      setLoading(true);
-      setError('');
-      try {
-        const snap = await getDoc(doc(db, 'interviews', interviewId));
-        if (!active) return;
+    setLoading(true);
+    setError('');
+    let initializedLocal = false;
+
+    const unsubscribe = onSnapshot(
+      doc(db, 'interviews', interviewId),
+      (snap) => {
         if (!snap.exists()) {
+          setSession(null);
           setError('This interview link is invalid or has expired.');
+          setLoading(false);
           return;
         }
         const data = { id: snap.id, ...(snap.data() as Omit<MockInterviewSession, 'id'>) };
         setSession(data);
-        setTelemetry((prev) => ({
-          ...prev,
-          scheduledAtIso: data.securityTelemetry?.scheduledAtIso ?? null,
-          language: data.securityTelemetry?.language || 'en',
-          requiredSkills: data.securityTelemetry?.requiredSkills || [],
-          responsibilities: data.securityTelemetry?.responsibilities || [],
-        }));
 
         if (data.status === 'submitted' || data.status === 'evaluated') {
           setSubmittedDone(true);
@@ -119,7 +114,20 @@ export const MockInterviewExamPage: React.FC<MockInterviewExamPageProps> = ({
           } catch {
             // Ignore storage errors
           }
-        } else {
+          setLoading(false);
+          return;
+        }
+
+        if (!initializedLocal) {
+          initializedLocal = true;
+          setTelemetry((prev) => ({
+            ...prev,
+            scheduledAtIso: data.securityTelemetry?.scheduledAtIso ?? null,
+            language: data.securityTelemetry?.language || 'en',
+            requiredSkills: data.securityTelemetry?.requiredSkills || [],
+            responsibilities: data.securityTelemetry?.responsibilities || [],
+          }));
+
           let restored = false;
           try {
             const rawDraft = localStorage.getItem(draftKey);
@@ -169,18 +177,23 @@ export const MockInterviewExamPage: React.FC<MockInterviewExamPageProps> = ({
           if (!restored && data.questions.length > 0) {
             setRemainingSec(data.questions[0].timeLimitSec || 180);
           }
+        } else {
+          // Keep scheduledAtIso & metadata synced live if updated before candidate starts
+          setTelemetry((prev) => ({
+            ...prev,
+            scheduledAtIso: data.securityTelemetry?.scheduledAtIso ?? prev.scheduledAtIso ?? null,
+            language: data.securityTelemetry?.language || prev.language || 'en',
+          }));
         }
-      } catch {
-        if (!active) return;
+        setLoading(false);
+      },
+      () => {
         setError('Unable to open this interview session.');
-      } finally {
-        if (active) setLoading(false);
+        setLoading(false);
       }
-    }
-    void loadInterview();
-    return () => {
-      active = false;
-    };
+    );
+
+    return unsubscribe;
   }, [interviewId, draftKey]);
 
   useEffect(() => {

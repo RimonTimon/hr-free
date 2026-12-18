@@ -1,5 +1,5 @@
 import React, { useEffect, useRef, useState } from 'react';
-import { doc, getDoc, serverTimestamp, setDoc } from 'firebase/firestore';
+import { doc, onSnapshot, serverTimestamp, setDoc } from 'firebase/firestore';
 import { Upload, CheckCircle2, FileText, ArrowLeft, Loader2, ChevronDown, X } from 'lucide-react';
 import { db, generateSafeId, handleFirestoreError, OperationType } from '../lib/firebase';
 import { apiExtractCv } from '../lib/api';
@@ -191,46 +191,46 @@ export const PublicJobApplyPage: React.FC<PublicJobApplyPageProps> = ({ jobId, o
   const [submittedRef, setSubmittedRef] = useState('');
 
   useEffect(() => {
-    let active = true;
-    async function loadJob() {
-      setLoading(true);
-      setLoadError('');
-      try {
-        const snap = await getDoc(doc(db, 'jobs', jobId));
-        if (!active) return;
+    setLoading(true);
+    setLoadError('');
+    const unsubscribe = onSnapshot(
+      doc(db, 'jobs', jobId),
+      (snap) => {
         if (!snap.exists()) {
+          setJob(null);
           setLoadError('This job posting could not be found or has been archived.');
         } else {
           const data = { id: snap.id, ...(snap.data() as Omit<JobPost, 'id'>) };
           if (data.status !== 'published') {
+            setJob((prev) => (prev && submittedRef ? prev : null));
             setLoadError(
               data.status === 'screening' || data.status === 'mock_interview' || data.status === 'final_interview'
                 ? 'Applications are now closed — the hiring team has moved to screening and interviews.'
                 : 'This position is no longer accepting new applications.'
             );
           } else {
+            setLoadError('');
             setJob(data);
             if (data.language === 'bn' || data.language === 'en') {
               setLang(data.language);
             }
           }
         }
-      } catch (err) {
-        if (!active) return;
+        setLoading(false);
+      },
+      (err) => {
+        const msg = err instanceof Error ? err.message : '';
+        setJob(null);
         setLoadError(
-          err instanceof Error && err.message.includes('permission')
+          msg.toLowerCase().includes('permission')
             ? 'Applications are now closed — the hiring team has moved to screening or interviews.'
             : 'Unable to load job details right now.'
         );
-      } finally {
-        if (active) setLoading(false);
+        setLoading(false);
       }
-    }
-    void loadJob();
-    return () => {
-      active = false;
-    };
-  }, [jobId]);
+    );
+    return unsubscribe;
+  }, [jobId, submittedRef]);
 
   const handleExtractCv = async (fileOverride?: File | null) => {
     const fileToUse = fileOverride !== undefined ? fileOverride : selectedFile;

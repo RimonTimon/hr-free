@@ -1,6 +1,6 @@
 import { Suspense, lazy, useCallback, useEffect, useRef, useState } from 'react';
 import { onAuthStateChanged, type User } from 'firebase/auth';
-import { doc, getDoc } from 'firebase/firestore';
+import { doc, getDoc, onSnapshot } from 'firebase/firestore';
 import {
   Building2,
   CheckCircle2,
@@ -176,6 +176,26 @@ function AppShell() {
     });
     return unsubscribe;
   }, [syncUserWorkspaceState]);
+
+  // Live Firestore profile sync: unlocks pending-review companies or reflects suspensions/edits immediately
+  useEffect(() => {
+    if (!authReady || !user || !isUserEmailEffectivelyVerified(user)) return;
+    const unsubscribe = onSnapshot(
+      doc(db, 'users', user.uid),
+      (snap) => {
+        if (snap.exists()) {
+          setProfile(snap.data() as UserProfile);
+          setSignupBlocked(false);
+        } else {
+          setProfile(null);
+        }
+      },
+      (err) => {
+        console.warn('Live user profile sync paused:', err.message);
+      }
+    );
+    return unsubscribe;
+  }, [authReady, user]);
 
   const handleSignIn = async () => {
     setAuthError('');

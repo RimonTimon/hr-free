@@ -19,8 +19,9 @@ services:
       - key: AI_PROVIDER
         value: groq
       - key: AI_MODEL
-        value: llama-3.3-70b-versatile
+        value: openai/gpt-oss-120b
       - key: GROQ_API_KEY
         sync: false
-      # Optional later additions in Render Dashboard -> Environment:
-      # GROQ_API_KEY_2..5, GEMINI_API_KEY..5, OPENAI_API_KEY, OPENAI_BASE_URL, SMTP_HOST, SMTP_PORT, SMTP_USER, SMTP_PASS, SMTP_FROM
+      # Optional Render Dashboard Environment vars for persistent cold-start operation:
+      # GROQ_API_KEY_2..5, OPENAI_API_KEY (OpenRouter sk-or-...), OPENAI_BASE_URL=https://openrouter.ai/api/v1
+      # SMTP_HOST=smtp.gmail.com, SMTP_PORT=587, SMTP_USER, SMTP_PASS, SMTP_FROM, SMTP_SENDER_NAME
