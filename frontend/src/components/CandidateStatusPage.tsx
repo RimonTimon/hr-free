@@ -22,8 +22,8 @@ const PROGRESS_STAGES: Array<{ stage: ApplicationStatusStage; title: string; sub
   },
   {
     stage: 'Mock Interview Scheduled',
-    title: 'Mock Interview Stage',
-    subtitle: 'Shortlisted applicants receive a private interview assessment link.',
+    title: 'Mock Interview Scheduled',
+    subtitle: 'Shortlisted applicants receive a private assessment link with a timed window.',
   },
   {
     stage: 'Final Stage',
@@ -102,8 +102,8 @@ export const CandidateStatusPage: React.FC<CandidateStatusPageProps> = ({
     : 'Just updated';
 
   return (
-    <div className="min-h-screen bg-[#FAFAFA] text-neutral-900">
-      <header className="sticky top-0 z-20 bg-white/85 backdrop-blur-md border-b border-black/[0.06]">
+    <div className="min-h-screen bg-[#F8FAFC] text-slate-900">
+      <header className="sticky top-0 z-20 bg-white/90 backdrop-blur-md border-b border-slate-900/[0.07]">
         <div className="max-w-3xl mx-auto px-4 sm:px-6 h-14 flex items-center justify-between gap-4">
           <a
             href="/"
@@ -111,9 +111,9 @@ export const CandidateStatusPage: React.FC<CandidateStatusPageProps> = ({
               e.preventDefault();
               onNavigate('/');
             }}
-            className="flex items-center gap-2 font-display text-[15px] font-bold tracking-tight text-neutral-950 whitespace-nowrap"
+            className="flex items-center gap-2 font-display text-[15px] font-bold tracking-tight text-slate-950 whitespace-nowrap"
           >
-            <span className="inline-flex h-5 w-5 items-center justify-center rounded bg-neutral-950 text-[11px] font-bold text-white">
+            <span className="inline-flex h-6 w-6 items-center justify-center rounded-md bg-blue-600 text-[11px] font-bold text-white">
               H
             </span>
             <span>HireMe</span>
@@ -122,7 +122,7 @@ export const CandidateStatusPage: React.FC<CandidateStatusPageProps> = ({
           <button
             type="button"
             onClick={() => onNavigate('/')}
-            className="inline-flex items-center gap-1.5 text-xs font-medium text-neutral-500 hover:text-neutral-950 transition-colors"
+            className="inline-flex items-center gap-1.5 text-xs font-medium text-slate-500 hover:text-slate-950 transition-colors"
           >
             <ArrowLeft className="w-3.5 h-3.5" />
             <span>Home</span>
@@ -132,113 +132,109 @@ export const CandidateStatusPage: React.FC<CandidateStatusPageProps> = ({
 
       <main className="max-w-3xl mx-auto px-4 sm:px-6 py-10">
         {loading ? (
-          <div className="saas-surface rounded-xl p-12 text-center">
-            <Loader2 className="w-5 h-5 animate-spin text-neutral-900 mx-auto mb-2.5" />
-            <p className="text-xs text-neutral-500">Checking application status...</p>
+          <div className="saas-surface rounded-2xl p-12 text-center">
+            <Loader2 className="w-5 h-5 animate-spin text-blue-600 mx-auto mb-2.5" />
+            <p className="text-xs text-slate-500">Checking application status...</p>
           </div>
         ) : error || !record ? (
-          <div className="saas-surface rounded-xl p-8 sm:p-10 text-center max-w-md mx-auto">
-            <h1 className="font-display text-lg font-semibold tracking-tight text-neutral-950">
+          <div className="saas-surface rounded-2xl p-8 sm:p-10 text-center max-w-md mx-auto">
+            <h1 className="font-display text-lg font-bold tracking-tight text-slate-950">
               Status Tracker Unavailable
             </h1>
-            <p className="mt-2 text-sm text-neutral-600 leading-relaxed">{error}</p>
+            <p className="mt-2 text-sm text-slate-600 leading-relaxed">{error}</p>
             <button
               type="button"
               onClick={() => onNavigate('/')}
-              className="mt-6 px-4 py-2 text-xs font-medium text-white bg-neutral-950 rounded-lg hover:bg-neutral-800 transition-colors"
+              className="mt-6 saas-btn-primary px-4 py-2 text-xs"
             >
               Return Home
             </button>
           </div>
         ) : (
-          <div className="saas-surface rounded-xl p-6 sm:p-8 space-y-6">
-            <div className="flex flex-wrap items-start justify-between gap-4 border-b border-black/[0.06] pb-5">
+          <div className="saas-surface rounded-2xl p-6 sm:p-8 space-y-6">
+            <div className="flex flex-wrap items-start justify-between gap-4 border-b border-slate-900/[0.07] pb-5">
               <div>
-                <p className="text-xs font-medium text-neutral-500">{record.companyName}</p>
-                <h1 className="mt-1 font-display text-xl sm:text-2xl font-bold tracking-tight text-neutral-950">
+                <p className="text-xs font-medium text-slate-500">{record.companyName}</p>
+                <h1 className="mt-1 font-display text-xl sm:text-2xl font-bold tracking-tight text-slate-950">
                   {record.jobTitle}
                 </h1>
-                <p className="mt-1.5 text-xs text-neutral-500 font-mono tabular-nums">
+                <p className="mt-1.5 text-xs text-slate-500 font-mono tabular-nums">
                   Tracker · {record.id}
                 </p>
               </div>
               <button
                 type="button"
                 onClick={() => void handleCopyTrackerUrl()}
-                className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium text-neutral-700 bg-neutral-100 hover:bg-neutral-200 rounded-lg transition-colors whitespace-nowrap"
+                className="saas-btn-secondary px-3.5 py-2 text-xs whitespace-nowrap"
               >
-                {copiedLink ? <Check className="w-3.5 h-3.5 text-emerald-700" /> : <Copy className="w-3.5 h-3.5" />}
+                {copiedLink ? <Check className="w-3.5 h-3.5 text-emerald-600" /> : <Copy className="w-3.5 h-3.5" />}
                 <span>{copiedLink ? 'Link Copied' : 'Copy Tracker Link'}</span>
               </button>
             </div>
 
-            <div className="rounded-xl border border-black/[0.07] bg-[#FAFAFA] p-4 flex flex-wrap items-center justify-between gap-3">
-              <div className="flex items-center gap-2.5">
+            <div className="rounded-xl bg-slate-50 px-4 py-4 flex flex-wrap items-center justify-between gap-3">
+              <div className="flex items-center gap-3">
                 {record.stageLabel === 'Not Selected' ? (
-                  <XCircle className="w-5 h-5 text-neutral-500 shrink-0" />
+                  <XCircle className="w-5 h-5 text-slate-500 shrink-0" />
                 ) : record.stageLabel === 'Hiring Closed' ? (
-                  <Clock className="w-5 h-5 text-neutral-600 shrink-0" />
+                  <Clock className="w-5 h-5 text-slate-600 shrink-0" />
                 ) : (
-                  <CheckCircle2 className="w-5 h-5 text-emerald-700 shrink-0" />
+                  <CheckCircle2 className="w-5 h-5 text-emerald-600 shrink-0" />
                 )}
                 <div>
-                  <p className="text-[11px] uppercase tracking-wider font-medium text-neutral-500">
-                    Current Stage
-                  </p>
-                  <p className="text-base font-semibold text-neutral-950">{record.stageLabel}</p>
+                  <p className="text-xs font-medium text-slate-500">Current Stage</p>
+                  <p className="text-base font-bold text-slate-950">{record.stageLabel}</p>
                 </div>
               </div>
               <div className="text-right">
-                <p className="text-[11px] text-neutral-500">Last updated</p>
-                <p className="text-xs font-mono tabular-nums text-neutral-700">{updatedLabel}</p>
+                <p className="text-[11px] text-slate-500">Last updated</p>
+                <p className="text-xs font-mono tabular-nums text-slate-700">{updatedLabel}</p>
               </div>
             </div>
 
             {!isClosedStage ? (
-              <div className="space-y-3">
+              <div className="divide-y divide-slate-900/[0.06] border-t border-slate-900/[0.06]">
                 {PROGRESS_STAGES.map((step, idx) => {
                   const done = idx < currentRank;
                   const active = idx === currentRank;
                   return (
                     <div
                       key={step.stage}
-                      className={`flex items-start gap-3.5 rounded-lg border p-3.5 transition-colors ${
-                        active
-                          ? 'border-neutral-950 bg-white'
-                          : done
-                            ? 'border-emerald-200/80 bg-emerald-50/40'
-                            : 'border-black/[0.06] bg-white/60 opacity-60'
+                      className={`flex items-start gap-3.5 py-4 px-2 transition-colors ${
+                        active ? 'bg-blue-50/35' : !done ? 'opacity-55' : ''
                       }`}
                     >
                       <div
                         className={`w-6 h-6 rounded-full flex items-center justify-center text-xs font-mono font-semibold shrink-0 mt-0.5 ${
                           done
-                            ? 'bg-emerald-700 text-white'
+                            ? 'bg-emerald-600 text-white'
                             : active
-                              ? 'bg-neutral-950 text-white'
-                              : 'bg-neutral-200 text-neutral-600'
+                              ? 'bg-blue-600 text-white'
+                              : 'bg-slate-200 text-slate-600'
                         }`}
                       >
                         {done ? '✓' : idx + 1}
                       </div>
                       <div>
-                        <p className="text-sm font-semibold text-neutral-950">{step.title}</p>
-                        <p className="text-xs text-neutral-600 mt-0.5">{step.subtitle}</p>
+                        <p className={`text-sm font-semibold ${active ? 'text-blue-700' : 'text-slate-950'}`}>
+                          {step.title}
+                        </p>
+                        <p className="text-xs text-slate-600 mt-0.5 leading-relaxed">{step.subtitle}</p>
                       </div>
                     </div>
                   );
                 })}
               </div>
             ) : (
-              <div className="rounded-lg border border-black/[0.07] bg-white p-4 text-sm text-neutral-600 leading-relaxed">
+              <div className="border-t border-slate-900/[0.07] pt-5 text-sm text-slate-600 leading-relaxed">
                 {record.stageLabel === 'Not Selected'
-                  ? 'Thank you for applying. The hiring team has decided not to move forward with this application for this role.'
-                  : 'Hiring for this role has concluded. Candidate CV records are scheduled for automatic privacy purge.'}
+                  ? 'Thank you for applying. The hiring team has decided not to advance this application to the next stage.'
+                  : 'Hiring for this position has concluded. Applicant records are scheduled for automatic privacy cleanup.'}
               </div>
             )}
 
-            <p className="text-[11px] text-neutral-400 border-t border-black/[0.06] pt-4">
-              Privacy notice: This tracker displays stage progress only and contains no personal contact or CV details.
+            <p className="text-xs text-slate-400 border-t border-slate-900/[0.07] pt-4">
+              Privacy notice: This live tracker displays stage progress only and exposes no personal contact or CV details.
             </p>
           </div>
         )}
