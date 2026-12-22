@@ -41,12 +41,20 @@ function compressCvTextClient(raw: string, maxChars = MAX_COMPRESSED_CV_CHARS): 
   return `${compact.slice(0, head).trimEnd()}\n...\n${compact.slice(-tail).trimStart()}`;
 }
 
+function formatFileSize(bytes: number): string {
+  if (!Number.isFinite(bytes) || bytes <= 0) return '';
+  if (bytes < 1024) return `${bytes} B`;
+  if (bytes < 1024 * 1024) return `${Math.round(bytes / 1024)} KB`;
+  return `${(bytes / (1024 * 1024)).toFixed(1)} MB`;
+}
+
 const applyCopy = {
   home: 'Home',
   portalLabel: 'Application Portal',
   loadingRole: 'Loading role...',
   unavailableTitle: 'Position Unavailable',
   returnHome: 'Return Home',
+  applyJump: 'Apply for this role',
   applyHeading: 'Submit Your Application',
   applySub: 'Upload your resume to auto-fill details — no account required.',
   pasteText: 'Paste CV text',
@@ -54,31 +62,35 @@ const applyCopy = {
   dropHint: 'Drop your CV here or click to browse',
   dropSub: 'PDF, DOCX, or TXT · Max 5 MB',
   parsing: 'Parsing & scanning resume...',
-  removeFile: 'Remove file',
-  autoFill: 'Auto-Fill',
-  pastePlaceholder: 'Paste your CV text...',
-  fullName: 'Full Name *',
+  replaceFile: 'Replace',
+  removeFile: 'Remove',
+  autoFill: 'Auto-Fill from Text',
+  pastePlaceholder: 'Paste your full CV or resume text here...',
+  fullName: 'Full Name',
   fullNamePlaceholder: 'Your full name',
-  email: 'Email Address *',
+  email: 'Email Address',
   phone: 'Phone Number',
   phonePlaceholder: 'Phone number',
-  experience: 'Experience (Years)',
+  experience: 'Years of Experience',
   education: 'Education',
   educationPlaceholder: 'Highest degree & institution',
-  skills: 'Key Skills (comma separated)',
+  skills: 'Key Skills',
+  skillsHint: 'Comma separated',
   skillsPlaceholder: 'Skills relevant to this role',
-  summary: 'Summary',
-  summaryPlaceholder: 'Brief overview of your relevant background...',
+  summary: 'Professional Summary',
+  summaryPlaceholder: 'Brief overview of your relevant background and strengths...',
   cvAttached: 'CV attached',
-  autoPurgeNote: 'Your resume is automatically purged 24h after hiring concludes.',
+  autoPurgeNote: 'Your resume is automatically deleted 24 hours after hiring concludes.',
   submitBtn: 'Submit Application',
   submittingBtn: 'Submitting...',
-  responsibilities: 'Responsibilities',
-  keySkills: 'Key Skills',
+  aboutRole: 'About the Role',
+  responsibilities: 'Key Responsibilities',
+  keySkills: 'Required Skills',
   qualifications: 'Qualifications',
   receivedTitle: 'Application Received',
   submittedFor: 'Submitted for',
   atWord: 'at',
+  optional: 'Optional',
 } as const;
 
 export const PublicJobApplyPage: React.FC<PublicJobApplyPageProps> = ({ jobId, onNavigate }) => {
@@ -460,94 +472,136 @@ export const PublicJobApplyPage: React.FC<PublicJobApplyPageProps> = ({ jobId, o
     }
   };
 
+  const scrollToForm = () => {
+    const el = document.getElementById('application-form');
+    if (el) {
+      el.scrollIntoView({ behavior: 'smooth', block: 'start' });
+    }
+  };
+
+  const roleFacts = job
+    ? [
+        { label: 'Location', value: job.location, mono: false },
+        { label: 'Department', value: job.department, mono: false },
+        { label: 'Employment', value: job.employmentType, mono: false },
+        ...(job.experienceLevel ? [{ label: 'Experience', value: job.experienceLevel, mono: false }] : []),
+        ...(job.salaryRange ? [{ label: 'Compensation', value: job.salaryRange, mono: true }] : []),
+      ]
+    : [];
+
   return (
-    <div className="min-h-screen bg-[#FAFAFA] text-zinc-900">
-      <header className="sticky top-0 z-20 bg-white/90 backdrop-blur-md border-b border-zinc-950/[0.08]">
-        <div className="max-w-5xl mx-auto px-4 sm:px-6 h-14 flex items-center justify-between gap-6">
+    <div className="min-h-screen bg-[#FAFAFA] text-zinc-900 overflow-x-clip">
+      <header className="sticky top-0 z-20 bg-white/95 backdrop-blur-md border-b border-zinc-950/[0.08]">
+        <div className="max-w-[1200px] mx-auto px-4 sm:px-6 lg:px-8 h-14 sm:h-16 flex items-center justify-between gap-4 sm:gap-8">
           <a
             href="/"
             onClick={(e) => {
               e.preventDefault();
               onNavigate('/');
             }}
-            className="flex items-center gap-2 font-display text-[15px] font-bold tracking-tight text-zinc-950 whitespace-nowrap shrink-0"
+            className="flex items-center gap-2.5 font-display text-[15px] font-bold tracking-tight text-zinc-950 whitespace-nowrap shrink-0 min-h-[44px]"
           >
-            <span className="inline-flex h-6 w-6 items-center justify-center rounded-md bg-zinc-950 text-[11px] font-bold text-white">
+            <span className="inline-flex h-7 w-7 items-center justify-center rounded-md bg-zinc-950 text-xs font-bold text-white">
               H
             </span>
             <span>HireMe</span>
           </a>
-          <div className="hidden sm:flex items-center gap-2 text-xs text-zinc-500 truncate">
+
+          <div className="hidden md:flex items-center justify-center gap-2 text-xs text-zinc-500 min-w-0 max-w-md">
             <span className="truncate">{job?.companyName || applyCopy.portalLabel}</span>
             {job?.title && (
               <>
-                <span aria-hidden="true">/</span>
-                <span className="text-zinc-950 font-medium truncate">{job.title}</span>
+                <span aria-hidden="true" className="text-zinc-300 shrink-0">/</span>
+                <span className="text-zinc-900 font-medium truncate">{job.title}</span>
               </>
             )}
           </div>
-          <div className="flex items-center gap-3 shrink-0">
-            <button
-              type="button"
-              onClick={() => onNavigate('/')}
-              className="inline-flex items-center gap-1.5 text-xs font-medium text-zinc-500 hover:text-zinc-950 transition-colors whitespace-nowrap shrink-0"
-            >
-              <ArrowLeft className="w-3.5 h-3.5" />
-              <span>{applyCopy.home}</span>
-            </button>
-          </div>
+
+          <button
+            type="button"
+            onClick={() => onNavigate('/')}
+            className="inline-flex items-center gap-1.5 text-xs sm:text-[13px] font-medium text-zinc-600 hover:text-zinc-950 transition-colors whitespace-nowrap shrink-0 min-h-[44px] px-1 -mr-1"
+          >
+            <ArrowLeft className="w-3.5 h-3.5" />
+            <span>{applyCopy.home}</span>
+          </button>
         </div>
       </header>
 
-      <main className="max-w-5xl mx-auto px-4 sm:px-6 py-8 lg:py-12">
+      <main className="max-w-[1200px] mx-auto px-4 sm:px-6 lg:px-8 pt-6 pb-14 sm:pt-10 sm:pb-20 lg:pt-14 lg:pb-24">
         {loading ? (
-          <div className="saas-surface rounded-2xl p-12 text-center">
-            <Loader2 className="w-5 h-5 animate-spin text-zinc-950 mx-auto mb-2.5" />
-            <p className="text-xs text-zinc-500">{applyCopy.loadingRole}</p>
+          <div className="grid grid-cols-1 lg:grid-cols-[minmax(0,1.08fr)_minmax(0,1fr)] gap-10 lg:gap-14 xl:gap-16 items-start">
+            <div className="space-y-6 py-1" aria-busy="true" aria-label={applyCopy.loadingRole}>
+              <div className="space-y-3">
+                <div className="h-3.5 w-28 rounded bg-zinc-200/80 animate-pulse" />
+                <div className="h-9 w-4/5 rounded-md bg-zinc-200/80 animate-pulse" />
+                <div className="h-4 w-3/5 rounded bg-zinc-200/70 animate-pulse" />
+              </div>
+              <div className="grid grid-cols-2 sm:grid-cols-3 gap-5 py-5 border-y border-zinc-950/[0.08]">
+                <div className="h-9 rounded bg-zinc-200/60 animate-pulse" />
+                <div className="h-9 rounded bg-zinc-200/60 animate-pulse" />
+                <div className="h-9 rounded bg-zinc-200/60 animate-pulse" />
+              </div>
+              <div className="space-y-2.5">
+                <div className="h-4 w-full rounded bg-zinc-200/60 animate-pulse" />
+                <div className="h-4 w-11/12 rounded bg-zinc-200/60 animate-pulse" />
+                <div className="h-4 w-4/5 rounded bg-zinc-200/60 animate-pulse" />
+              </div>
+            </div>
+            <div className="saas-surface rounded-2xl p-6 sm:p-8 lg:p-9 space-y-5">
+              <div className="h-6 w-48 rounded bg-zinc-200/80 animate-pulse" />
+              <div className="h-32 w-full rounded-xl bg-zinc-100 animate-pulse" />
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+                <div className="h-11 rounded-lg bg-zinc-100 animate-pulse" />
+                <div className="h-11 rounded-lg bg-zinc-100 animate-pulse" />
+              </div>
+              <div className="h-11 rounded-lg bg-zinc-100 animate-pulse" />
+              <div className="h-24 rounded-lg bg-zinc-100 animate-pulse" />
+            </div>
           </div>
         ) : loadError || !job ? (
-          <div className="saas-surface rounded-2xl p-10 text-center max-w-md mx-auto">
-            <h1 className="font-display text-lg font-bold tracking-tight text-zinc-950">
+          <div className="saas-surface rounded-2xl p-6 sm:p-10 text-center max-w-md mx-auto my-8 sm:my-14">
+            <h1 className="font-display text-xl font-bold tracking-tight text-zinc-950">
               {applyCopy.unavailableTitle}
             </h1>
-            <p className="mt-2.5 text-sm text-red-900 bg-red-50 border border-red-200 rounded-lg px-3.5 py-2.5">
+            <p className="mt-3 text-sm text-red-900 bg-red-50 border border-red-200 rounded-lg px-4 py-3 leading-relaxed">
               {loadError}
             </p>
             <button
               type="button"
               onClick={() => onNavigate('/')}
-              className="mt-6 saas-btn-primary px-4 py-2 text-xs whitespace-nowrap"
+              className="mt-6 saas-btn-primary w-full sm:w-auto min-h-[44px] px-6 py-2.5 text-sm whitespace-nowrap"
             >
               {applyCopy.returnHome}
             </button>
           </div>
         ) : submittedRef ? (
-          <div className="saas-surface rounded-2xl p-8 sm:p-10 max-w-lg mx-auto">
+          <div className="saas-surface rounded-2xl p-6 sm:p-10 max-w-xl mx-auto my-6 sm:my-12">
             <div className="text-center">
-              <div className="w-12 h-12 rounded-full bg-emerald-50 border border-emerald-200 flex items-center justify-center mx-auto mb-4">
+              <div className="w-12 h-12 rounded-full bg-emerald-50 border border-emerald-200 flex items-center justify-center mx-auto mb-5">
                 <CheckCircle2 className="w-6 h-6 text-emerald-600" />
               </div>
-              <h1 className="font-display text-xl font-bold tracking-tight text-zinc-950">
+              <h1 className="font-display text-2xl font-bold tracking-tight text-zinc-950">
                 {applyCopy.receivedTitle}
               </h1>
-              <p className="mt-2 text-sm text-zinc-600 leading-relaxed">
+              <p className="mt-2.5 text-[15px] text-zinc-600 leading-relaxed max-w-md mx-auto">
                 {applyCopy.submittedFor}{' '}
                 <span className="font-semibold text-zinc-950">{job.title}</span> {applyCopy.atWord}{' '}
                 <span className="font-semibold text-zinc-950">{job.companyName}</span>.
               </p>
-              <p className="mt-3 inline-block rounded-lg bg-emerald-50 border border-emerald-200 px-3 py-1.5 text-xs text-emerald-900 font-mono tabular-nums font-medium">
+              <div className="mt-5 inline-flex items-center justify-center rounded-lg bg-emerald-50 border border-emerald-200 px-3.5 py-2 text-xs text-emerald-900 font-mono tabular-nums font-medium break-all">
                 Confirmation · {submittedRef}
-              </p>
+              </div>
             </div>
             {submittedStatusToken && (
-              <div className="mt-6 pt-6 border-t border-zinc-950/[0.08] space-y-3.5">
+              <div className="mt-8 pt-6 border-t border-zinc-950/[0.08] space-y-4">
                 <div>
-                  <p className="text-xs font-semibold text-zinc-950">Track Your Application Live</p>
-                  <p className="mt-0.5 text-xs text-zinc-500 leading-relaxed">
+                  <p className="text-sm font-semibold text-zinc-950">Track Your Application Live</p>
+                  <p className="mt-1 text-xs sm:text-[13px] text-zinc-500 leading-relaxed">
                     Bookmark your private status page to see real-time screening updates without creating an account.
                   </p>
                 </div>
-                <div className="flex flex-wrap items-center gap-2.5">
+                <div className="flex flex-col sm:flex-row sm:items-center gap-3">
                   <button
                     type="button"
                     onClick={() => {
@@ -556,16 +610,16 @@ export const PublicJobApplyPage: React.FC<PublicJobApplyPageProps> = ({ jobId, o
                       setCopiedStatusLink(true);
                       window.setTimeout(() => setCopiedStatusLink(false), 2000);
                     }}
-                    className="saas-btn-secondary px-3.5 py-2 text-xs"
+                    className="saas-btn-secondary w-full sm:w-auto min-h-[44px] px-4 py-2.5 text-xs sm:text-sm whitespace-nowrap"
                   >
                     {copiedStatusLink ? (
                       <>
-                        <Check className="w-3.5 h-3.5 text-zinc-950" />
+                        <Check className="w-4 h-4 text-zinc-950" />
                         <span>Copied Link</span>
                       </>
                     ) : (
                       <>
-                        <Copy className="w-3.5 h-3.5" />
+                        <Copy className="w-4 h-4" />
                         <span>Copy Tracker Link</span>
                       </>
                     )}
@@ -573,9 +627,9 @@ export const PublicJobApplyPage: React.FC<PublicJobApplyPageProps> = ({ jobId, o
                   <button
                     type="button"
                     onClick={() => onNavigate(`/status/${submittedStatusToken}`)}
-                    className="saas-btn-primary px-4 py-2 text-xs"
+                    className="saas-btn-primary w-full sm:w-auto min-h-[44px] px-5 py-2.5 text-xs sm:text-sm whitespace-nowrap"
                   >
-                    <ExternalLink className="w-3.5 h-3.5" />
+                    <ExternalLink className="w-4 h-4" />
                     <span>Open Live Tracker</span>
                   </button>
                 </div>
@@ -583,103 +637,149 @@ export const PublicJobApplyPage: React.FC<PublicJobApplyPageProps> = ({ jobId, o
             )}
           </div>
         ) : (
-          <div className="grid grid-cols-1 lg:grid-cols-12 gap-10 items-start">
-            {/* Left: Clean Role Brief */}
-            <section className="lg:col-span-5 lg:sticky lg:top-20 space-y-5">
-              <div>
-                <p className="text-xs font-medium text-zinc-500">{job.companyName}</p>
-                <h1 className="mt-1 font-display text-2xl sm:text-3xl font-bold tracking-tight text-zinc-950">
-                  {job.title}
-                </h1>
-                <div className="mt-2.5 flex flex-wrap items-center gap-x-2.5 gap-y-1 text-xs text-zinc-500">
-                  <span>{job.department}</span>
-                  <span aria-hidden="true">·</span>
-                  <span>{job.location}</span>
-                  <span aria-hidden="true">·</span>
-                  <span>{job.employmentType}</span>
-                  {job.experienceLevel && (
-                    <>
-                      <span aria-hidden="true">·</span>
-                      <span>{job.experienceLevel}</span>
-                    </>
-                  )}
-                  {job.salaryRange && (
-                    <>
-                      <span aria-hidden="true">·</span>
-                      <span className="font-mono tabular-nums text-zinc-800">{job.salaryRange}</span>
-                    </>
-                  )}
+          <div className="grid grid-cols-1 lg:grid-cols-[minmax(0,1.08fr)_minmax(0,1fr)] gap-10 lg:gap-14 xl:gap-16 items-start">
+            {/* Left: Editorial Job Post Brief */}
+            <article className="min-w-0 space-y-8 sm:space-y-9">
+              <header className="space-y-5">
+                <div>
+                  <p className="text-xs sm:text-[13px] font-medium text-zinc-600">
+                    {job.companyName}
+                  </p>
+                  <h1 className="mt-2 font-display text-[28px] sm:text-4xl font-bold tracking-tight text-zinc-950 leading-[1.15]">
+                    {job.title}
+                  </h1>
                 </div>
-              </div>
 
-              <p className="text-sm text-zinc-600 leading-relaxed">{job.summary}</p>
+                {roleFacts.length > 0 && (
+                  <dl className="grid grid-cols-2 sm:grid-cols-3 gap-x-6 gap-y-4 py-5 border-y border-zinc-950/[0.08]">
+                    {roleFacts.map((fact) => (
+                      <div key={fact.label} className="min-w-0">
+                        <dt className="text-[11px] font-medium text-zinc-500">
+                          {fact.label}
+                        </dt>
+                        <dd
+                          className={`mt-1 text-[13px] sm:text-sm font-semibold text-zinc-950 leading-snug break-words ${
+                            fact.mono ? 'font-mono tabular-nums' : ''
+                          }`}
+                        >
+                          {fact.value}
+                        </dd>
+                      </div>
+                    ))}
+                  </dl>
+                )}
+
+                <div className="lg:hidden">
+                  <button
+                    type="button"
+                    onClick={scrollToForm}
+                    className="saas-btn-primary w-full min-h-[46px] px-5 py-3 text-sm whitespace-nowrap"
+                  >
+                    {applyCopy.applyJump}
+                  </button>
+                </div>
+              </header>
+
+              {job.summary && (
+                <section className="space-y-3">
+                  <h2 className="font-display text-sm sm:text-[15px] font-semibold text-zinc-950">
+                    {applyCopy.aboutRole}
+                  </h2>
+                  <p className="text-[15px] text-zinc-700 leading-[1.7] max-w-[66ch] whitespace-pre-line">
+                    {job.summary}
+                  </p>
+                </section>
+              )}
 
               {job.responsibilities.length > 0 && (
-                <div className="pt-4 border-t border-zinc-950/[0.08]">
-                  <h2 className="font-display text-xs font-semibold text-zinc-500 mb-2.5">
+                <section className="pt-7 border-t border-zinc-950/[0.08] space-y-3.5">
+                  <h2 className="font-display text-sm sm:text-[15px] font-semibold text-zinc-950">
                     {applyCopy.responsibilities}
                   </h2>
-                  <ul className="space-y-1.5 text-[13px] text-zinc-700 list-disc pl-4 leading-relaxed">
+                  <ul className="space-y-3 max-w-[66ch]">
                     {job.responsibilities.map((item, idx) => (
-                      <li key={idx}>{item}</li>
+                      <li key={idx} className="flex items-start gap-3 text-[14.5px] sm:text-[15px] text-zinc-700 leading-[1.65]">
+                        <span
+                          aria-hidden="true"
+                          className="mt-[0.62em] h-1.5 w-1.5 rounded-full bg-zinc-400 shrink-0"
+                        />
+                        <span>{item}</span>
+                      </li>
                     ))}
                   </ul>
-                </div>
+                </section>
               )}
 
               {job.requiredSkills.length > 0 && (
-                <div className="pt-4 border-t border-zinc-950/[0.08]">
-                  <h2 className="font-display text-xs font-semibold text-zinc-500 mb-2">
+                <section className="pt-7 border-t border-zinc-950/[0.08] space-y-3">
+                  <h2 className="font-display text-sm sm:text-[15px] font-semibold text-zinc-950">
                     {applyCopy.keySkills}
                   </h2>
-                  <p className="text-[13px] text-zinc-800 leading-relaxed">
-                    {job.requiredSkills.join(' · ')}
+                  <p className="text-[14.5px] sm:text-[15px] text-zinc-800 leading-[1.75] max-w-[66ch]">
+                    {job.requiredSkills.join('  ·  ')}
                   </p>
-                </div>
+                </section>
               )}
 
               {job.qualifications.length > 0 && (
-                <div className="pt-4 border-t border-zinc-950/[0.08]">
-                  <h2 className="font-display text-xs font-semibold text-zinc-500 mb-2.5">
+                <section className="pt-7 border-t border-zinc-950/[0.08] space-y-3.5">
+                  <h2 className="font-display text-sm sm:text-[15px] font-semibold text-zinc-950">
                     {applyCopy.qualifications}
                   </h2>
-                  <ul className="space-y-1.5 text-[13px] text-zinc-700 list-disc pl-4 leading-relaxed">
+                  <ul className="space-y-3 max-w-[66ch]">
                     {job.qualifications.map((q, idx) => (
-                      <li key={idx}>{q}</li>
+                      <li key={idx} className="flex items-start gap-3 text-[14.5px] sm:text-[15px] text-zinc-700 leading-[1.65]">
+                        <span
+                          aria-hidden="true"
+                          className="mt-[0.62em] h-1.5 w-1.5 rounded-full bg-zinc-400 shrink-0"
+                        />
+                        <span>{q}</span>
+                      </li>
                     ))}
                   </ul>
-                </div>
+                </section>
               )}
-            </section>
 
-            {/* Right: Minimal SaaS CV Upload & Form */}
-            <section className="lg:col-span-7 saas-surface rounded-2xl p-6 sm:p-8">
-              <div className="flex items-start justify-between gap-4">
-                <div>
-                  <h2 className="font-display text-base font-bold tracking-tight text-zinc-950">
+              <footer className="pt-7 border-t border-zinc-950/[0.08] text-xs sm:text-[13px] text-zinc-500 leading-relaxed max-w-[66ch]">
+                No candidate account is needed. After applying, you will receive a private live status link to follow your application progress.
+              </footer>
+            </article>
+
+            {/* Right: Sticky CV Upload & Application Form */}
+            <section
+              id="application-form"
+              className="min-w-0 scroll-mt-20 lg:sticky lg:top-24 saas-surface rounded-2xl p-5 sm:p-8 lg:p-9"
+            >
+              <div className="flex flex-col sm:flex-row sm:items-start sm:justify-between gap-2.5 sm:gap-4">
+                <div className="min-w-0">
+                  <h2 className="font-display text-lg font-bold tracking-tight text-zinc-950">
                     {applyCopy.applyHeading}
                   </h2>
-                  <p className="mt-1 text-xs text-zinc-500">{applyCopy.applySub}</p>
+                  <p className="mt-1 text-xs sm:text-[13px] text-zinc-500 leading-relaxed">
+                    {applyCopy.applySub}
+                  </p>
                 </div>
                 <button
                   type="button"
                   onClick={() => setShowPasteBox((v) => !v)}
-                  className="inline-flex items-center gap-1 text-xs font-medium text-zinc-700 hover:text-zinc-950 transition-colors whitespace-nowrap shrink-0"
+                  className="inline-flex items-center gap-1.5 self-start min-h-[36px] sm:min-h-[32px] text-xs font-medium text-zinc-700 hover:text-zinc-950 transition-colors whitespace-nowrap shrink-0 underline underline-offset-4 decoration-zinc-300 hover:decoration-zinc-950"
                 >
                   <span>{showPasteBox ? applyCopy.hideText : applyCopy.pasteText}</span>
                   <ChevronDown className={`w-3.5 h-3.5 transition-transform ${showPasteBox ? 'rotate-180' : ''}`} />
                 </button>
               </div>
 
-              <div className="mt-5">
+              <div className="mt-6">
                 <label
                   onDragOver={handleDragOver}
                   onDragLeave={handleDragLeave}
                   onDrop={handleDrop}
-                  className={`block border border-dashed rounded-xl p-6 text-center cursor-pointer transition-colors ${
+                  className={`block border border-dashed rounded-xl px-5 py-7 sm:px-6 sm:py-8 text-center cursor-pointer transition-colors ${
                     isDragging
                       ? 'border-zinc-950 bg-zinc-100'
-                      : 'border-zinc-950/20 bg-zinc-50/70 hover:border-zinc-950 hover:bg-zinc-100/60'
+                      : selectedFile && !extracting
+                        ? 'border-zinc-950/25 bg-zinc-50'
+                        : 'border-zinc-950/20 bg-zinc-50/70 hover:border-zinc-950/60 hover:bg-zinc-100/60'
                   }`}
                 >
                   <input
@@ -689,62 +789,76 @@ export const PublicJobApplyPage: React.FC<PublicJobApplyPageProps> = ({ jobId, o
                     onChange={handleFileChange}
                     className="sr-only"
                   />
-                  <div className="w-10 h-10 rounded-xl bg-zinc-950 text-white flex items-center justify-center mx-auto mb-3">
+                  <div className="w-11 h-11 rounded-xl bg-zinc-950 text-white flex items-center justify-center mx-auto mb-3.5">
                     {extracting ? (
                       <Loader2 className="w-4 h-4 animate-spin" />
+                    ) : selectedFile ? (
+                      <FileText className="w-4 h-4" />
                     ) : (
                       <Upload className="w-4 h-4" />
                     )}
                   </div>
-                  <p className="text-sm font-semibold text-zinc-950 truncate px-2">
+                  <p className="text-sm font-semibold text-zinc-950 break-words px-1">
                     {extracting
                       ? applyCopy.parsing
                       : selectedFile
                         ? selectedFile.name
                         : applyCopy.dropHint}
                   </p>
-                  <p className="mt-1 text-xs text-zinc-500">
-                    {applyCopy.dropSub}
+                  <p className="mt-1.5 text-xs text-zinc-500">
+                    {selectedFile && !extracting
+                      ? `${formatFileSize(selectedFile.size)} · Click to replace file`
+                      : applyCopy.dropSub}
                   </p>
                 </label>
 
                 {selectedFile && !extracting && (
-                  <div className="mt-2 flex items-center justify-end">
+                  <div className="mt-2.5 flex items-center justify-end gap-4">
+                    <button
+                      type="button"
+                      onClick={() => fileInputRef.current?.click()}
+                      className="inline-flex items-center gap-1 min-h-[36px] text-xs font-medium text-zinc-600 hover:text-zinc-950 transition-colors whitespace-nowrap"
+                    >
+                      <Upload className="w-3.5 h-3.5" />
+                      <span>{applyCopy.replaceFile}</span>
+                    </button>
                     <button
                       type="button"
                       onClick={handleClearFile}
-                      className="inline-flex items-center gap-1 text-xs font-medium text-zinc-500 hover:text-zinc-950 transition-colors whitespace-nowrap"
+                      className="inline-flex items-center gap-1 min-h-[36px] text-xs font-medium text-zinc-500 hover:text-zinc-950 transition-colors whitespace-nowrap"
                     >
-                      <X className="w-3 h-3" />
+                      <X className="w-3.5 h-3.5" />
                       <span>{applyCopy.removeFile}</span>
                     </button>
                   </div>
                 )}
 
                 {showPasteBox && (
-                  <div className="mt-3 flex flex-col sm:flex-row gap-2">
+                  <div className="mt-4 space-y-2.5">
                     <textarea
-                      rows={3}
+                      rows={4}
                       value={pastedCv}
                       onChange={(e) => setPastedCv(e.target.value)}
                       placeholder={applyCopy.pastePlaceholder}
-                      className="saas-input flex-1 text-xs"
+                      className="saas-input min-h-[104px] px-3.5 py-2.5 text-[16px] sm:text-sm leading-relaxed"
                     />
-                    <button
-                      type="button"
-                      disabled={extracting}
-                      onClick={() => void handleExtractCv(null)}
-                      className="saas-btn-secondary px-4 py-2 text-xs whitespace-nowrap shrink-0 self-start"
-                    >
-                      {extracting ? applyCopy.parsing : applyCopy.autoFill}
-                    </button>
+                    <div className="flex justify-end">
+                      <button
+                        type="button"
+                        disabled={extracting}
+                        onClick={() => void handleExtractCv(null)}
+                        className="saas-btn-secondary w-full sm:w-auto min-h-[42px] px-4 py-2 text-xs sm:text-[13px] whitespace-nowrap"
+                      >
+                        {extracting ? applyCopy.parsing : applyCopy.autoFill}
+                      </button>
+                    </div>
                   </div>
                 )}
 
                 {extractNotice && (
                   <p
                     role="status"
-                    className="mt-3 text-xs text-emerald-900 bg-emerald-50 border border-emerald-200 rounded-lg px-3 py-2 font-medium"
+                    className="mt-3.5 text-xs text-emerald-900 bg-emerald-50 border border-emerald-200 rounded-lg px-3.5 py-2.5 font-medium leading-relaxed"
                   >
                     {extractNotice}
                   </p>
@@ -752,118 +866,137 @@ export const PublicJobApplyPage: React.FC<PublicJobApplyPageProps> = ({ jobId, o
                 {extractError && (
                   <p
                     role="alert"
-                    className="mt-3 text-xs text-red-900 bg-red-50 border border-red-200 rounded-lg px-3 py-2 font-medium"
+                    className="mt-3.5 text-xs text-red-900 bg-red-50 border border-red-200 rounded-lg px-3.5 py-2.5 font-medium leading-relaxed"
                   >
                     {extractError}
                   </p>
                 )}
               </div>
 
-              <form onSubmit={handleSubmitApplication} className="mt-6 pt-6 border-t border-zinc-950/[0.08] space-y-4">
-                <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+              <form onSubmit={handleSubmitApplication} className="mt-7 pt-7 border-t border-zinc-950/[0.08] space-y-5">
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-4 sm:gap-5">
                   <div>
-                    <label className="block text-xs font-medium text-zinc-600 mb-1.5">
-                      {applyCopy.fullName}
+                    <label htmlFor="apply-full-name" className="block text-xs font-medium text-zinc-700 mb-2">
+                      {applyCopy.fullName} <span className="text-zinc-400">*</span>
                     </label>
                     <input
+                      id="apply-full-name"
                       type="text"
                       required
+                      autoComplete="name"
                       maxLength={120}
                       value={fullName}
                       onChange={(e) => setFullName(e.target.value)}
                       placeholder={applyCopy.fullNamePlaceholder}
-                      className="saas-input"
+                      className="saas-input min-h-[44px] px-3.5 py-2.5 text-[16px] sm:text-sm"
                     />
                   </div>
                   <div>
-                    <label className="block text-xs font-medium text-zinc-600 mb-1.5">
-                      {applyCopy.email}
+                    <label htmlFor="apply-email" className="block text-xs font-medium text-zinc-700 mb-2">
+                      {applyCopy.email} <span className="text-zinc-400">*</span>
                     </label>
                     <input
+                      id="apply-email"
                       type="email"
                       required
+                      autoComplete="email"
                       maxLength={140}
                       value={email}
                       onChange={(e) => setEmail(e.target.value)}
                       placeholder="you@email.com"
-                      className="saas-input"
+                      className="saas-input min-h-[44px] px-3.5 py-2.5 text-[16px] sm:text-sm"
                     />
                   </div>
                 </div>
 
-                <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-4 sm:gap-5">
                   <div>
-                    <label className="block text-xs font-medium text-zinc-600 mb-1.5">
+                    <label htmlFor="apply-phone" className="block text-xs font-medium text-zinc-700 mb-2">
                       {applyCopy.phone}
                     </label>
                     <input
-                      type="text"
+                      id="apply-phone"
+                      type="tel"
+                      autoComplete="tel"
                       maxLength={40}
                       value={phone}
                       onChange={(e) => setPhone(e.target.value)}
                       placeholder={applyCopy.phonePlaceholder}
-                      className="saas-input"
+                      className="saas-input min-h-[44px] px-3.5 py-2.5 text-[16px] sm:text-sm"
                     />
                   </div>
                   <div>
-                    <label className="block text-xs font-medium text-zinc-600 mb-1.5">
+                    <label htmlFor="apply-experience" className="block text-xs font-medium text-zinc-700 mb-2">
                       {applyCopy.experience}
                     </label>
                     <input
+                      id="apply-experience"
                       type="number"
+                      inputMode="numeric"
                       min={0}
                       max={50}
                       value={yearsExperience}
                       onChange={(e) => setYearsExperience(Number(e.target.value) || 0)}
-                      className="saas-input font-mono tabular-nums"
+                      className="saas-input min-h-[44px] px-3.5 py-2.5 text-[16px] sm:text-sm font-mono tabular-nums"
                     />
                   </div>
                 </div>
 
                 <div>
-                  <label className="block text-xs font-medium text-zinc-600 mb-1.5">
+                  <label htmlFor="apply-education" className="block text-xs font-medium text-zinc-700 mb-2">
                     {applyCopy.education}
                   </label>
                   <input
+                    id="apply-education"
                     type="text"
                     maxLength={240}
                     value={education}
                     onChange={(e) => setEducation(e.target.value)}
                     placeholder={applyCopy.educationPlaceholder}
-                    className="saas-input"
+                    className="saas-input min-h-[44px] px-3.5 py-2.5 text-[16px] sm:text-sm"
                   />
                 </div>
 
                 <div>
-                  <label className="block text-xs font-medium text-zinc-600 mb-1.5">
-                    {applyCopy.skills}
-                  </label>
+                  <div className="flex items-baseline justify-between gap-2 mb-2">
+                    <label htmlFor="apply-skills" className="block text-xs font-medium text-zinc-700">
+                      {applyCopy.skills}
+                    </label>
+                    <span className="text-[11px] text-zinc-400">{applyCopy.skillsHint}</span>
+                  </div>
                   <input
+                    id="apply-skills"
                     type="text"
                     value={skillsText}
                     onChange={(e) => setSkillsText(e.target.value)}
                     placeholder={applyCopy.skillsPlaceholder}
-                    className="saas-input"
+                    className="saas-input min-h-[44px] px-3.5 py-2.5 text-[16px] sm:text-sm"
                   />
                 </div>
 
                 <div>
-                  <label className="block text-xs font-medium text-zinc-600 mb-1.5">
-                    {applyCopy.summary}
-                  </label>
+                  <div className="flex items-baseline justify-between gap-2 mb-2">
+                    <label htmlFor="apply-summary" className="block text-xs font-medium text-zinc-700">
+                      {applyCopy.summary}
+                    </label>
+                    <span className="text-[11px] font-mono tabular-nums text-zinc-400">
+                      {summary.length}/1000
+                    </span>
+                  </div>
                   <textarea
-                    rows={3}
+                    id="apply-summary"
+                    rows={4}
                     maxLength={1000}
                     value={summary}
                     onChange={(e) => setSummary(e.target.value)}
                     placeholder={applyCopy.summaryPlaceholder}
-                    className="saas-input"
+                    className="saas-input min-h-[108px] px-3.5 py-2.5 text-[16px] sm:text-sm leading-relaxed resize-y"
                   />
                 </div>
 
                 {cvText && (
-                  <div className="flex items-center gap-2 text-xs text-zinc-500">
-                    <FileText className="w-3.5 h-3.5 text-zinc-400 shrink-0" />
+                  <div className="flex items-center gap-2 text-xs text-zinc-600 pt-0.5">
+                    <FileText className="w-3.5 h-3.5 text-zinc-500 shrink-0" />
                     <span className="font-mono tabular-nums">
                       {applyCopy.cvAttached} ({cvText.length.toLocaleString()} chars)
                     </span>
@@ -873,26 +1006,26 @@ export const PublicJobApplyPage: React.FC<PublicJobApplyPageProps> = ({ jobId, o
                 {submitError && (
                   <p
                     role="alert"
-                    className="text-xs text-red-900 bg-red-50 border border-red-200 rounded-lg px-3 py-2 font-medium"
+                    className="text-xs text-red-900 bg-red-50 border border-red-200 rounded-lg px-3.5 py-2.5 font-medium leading-relaxed"
                   >
                     {submitError}
                   </p>
                 )}
 
                 {turnstileSiteKey && (
-                  <div className="pt-1">
+                  <div className="pt-1 overflow-x-auto">
                     <div ref={turnstileRef} />
                   </div>
                 )}
 
-                <div className="pt-2 flex flex-wrap items-center justify-between gap-4">
-                  <span className="text-xs text-zinc-400">
+                <div className="pt-5 border-t border-zinc-950/[0.08] flex flex-col-reverse sm:flex-row sm:items-center sm:justify-between gap-4">
+                  <p className="text-xs text-zinc-500 leading-relaxed max-w-[260px] sm:max-w-xs">
                     {applyCopy.autoPurgeNote}
-                  </span>
+                  </p>
                   <button
                     type="submit"
                     disabled={submitting || extracting || (Boolean(turnstileSiteKey) && !turnstileToken)}
-                    className="saas-btn-primary px-5 py-2.5 text-sm whitespace-nowrap shrink-0"
+                    className="saas-btn-primary w-full sm:w-auto min-h-[46px] px-6 py-3 text-sm whitespace-nowrap shrink-0"
                   >
                     {submitting ? applyCopy.submittingBtn : applyCopy.submitBtn}
                   </button>
