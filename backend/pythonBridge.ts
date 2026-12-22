@@ -13,7 +13,10 @@ const ALLOWED_ACTIONS = new Set([
   'evaluate_security',
   'synthesize_report',
   'generate_followup',
+  'classify_candidate_intent',
   'fallback_generate_questions',
+  'fallback_generate_core_questions',
+  'fallback_generate_warmup_questions',
   'fallback_evaluate_answers',
   'build_retention_plan',
   'email_health',
@@ -46,7 +49,10 @@ function mapActionToAgent(action: string): string | null {
     action === 'evaluate_security' ||
     action === 'synthesize_report' ||
     action === 'generate_followup' ||
+    action === 'classify_candidate_intent' ||
     action === 'fallback_generate_questions' ||
+    action === 'fallback_generate_core_questions' ||
+    action === 'fallback_generate_warmup_questions' ||
     action === 'fallback_evaluate_answers'
   ) {
     return 'mock_interview_agent';

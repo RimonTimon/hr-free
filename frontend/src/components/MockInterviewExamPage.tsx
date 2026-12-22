@@ -13,29 +13,61 @@ import {
 } from 'lucide-react';
 import { db, handleFirestoreError, OperationType } from '../lib/firebase';
 import { ApiError, apiFollowupQuestion, apiRecordInterviewTurn } from '../lib/api';
-import type { InterviewAnswer, MockInterviewSession, SecurityTelemetry, TurnTimingEntry } from '../types';
+import type {
+  InterviewAnswer,
+  InterviewQuestion,
+  MockInterviewSession,
+  SecurityTelemetry,
+  TopicFollowUpState,
+  TurnTimingEntry,
+} from '../types';
 
 interface MockInterviewExamPageProps {
   interviewId: string;
   onNavigate: (path: string) => void;
 }
 
+type InterviewTurnType = 'main' | 'followup' | 'pivot' | 'clarification';
+
 interface ChatMessage {
   id: string;
   role: 'interviewer' | 'candidate';
   text: string;
+  acknowledgement?: string;
   category?: string;
   isFollowUp?: boolean;
+  turnType?: InterviewTurnType;
+  section?: 'warmup_unscored' | 'core_scored';
+  scored?: boolean;
   questionId: string;
 }
 
 interface ActivePrompt {
   id: string;
+  parentQuestionId: string;
+  section?: 'warmup_unscored' | 'core_scored';
+  scored: boolean;
   category: string;
+  targetSkillOrResp?: string;
   question: string;
   rubric: string;
+  pivotGuidance?: string;
   timeLimitSec: number;
   isFollowUp: boolean;
+  turnType: InterviewTurnType;
+}
+
+const EMPTY_TOPIC_STATE: TopicFollowUpState = {
+  followUpUsed: false,
+  pivotUsed: false,
+  clarificationUsed: false,
+};
+
+function isStructuredSession(questions: InterviewQuestion[] | undefined): boolean {
+  if (!Array.isArray(questions) || questions.length === 0) return false;
+  return questions.some(
+    (q) => q.section === 'warmup_unscored' || q.section === 'core_scored' || q.scored === false
+  );
 }
 
 function formatCountdown(targetMs: number, nowMs: number): string {
@@ -60,6 +92,7 @@ export const MockInterviewExamPage: React.FC<MockInterviewExamPageProps> = ({
   const [answersList, setAnswersList] = useState<InterviewAnswer[]>([]);
   const [plannedCursor, setPlannedCursor] = useState(1);
   const [activeQuestion, setActiveQuestion] = useState<ActivePrompt | null>(null);
+  const [topicStateMap, setTopicStateMap] = useState<Record<string, TopicFollowUpState>>({});
   const [draftText, setDraftText] = useState('');
   const [sendingTurn, setSendingTurn] = useState(false);
   const [chatComplete, setChatComplete] = useState(false);
@@ -131,6 +164,7 @@ export const MockInterviewExamPage: React.FC<MockInterviewExamPageProps> = ({
             language: data.securityTelemetry?.language || 'en',
             requiredSkills: data.securityTelemetry?.requiredSkills || [],
             responsibilities: data.securityTelemetry?.responsibilities || [],
+            candidateSummary: data.securityTelemetry?.candidateSummary || '',
           }));
 
           let restored = false;
@@ -143,6 +177,7 @@ export const MockInterviewExamPage: React.FC<MockInterviewExamPageProps> = ({
                 answersList?: InterviewAnswer[];
                 plannedCursor?: number;
                 activeQuestion?: ActivePrompt | null;
+                topicStateMap?: Record<string, TopicFollowUpState>;
                 draftText?: string;
                 currentElapsedSec?: number;
                 telemetry?: Partial<SecurityTelemetry>;
@@ -153,6 +188,9 @@ export const MockInterviewExamPage: React.FC<MockInterviewExamPageProps> = ({
               if (Array.isArray(draft.answersList)) setAnswersList(draft.answersList);
               if (typeof draft.plannedCursor === 'number') setPlannedCursor(draft.plannedCursor);
               if (draft.activeQuestion !== undefined) setActiveQuestion(draft.activeQuestion);
+              if (draft.topicStateMap && typeof draft.topicStateMap === 'object') {
+                setTopicStateMap(draft.topicStateMap);
+              }
               if (typeof draft.draftText === 'string') setDraftText(draft.draftText);
               if (typeof draft.currentElapsedSec === 'number') setCurrentElapsedSec(draft.currentElapsedSec);
               if (typeof draft.chatComplete === 'boolean') setChatComplete(draft.chatComplete);
@@ -212,6 +250,7 @@ export const MockInterviewExamPage: React.FC<MockInterviewExamPageProps> = ({
           answersList,
           plannedCursor,
           activeQuestion,
+          topicStateMap,
           draftText,
           currentElapsedSec,
           chatComplete,
@@ -231,6 +270,7 @@ export const MockInterviewExamPage: React.FC<MockInterviewExamPageProps> = ({
     answersList,
     plannedCursor,
     activeQuestion,
+    topicStateMap,
     draftText,
     currentElapsedSec,
     chatComplete,
@@ -297,7 +337,22 @@ export const MockInterviewExamPage: React.FC<MockInterviewExamPageProps> = ({
   const expiresAtMs = session?.expiresAt?.toMillis ? session.expiresAt.toMillis() : 0;
   const isExpired = Boolean((expiresAtMs && nowTick > expiresAtMs) || serverExpired);
 
-  const maxTurns = session ? Math.min(8, Math.max(session.questions.length, 3) + 1) : 5;
+  const isStructured = isStructuredSession(session?.questions);
+  const warmUpCount = session
+    ? session.questions.filter((q) => q.section === 'warmup_unscored' || q.scored === false).length
+    : 0;
+  const coreCount = session ? Math.max(0, session.questions.length - warmUpCount) : 0;
+  const totalTopics = session ? (isStructured ? session.questions.length : Math.min(8, Math.max(session.questions.length, 3) + 1)) : 5;
+  const maxTotalTurns = isStructured ? 20 : totalTopics;
+  const completedTopicCount = (() => {
+    if (!session) return 0;
+    if (!isStructured) return Math.min(answersList.length, totalTopics);
+    if (chatComplete) return session.questions.length;
+    return Math.min(session.questions.length, Math.max(0, plannedCursor - 1));
+  })();
+  const currentTopicDisplayIndex = chatComplete
+    ? totalTopics
+    : Math.min(totalTopics, completedTopicCount + 1);
 
   const handleStartExam = async () => {
     if (!session || isLockedUntilSchedule || isExpired || session.questions.length === 0) return;
@@ -331,23 +386,47 @@ export const MockInterviewExamPage: React.FC<MockInterviewExamPageProps> = ({
     });
 
     const firstQ = session.questions[0];
+    const firstIsWarmUp = firstQ.section === 'warmup_unscored' || firstQ.scored === false;
+    const firstSection: 'warmup_unscored' | 'core_scored' | undefined = isStructured
+      ? firstIsWarmUp
+        ? 'warmup_unscored'
+        : 'core_scored'
+      : firstQ.section;
     const initialPrompt: ActivePrompt = {
       id: firstQ.id,
+      parentQuestionId: firstQ.id,
+      section: firstSection,
+      scored: !firstIsWarmUp,
       category: firstQ.category,
+      targetSkillOrResp: firstQ.targetSkillOrResp,
       question: firstQ.question,
       rubric: firstQ.rubric,
-      timeLimitSec: firstQ.timeLimitSec || 180,
+      pivotGuidance: firstQ.pivotGuidance,
+      timeLimitSec: firstQ.timeLimitSec || (firstIsWarmUp ? 150 : 180),
       isFollowUp: false,
+      turnType: 'main',
     };
 
+    const lang = session.securityTelemetry?.language || telemetry.language || 'en';
+    const welcomeText = isStructured
+      ? lang === 'bn'
+        ? `স্বাগতম, ${session.candidateFirstName}! আমরা হালকা কিছু পরিচিতিমূলক প্রশ্ন দিয়ে শুরু করব (এগুলোতে নম্বর কাটা হবে না), তারপর মূল কারিগরি প্রশ্নগুলোতে যাব। কোনো টুল সম্পর্কে না জানলে নির্দ্বিধায় সৎভাবে বলবেন।`
+        : `Welcome, ${session.candidateFirstName}! We'll start with ${warmUpCount} relaxed, unscored warm-up question${warmUpCount === 1 ? '' : 's'} before moving into ${coreCount} standardized role questions. Feel free to speak naturally—if you haven't used a specific tool, just say so honestly.`
+      : undefined;
+
+    setTopicStateMap({});
     setActiveQuestion(initialPrompt);
     setChatMessages([
       {
         id: `msg-${firstQ.id}`,
         role: 'interviewer',
+        acknowledgement: welcomeText,
         text: firstQ.question,
         category: firstQ.category,
         isFollowUp: false,
+        turnType: 'main',
+        section: firstSection,
+        scored: !firstIsWarmUp,
         questionId: firstQ.id,
       },
     ]);
@@ -368,11 +447,15 @@ export const MockInterviewExamPage: React.FC<MockInterviewExamPageProps> = ({
     const cleanAnswer = draftText.trim();
     if (!cleanAnswer) return;
 
+    const activeParentId = activeQuestion.parentQuestionId || activeQuestion.id;
     const newAnswer: InterviewAnswer = {
       questionId: activeQuestion.id,
+      parentQuestionId: activeParentId,
       questionText: activeQuestion.question.slice(0, 400),
       category: activeQuestion.category.slice(0, 40),
       isFollowUp: activeQuestion.isFollowUp,
+      turnType: activeQuestion.turnType,
+      scored: activeQuestion.scored,
       answerText: cleanAnswer.slice(0, 2500),
       secondsSpent: currentElapsedSec,
     };
@@ -382,19 +465,31 @@ export const MockInterviewExamPage: React.FC<MockInterviewExamPageProps> = ({
       id: `cand-${Date.now()}`,
       role: 'candidate',
       text: cleanAnswer,
+      turnType: activeQuestion.turnType,
       questionId: activeQuestion.id,
     };
+
+    const nextHistory = [...chatMessages, candidateBubble]
+      .slice(-8)
+      .map((m) => ({
+        role: m.role,
+        text: m.text.slice(0, 320),
+        turnType: m.turnType || (m.isFollowUp ? 'followup' : 'main'),
+      }));
 
     setAnswersList(nextAnswersList);
     setChatMessages((prev) => [...prev, candidateBubble]);
     setDraftText('');
 
     const nextPlanned = session.questions[plannedCursor] || null;
-    const shouldWrapUp =
-      nextAnswersList.length >= maxTurns ||
-      (!nextPlanned && nextAnswersList.length >= session.questions.length + 1);
+    const currentState = topicStateMap[activeParentId] || EMPTY_TOPIC_STATE;
+    const hardTurnCapReached = nextAnswersList.length >= maxTotalTurns;
+    const legacyWrapUp =
+      !isStructured &&
+      (nextAnswersList.length >= totalTopics ||
+        (!nextPlanned && nextAnswersList.length >= session.questions.length + 1));
 
-    if (shouldWrapUp) {
+    if (hardTurnCapReached || legacyWrapUp) {
       setSendingTurn(true);
       try {
         const rec = await apiRecordInterviewTurn({
@@ -429,13 +524,22 @@ export const MockInterviewExamPage: React.FC<MockInterviewExamPageProps> = ({
         {
           id: `wrap-${Date.now()}`,
           role: 'interviewer',
-          text: `All questions completed, ${session.candidateFirstName}. Please review and submit your assessment below.`,
+          text: `Thank you for your thoughtful answers, ${session.candidateFirstName}. Please review and submit your assessment below.`,
           category: 'Completed',
           questionId: 'complete',
         },
       ]);
       return;
     }
+
+    const coveredSkills = Array.from(
+      new Set(
+        session.questions
+          .slice(0, plannedCursor)
+          .map((q) => (q.targetSkillOrResp || q.category || '').trim())
+          .filter(Boolean)
+      )
+    );
 
     setSendingTurn(true);
     try {
@@ -446,12 +550,39 @@ export const MockInterviewExamPage: React.FC<MockInterviewExamPageProps> = ({
         responsibilities: session.securityTelemetry?.responsibilities || [],
         previousQuestion: activeQuestion.question,
         questionId: activeQuestion.id,
+        parentQuestionId: activeParentId,
+        currentQuestion: {
+          id: activeParentId,
+          section: activeQuestion.section,
+          scored: activeQuestion.scored,
+          category: activeQuestion.category,
+          targetSkillOrResp: activeQuestion.targetSkillOrResp,
+          question: activeQuestion.question,
+          rubric: activeQuestion.rubric,
+          pivotGuidance: activeQuestion.pivotGuidance,
+        },
+        currentTopicState: currentState,
+        conversationHistory: nextHistory,
+        coveredSkills,
+        candidateSummary: session.securityTelemetry?.candidateSummary || telemetry.candidateSummary || '',
         candidateAnswer: cleanAnswer,
         clientElapsedSec: currentElapsedSec,
         nextPlannedQuestion: nextPlanned,
         turnIndex: nextAnswersList.length,
         language: telemetry.language || session.securityTelemetry?.language || 'en',
       });
+
+      // Attach detectedIntent onto the answer we just submitted
+      if (followup.detectedIntent) {
+        const lastIdx = nextAnswersList.length - 1;
+        setAnswersList((prev) =>
+          prev.map((ans, idx) =>
+            idx === lastIdx
+              ? { ...ans, detectedIntent: followup.detectedIntent }
+              : ans
+          )
+        );
+      }
 
       if (Array.isArray(followup.turnTimings) && followup.turnTimings.length > 0) {
         setTurnTimings(followup.turnTimings);
@@ -461,21 +592,79 @@ export const MockInterviewExamPage: React.FC<MockInterviewExamPageProps> = ({
         }).catch(() => undefined);
       }
 
-      const usedPlanned = !followup.isFollowUp && Boolean(nextPlanned);
-      const nextQId =
-        usedPlanned && nextPlanned ? nextPlanned.id : `followup-${nextAnswersList.length + 1}`;
+      if (followup.action === 'complete') {
+        setActiveQuestion(null);
+        setChatComplete(true);
+        setChatMessages((prev) => [
+          ...prev,
+          {
+            id: `wrap-${Date.now()}`,
+            role: 'interviewer',
+            acknowledgement: followup.acknowledgement || undefined,
+            text: `Thank you for taking the time to talk through these topics, ${session.candidateFirstName}. Please review and submit your assessment below.`,
+            category: 'Completed',
+            questionId: 'complete',
+          },
+        ]);
+        return;
+      }
 
+      const isFollowUpTurn =
+        followup.action === 'pivot' ||
+        followup.action === 'followup' ||
+        followup.action === 'clarification' ||
+        followup.isFollowUp;
+
+      if (isFollowUpTurn) {
+        setTopicStateMap((prev) => {
+          const prevSt = prev[activeParentId] || EMPTY_TOPIC_STATE;
+          return {
+            ...prev,
+            [activeParentId]: {
+              followUpUsed: prevSt.followUpUsed || followup.action === 'followup',
+              pivotUsed: prevSt.pivotUsed || followup.action === 'pivot',
+              clarificationUsed: prevSt.clarificationUsed || followup.action === 'clarification',
+            },
+          };
+        });
+      }
+
+      const usedPlanned = !isFollowUpTurn && Boolean(nextPlanned);
       if (usedPlanned) {
         setPlannedCursor((c) => c + 1);
       }
 
+      const targetQ = usedPlanned && nextPlanned ? nextPlanned : null;
+      const targetIsWarmUp = targetQ
+        ? targetQ.section === 'warmup_unscored' || targetQ.scored === false
+        : !activeQuestion.scored;
+      const nextSection: 'warmup_unscored' | 'core_scored' | undefined = targetQ
+        ? isStructured
+          ? targetIsWarmUp
+            ? 'warmup_unscored'
+            : 'core_scored'
+          : targetQ.section
+        : activeQuestion.section;
+
+      const nextQId = targetQ
+        ? targetQ.id
+        : `${activeParentId}-${followup.turnType || 'followup'}-${nextAnswersList.length + 1}`;
+      const nextParentId = targetQ ? targetQ.id : activeParentId;
+      const nextTurnType: InterviewTurnType = targetQ ? 'main' : followup.turnType || 'followup';
+
       const nextPrompt: ActivePrompt = {
         id: nextQId,
-        category: followup.category,
-        question: followup.question,
-        rubric: followup.rubric,
-        timeLimitSec: followup.timeLimitSec || 150,
-        isFollowUp: followup.isFollowUp,
+        parentQuestionId: nextParentId,
+        section: nextSection,
+        scored: targetQ ? !targetIsWarmUp : activeQuestion.scored,
+        category: targetQ ? targetQ.category : followup.category,
+        targetSkillOrResp: targetQ ? targetQ.targetSkillOrResp : activeQuestion.targetSkillOrResp,
+        question: followup.question || targetQ?.question || '',
+        rubric: targetQ ? targetQ.rubric : followup.rubric,
+        pivotGuidance: targetQ ? targetQ.pivotGuidance : activeQuestion.pivotGuidance,
+        timeLimitSec: followup.timeLimitSec || targetQ?.timeLimitSec || 150,
+        isFollowUp: isFollowUpTurn,
+        turnType: nextTurnType,
       };
 
       setActiveQuestion(nextPrompt);
@@ -486,9 +675,13 @@ export const MockInterviewExamPage: React.FC<MockInterviewExamPageProps> = ({
         {
           id: `int-${Date.now()}-${nextAnswersList.length}`,
           role: 'interviewer',
+          acknowledgement: followup.acknowledgement || undefined,
           text: nextPrompt.question,
           category: nextPrompt.category,
           isFollowUp: nextPrompt.isFollowUp,
+          turnType: nextPrompt.turnType,
+          section: nextPrompt.section,
+          scored: nextPrompt.scored,
           questionId: nextPrompt.id,
         },
       ]);
@@ -498,13 +691,24 @@ export const MockInterviewExamPage: React.FC<MockInterviewExamPageProps> = ({
         return;
       }
       if (nextPlanned) {
+        const nextIsWarmUp = nextPlanned.section === 'warmup_unscored' || nextPlanned.scored === false;
         const nextPrompt: ActivePrompt = {
           id: nextPlanned.id,
+          parentQuestionId: nextPlanned.id,
+          section: isStructured
+            ? nextIsWarmUp
+              ? 'warmup_unscored'
+              : 'core_scored'
+            : nextPlanned.section,
+          scored: !nextIsWarmUp,
           category: nextPlanned.category,
+          targetSkillOrResp: nextPlanned.targetSkillOrResp,
           question: nextPlanned.question,
           rubric: nextPlanned.rubric,
+          pivotGuidance: nextPlanned.pivotGuidance,
           timeLimitSec: nextPlanned.timeLimitSec || 180,
           isFollowUp: false,
+          turnType: 'main',
         };
         setPlannedCursor((c) => c + 1);
         setActiveQuestion(nextPrompt);
@@ -518,6 +722,9 @@ export const MockInterviewExamPage: React.FC<MockInterviewExamPageProps> = ({
             text: nextPrompt.question,
             category: nextPrompt.category,
             isFollowUp: false,
+            turnType: 'main',
+            section: nextPrompt.section,
+            scored: nextPrompt.scored,
             questionId: nextPrompt.id,
           },
         ]);
@@ -542,6 +749,7 @@ export const MockInterviewExamPage: React.FC<MockInterviewExamPageProps> = ({
       language: session.securityTelemetry?.language || telemetry.language || 'en',
       requiredSkills: session.securityTelemetry?.requiredSkills || telemetry.requiredSkills || [],
       responsibilities: session.securityTelemetry?.responsibilities || telemetry.responsibilities || [],
+      candidateSummary: session.securityTelemetry?.candidateSummary || telemetry.candidateSummary || '',
       totalDurationSec,
     };
 
@@ -551,9 +759,12 @@ export const MockInterviewExamPage: React.FC<MockInterviewExamPageProps> = ({
       const draftAnswerText = draftText.trim().slice(0, 2500);
       finalAnswers.push({
         questionId: activeQuestion.id,
+        parentQuestionId: activeQuestion.parentQuestionId || activeQuestion.id,
         questionText: activeQuestion.question.slice(0, 400),
         category: activeQuestion.category.slice(0, 40),
         isFollowUp: activeQuestion.isFollowUp,
+        turnType: activeQuestion.turnType,
+        scored: activeQuestion.scored,
         answerText: draftAnswerText,
         secondsSpent: currentElapsedSec,
       });
@@ -578,14 +789,14 @@ export const MockInterviewExamPage: React.FC<MockInterviewExamPageProps> = ({
         }
       }
     }
-    finalAnswers = finalAnswers.slice(0, 10);
+    finalAnswers = finalAnswers.slice(0, 20);
 
     const path = `interviews/${session.id}`;
     try {
       await updateDoc(doc(db, 'interviews', session.id), {
         answers: finalAnswers,
         securityTelemetry: finalTelemetry,
-        ...(latestTimings.length > 0 ? { turnTimings: latestTimings.slice(0, 10) } : {}),
+        ...(latestTimings.length > 0 ? { turnTimings: latestTimings.slice(0, 20) } : {}),
         status: 'submitted',
         submittedAt: serverTimestamp(),
         updatedAt: serverTimestamp(),
@@ -692,7 +903,7 @@ export const MockInterviewExamPage: React.FC<MockInterviewExamPageProps> = ({
           {started && !submittedDone ? (
             <div className="flex items-center gap-3 font-mono text-xs font-semibold tabular-nums text-zinc-950 shrink-0">
               <span className="text-zinc-500">
-                {Math.min(answersList.length + (chatComplete ? 0 : 1), maxTurns)}/{maxTurns}
+                {isStructured ? `Topic ${currentTopicDisplayIndex}/${totalTopics}` : `${currentTopicDisplayIndex}/${totalTopics}`}
               </span>
               {!chatComplete && (
                 <div
@@ -752,7 +963,10 @@ export const MockInterviewExamPage: React.FC<MockInterviewExamPageProps> = ({
             </h1>
             <p className="mt-1.5 text-sm text-zinc-600">
               Candidate: <span className="font-semibold text-zinc-950">{session.candidateFirstName}</span> ·{' '}
-              <span className="font-mono tabular-nums">{maxTurns}</span> questions
+              <span className="font-mono tabular-nums">{totalTopics}</span>{' '}
+              {isStructured
+                ? `topics (${warmUpCount} unscored warm-up + ${coreCount} scored core)`
+                : 'questions'}
             </p>
 
             {isLockedUntilSchedule && (
@@ -770,9 +984,17 @@ export const MockInterviewExamPage: React.FC<MockInterviewExamPageProps> = ({
             )}
 
             <div className="mt-6 pt-5 border-t border-zinc-950/[0.08] space-y-3 text-xs text-zinc-600">
+              {isStructured && (
+                <div className="rounded-lg bg-zinc-50 border border-zinc-950/[0.08] px-3.5 py-2.5 text-zinc-700 leading-relaxed">
+                  Your first <span className="font-semibold text-zinc-950">{warmUpCount} warm-up &amp; background questions</span> are{' '}
+                  <span className="font-semibold text-zinc-950">unscored</span> and give reviewers context about you.
+                  All applicants answer the exact same <span className="font-semibold text-zinc-950">{coreCount} core role questions</span> for fairness.
+                  If you haven&apos;t used a specific tool, it is completely okay to say so honestly—we&apos;ll offer one gentle alternative angle and keep moving.
+                </div>
+              )}
               <div className="flex items-center gap-2.5">
                 <MessageSquare className="w-4 h-4 text-zinc-950 shrink-0" />
-                <span>Adaptive follow-up prompts tailored to your responses</span>
+                <span>Natural conversation with empathetic follow-ups when helpful</span>
               </div>
               <div className="flex items-center gap-2.5">
                 <ShieldCheck className="w-4 h-4 text-zinc-950 shrink-0" />
@@ -832,44 +1054,80 @@ export const MockInterviewExamPage: React.FC<MockInterviewExamPageProps> = ({
             )}
 
             <div className="saas-surface rounded-2xl flex flex-col overflow-hidden">
-              {/* Segmented Turn Progress Strip */}
-              <div className="px-5 py-3 border-b border-zinc-950/[0.08] bg-white flex items-center gap-1.5">
-                {Array.from({ length: maxTurns }).map((_, idx) => {
-                  const completed = idx < answersList.length;
-                  const active = !chatComplete && idx === answersList.length;
-                  return (
-                    <div
-                      key={idx}
-                      className={`h-1.5 flex-1 rounded-full transition-colors ${
-                        completed ? 'bg-zinc-950' : active ? 'bg-zinc-500' : 'bg-zinc-200'
-                      }`}
-                    />
-                  );
-                })}
+              {/* Segmented Topic Progress Strip */}
+              <div className="px-5 py-3 border-b border-zinc-950/[0.08] bg-white space-y-2">
+                {isStructured && !chatComplete && activeQuestion && (
+                  <div className="flex items-center justify-between gap-2 text-[11px]">
+                    <span className="font-medium text-zinc-900">
+                      {activeQuestion.section === 'warmup_unscored' || !activeQuestion.scored
+                        ? 'Warm-Up · Unscored'
+                        : 'Core Assessment · Scored'}
+                    </span>
+                    <span className="font-mono text-zinc-500 tabular-nums">
+                      Topic {currentTopicDisplayIndex} of {totalTopics}
+                    </span>
+                  </div>
+                )}
+                <div className="flex items-center gap-1.5">
+                  {Array.from({ length: totalTopics }).map((_, idx) => {
+                    const completed = idx < completedTopicCount;
+                    const active = !chatComplete && idx === completedTopicCount;
+                    return (
+                      <div
+                        key={idx}
+                        className={`h-1.5 flex-1 rounded-full transition-colors ${
+                          completed ? 'bg-zinc-950' : active ? 'bg-zinc-500' : 'bg-zinc-200'
+                        }`}
+                      />
+                    );
+                  })}
+                </div>
               </div>
 
               <div className="p-5 sm:p-6 space-y-4 max-h-[54vh] min-h-[320px] overflow-y-auto bg-zinc-50/70">
-                {chatMessages.map((msg) => (
-                  <div
-                    key={msg.id}
-                    className={`flex ${msg.role === 'candidate' ? 'justify-end' : 'justify-start'}`}
-                  >
+                {chatMessages.map((msg) => {
+                  const turnLabel =
+                    msg.turnType === 'pivot'
+                      ? 'Alternative Angle'
+                      : msg.turnType === 'clarification'
+                        ? 'Clarification'
+                        : msg.turnType === 'followup' || msg.isFollowUp
+                          ? 'Follow-up'
+                          : msg.category || 'Interviewer';
+                  const phaseHint =
+                    isStructured && msg.questionId !== 'complete' && msg.section
+                      ? msg.section === 'warmup_unscored' || msg.scored === false
+                        ? 'Unscored'
+                        : 'Scored'
+                      : null;
+                  return (
                     <div
-                      className={`max-w-[85%] sm:max-w-[75%] rounded-2xl px-4 py-3 text-sm leading-relaxed ${
-                        msg.role === 'candidate'
-                          ? 'bg-zinc-950 text-white rounded-br-sm'
-                          : 'bg-white border border-zinc-950/[0.08] text-zinc-900 rounded-bl-sm'
-                      }`}
+                      key={msg.id}
+                      className={`flex ${msg.role === 'candidate' ? 'justify-end' : 'justify-start'}`}
                     >
-                      {msg.role === 'interviewer' && (
-                        <p className="text-[11px] font-semibold text-zinc-500 mb-1">
-                          {msg.isFollowUp ? 'Follow-up' : msg.category || 'Interviewer'}
-                        </p>
-                      )}
-                      <p className="whitespace-pre-wrap">{msg.text}</p>
+                      <div
+                        className={`max-w-[85%] sm:max-w-[75%] rounded-2xl px-4 py-3 text-sm leading-relaxed ${
+                          msg.role === 'candidate'
+                            ? 'bg-zinc-950 text-white rounded-br-sm'
+                            : 'bg-white border border-zinc-950/[0.08] text-zinc-900 rounded-bl-sm'
+                        }`}
+                      >
+                        {msg.role === 'interviewer' && (
+                          <p className="text-[11px] font-semibold text-zinc-500 mb-1">
+                            {turnLabel}
+                            {phaseHint ? <span className="font-normal text-zinc-400"> · {phaseHint}</span> : null}
+                          </p>
+                        )}
+                        {msg.role === 'interviewer' && msg.acknowledgement && (
+                          <p className="text-[13px] text-zinc-500 italic mb-2 pb-2 border-b border-zinc-950/[0.06] whitespace-pre-wrap">
+                            {msg.acknowledgement}
+                          </p>
+                        )}
+                        <p className="whitespace-pre-wrap">{msg.text}</p>
+                      </div>
                     </div>
-                  </div>
-                ))}
+                  );
+                })}
 
                 {sendingTurn && (
                   <div className="flex justify-start">
@@ -912,7 +1170,7 @@ export const MockInterviewExamPage: React.FC<MockInterviewExamPageProps> = ({
                           void handleSendAnswer();
                         }
                       }}
-                      placeholder="Write your answer (Ctrl+Enter to send)..."
+                      placeholder="Write your answer naturally — or say honestly if you haven't used a tool yet (Ctrl+Enter to send)..."
                       className="saas-input p-3.5 leading-relaxed disabled:bg-zinc-50"
                     />
                     <div className="flex flex-wrap items-center justify-between gap-3">

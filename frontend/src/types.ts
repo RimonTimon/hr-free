@@ -73,10 +73,26 @@ export interface JobPost {
   facebookPost: string;
   language: LanguageCode;
   status: JobStatus;
+  interviewBlueprint?: JobInterviewBlueprint | null;
   completedAt?: Timestamp | null;
   purgeAfterAt?: Timestamp | null;
   createdAt: Timestamp;
   updatedAt: Timestamp;
+}
+
+export interface JobInterviewBlueprint {
+  version: number;
+  language: LanguageCode;
+  questions: InterviewQuestion[];
+  locked?: boolean;
+  lockedAtIso?: string | null;
+  updatedAtIso?: string;
+}
+
+export interface TopicFollowUpState {
+  followUpUsed: boolean;
+  pivotUsed: boolean;
+  clarificationUsed: boolean;
 }
 
 export interface CandidateApplication {
@@ -112,17 +128,26 @@ export interface CandidateApplication {
 
 export interface InterviewQuestion {
   id: string;
+  section?: 'warmup_unscored' | 'core_scored';
+  scored?: boolean;
   category: string;
+  targetSkillOrResp?: string;
   question: string;
   rubric: string;
+  pivotGuidance?: string;
   timeLimitSec: number;
 }
 
 export interface InterviewAnswer {
   questionId: string;
+  parentQuestionId?: string;
   questionText?: string;
   category?: string;
   isFollowUp?: boolean;
+  turnType?: 'main' | 'followup' | 'pivot' | 'clarification';
+  detectedIntent?: string;
+  interviewerAck?: string;
+  scored?: boolean;
   answerText: string;
   secondsSpent: number;
 }
@@ -139,6 +164,18 @@ export interface SecurityTelemetry {
   language?: LanguageCode;
   requiredSkills?: string[];
   responsibilities?: string[];
+  candidateSummary?: string;
+}
+
+export interface InterviewWarmUpContext {
+  summary: string;
+  highlights: string[];
+  notes: Array<{
+    questionId: string;
+    category: string;
+    question: string;
+    note: string;
+  }>;
 }
 
 export interface InterviewAIReport {
@@ -152,8 +189,14 @@ export interface InterviewAIReport {
   summary: string;
   strengths: string[];
   concerns: string[];
+  scoredCoreCount?: number;
+  unscoredWarmUpCount?: number;
+  coreScoringMode?: 'standardized_core_only' | 'legacy_all_scored';
+  warmUpContext?: InterviewWarmUpContext;
   questionBreakdown: Array<{
     questionId: string;
+    targetSkillOrResp?: string;
+    scored?: boolean;
     score: number;
     feedback: string;
   }>;

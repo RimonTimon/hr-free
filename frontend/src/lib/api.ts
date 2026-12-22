@@ -1,5 +1,10 @@
 import { auth } from './firebase';
-import type { TurnTimingEntry } from '../types';
+import type {
+  InterviewAIReport,
+  InterviewQuestion,
+  TopicFollowUpState,
+  TurnTimingEntry,
+} from '../types';
 
 const API_BASE = ((import.meta.env.VITE_API_BASE_URL as string | undefined) || '').replace(/\/+$/, '');
 
@@ -271,7 +276,9 @@ export async function apiGenerateInterview(payload: {
   jobTitle: string;
   responsibilities: string[];
   requiredSkills: string[];
-  candidateSummary: string;
+  candidateSummary?: string;
+  candidateSkills?: string[];
+  mode?: 'core_only' | 'warmup_only' | 'full';
   questionCount?: number;
   language?: 'en' | 'bn';
 }) {
@@ -282,14 +289,10 @@ export async function apiGenerateInterview(payload: {
     body: JSON.stringify(payload),
   });
   return parseResponse<{
-    questions: Array<{
-      id: string;
-      category: string;
-      question: string;
-      rubric: string;
-      timeLimitSec: number;
-    }>;
-    meta: { model: string; rotatedSlot: string; fallbackUsed?: boolean };
+    questions: InterviewQuestion[];
+    coreQuestions: InterviewQuestion[];
+    warmUpQuestions: InterviewQuestion[];
+    meta: { model: string; rotatedSlot: string; fallbackUsed?: boolean; mode?: string };
   }>(res);
 }
 
@@ -324,15 +327,15 @@ export async function apiFollowupQuestion(payload: {
   responsibilities: string[];
   previousQuestion: string;
   questionId?: string;
+  parentQuestionId?: string;
+  currentQuestion?: Partial<InterviewQuestion> | null;
+  currentTopicState?: TopicFollowUpState | null;
+  conversationHistory?: Array<{ role: 'interviewer' | 'candidate'; text: string; turnType?: string }>;
+  coveredSkills?: string[];
+  candidateSummary?: string;
   candidateAnswer: string;
   clientElapsedSec?: number;
-  nextPlannedQuestion?: {
-    id: string;
-    category: string;
-    question: string;
-    rubric: string;
-    timeLimitSec: number;
-  } | null;
+  nextPlannedQuestion?: Partial<InterviewQuestion> | null;
   turnIndex: number;
   language?: 'en' | 'bn';
 }) {
@@ -345,7 +348,13 @@ export async function apiFollowupQuestion(payload: {
     }
   );
   return parseResponse<{
+    detectedIntent: string;
+    acknowledgement: string;
+    action: 'pivot' | 'followup' | 'clarification' | 'next_topic' | 'complete';
     isFollowUp: boolean;
+    turnType: 'main' | 'followup' | 'pivot' | 'clarification';
+    parentQuestionId: string;
+    scored: boolean;
     category: string;
     question: string;
     rubric: string;
@@ -374,19 +383,7 @@ export async function apiEvaluateInterview(payload: {
     body: JSON.stringify(payload),
   });
   return parseResponse<{
-    report: {
-      overallScore: number;
-      technicalScore: number;
-      communicationScore: number;
-      integrityScore: number;
-      riskLevel: 'Low Risk' | 'Moderate Risk' | 'High Risk';
-      securityFlags: string[];
-      verdict: 'Strong Hire' | 'Recommended' | 'Not Recommended' | 'Flagged for Review';
-      summary: string;
-      strengths: string[];
-      concerns: string[];
-      questionBreakdown: Array<{ questionId: string; score: number; feedback: string }>;
-    };
+    report: InterviewAIReport;
     meta: { model: string; rotatedSlot: string; fallbackUsed?: boolean };
   }>(res);
 }

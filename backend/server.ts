@@ -1587,8 +1587,48 @@ app.post('/api/agents/screen-candidates', requireActiveCompanyAuth, async (req, 
 });
 
 // ---------------------------------------------------------------------------
-// 4. AI Mock Interview Question Generator (Company Authenticated + Python Fallback)
+// 4. AI Mock Interview Question Generator (Locked 6 Core + 3 CV-Aware Warm-Up)
 // ---------------------------------------------------------------------------
+interface NormalizedInterviewQuestion {
+  id: string;
+  section: 'warmup_unscored' | 'core_scored';
+  scored: boolean;
+  category: string;
+  targetSkillOrResp: string;
+  question: string;
+  rubric: string;
+  pivotGuidance: string;
+  timeLimitSec: number;
+}
+
+function normalizeQuestionItem(
+  q: Record<string, unknown>,
+  section: 'warmup_unscored' | 'core_scored',
+  idx: number
+): NormalizedInterviewQuestion {
+  const isWarmUp = section === 'warmup_unscored';
+  const idPrefix = isWarmUp ? 'warmup' : 'core';
+  return {
+    id: `${idPrefix}-${idx + 1}`,
+    section,
+    scored: !isWarmUp,
+    category: String(q.category || (isWarmUp ? 'Warm-Up' : 'Core Skill')).slice(0, 40),
+    targetSkillOrResp: String(q.targetSkillOrResp || (isWarmUp ? 'Background' : 'Core Competency')).slice(0, 120),
+    question: String(q.question || '').trim().slice(0, 600),
+    rubric: String(q.rubric || (isWarmUp ? 'Unscored warm-up context only.' : '')).trim().slice(0, 400),
+    pivotGuidance: String(q.pivotGuidance || '').trim().slice(0, 320),
+    timeLimitSec: Math.max(90, Math.min(300, Number(q.timeLimitSec) || (isWarmUp ? 150 : 180))),
+  };
+}
+
+function stripRoboticMeta(text: string): string {
+  return String(text || '')
+    .replace(/\bAs an AI(?: language model)?[,.]?\s*/gi, '')
+    .replace(/\bI am an AI(?: interviewer| assistant)?[,.]?\s*/gi, '')
+    .replace(/\s+/g, ' ')
+    .trim();
+}
+
 app.post('/api/agents/generate-interview', requireActiveCompanyAuth, async (req, res) => {
   try {
     const {
@@ -1596,7 +1636,8 @@ app.post('/api/agents/generate-interview', requireActiveCompanyAuth, async (req,
       responsibilities = [],
       requiredSkills = [],
       candidateSummary = '',
-      questionCount = 4,
+      candidateSkills = [],
+      mode = 'full',
       language = 'en',
     } = req.body || {};
 
@@ -1605,62 +1646,105 @@ app.post('/api/agents/generate-interview', requireActiveCompanyAuth, async (req,
       return;
     }
 
-    const count = Math.max(3, Math.min(8, Number(questionCount) || 4));
-    const langHint =
-      language === 'bn'
-        ? 'Write questions in clear professional Bengali (keeping technical terms in English).'
-        : 'Write questions in clear, concise professional English.';
+    const genMode: 'core_only' | 'warmup_only' | 'full' =
+      mode === 'core_only' ? 'core_only' : mode === 'warmup_only' ? 'warmup_only' : 'full';
+    const cleanLang = language === 'bn' ? 'bn' : 'en';
+    const cleanSkills = Array.isArray(requiredSkills)
+      ? requiredSkills.map((s) => String(s || '').trim()).filter(Boolean).slice(0, 12)
+      : [];
+    const cleanResps = Array.isArray(responsibilities)
+      ? responsibilities.map((r) => String(r || '').trim()).filter(Boolean).slice(0, 10)
+      : [];
+    const cleanCandidateSkills = Array.isArray(candidateSkills)
+      ? candidateSkills.map((s) => String(s || '').trim()).filter(Boolean).slice(0, 8)
+      : [];
 
-    let questions: Array<{
-      id: string;
-      category: string;
-      question: string;
-      rubric: string;
-      timeLimitSec: number;
-    }> = [];
+    const langHint =
+      cleanLang === 'bn'
+        ? 'Write questions, acknowledgements, and pivotGuidance in warm, natural, professional Bengali (keeping technical terms like FastAPI, Docker, Redis, Celery in English).'
+        : 'Write questions, acknowledgements, and pivotGuidance in warm, natural, conversational professional English.';
+
+    let coreQuestions: NormalizedInterviewQuestion[] = [];
+    let warmUpQuestions: NormalizedInterviewQuestion[] = [];
     let usedSlotId = 'python-fallback';
     let usedModel = 'python-fallback';
     let fallbackUsed = false;
 
-    try {
-      const geminiRes = await geminiRotator.generateForAgent('interview_design', {
-        contents: `${langHint}
-Create ${count} high-signal mock interview questions for the role "${jobTitle}".
-Key Responsibilities: ${JSON.stringify(responsibilities.slice(0, 8))}
-Required Skills: ${JSON.stringify(requiredSkills.slice(0, 12))}
-Candidate Background: ${String(candidateSummary).slice(0, 500)}
+    const itemSchema = {
+      type: Type.OBJECT,
+      properties: {
+        category: { type: Type.STRING },
+        targetSkillOrResp: { type: Type.STRING },
+        question: { type: Type.STRING },
+        rubric: { type: Type.STRING },
+        pivotGuidance: { type: Type.STRING },
+        timeLimitSec: { type: Type.INTEGER },
+      },
+      required: ['category', 'targetSkillOrResp', 'question', 'rubric', 'pivotGuidance', 'timeLimitSec'],
+    };
 
-Mix practical technical/role-specific questions, real-world scenario problem-solving, and structured behavioral questions. Include a short grading rubric and recommended time limit (in seconds, between 120 and 240) for each question.`,
-        config: {
-          responseMimeType: 'application/json',
-          responseSchema: {
-            type: Type.ARRAY,
-            items: {
-              type: Type.OBJECT,
-              properties: {
-                id: { type: Type.STRING },
-                category: { type: Type.STRING },
-                question: { type: Type.STRING },
-                rubric: { type: Type.STRING },
-                timeLimitSec: { type: Type.INTEGER },
-              },
-              required: ['id', 'category', 'question', 'rubric', 'timeLimitSec'],
+    try {
+      if (genMode === 'core_only' || genMode === 'full') {
+        const geminiCore = await geminiRotator.generateForAgent('interview_design', {
+          contents: `${langHint}
+Create EXACTLY 6 standardized, fair, high-signal technical & role-responsibility mock interview questions for the role "${String(jobTitle)}".
+These 6 questions will be LOCKED and asked identically to every candidate applying for this job, so do NOT reference any specific candidate CV.
+Required Skills: ${JSON.stringify(cleanSkills)}
+Key Responsibilities: ${JSON.stringify(cleanResps)}
+
+Requirements:
+- Distribute the 6 questions evenly across DISTINCT required skills (e.g. if Python, FastAPI, Docker, Redis, Celery are listed, cover different ones) and core responsibilities (e.g. reliability, backend ownership, debugging, scalability).
+- Make questions practical, scenario-based, and realistic (not textbook trivia).
+- For each question provide:
+  - category (short label like "Core Skill", "Architecture", "Role Responsibility", "Reliability & Debugging", "Quality & Scale")
+  - targetSkillOrResp (exact skill or responsibility being assessed)
+  - rubric (concise grading criteria for 0-100)
+  - pivotGuidance (a gentle conceptual alternative angle to ask if a candidate honestly says "I don't know" that specific tool)
+  - timeLimitSec (between 150 and 210)`,
+          config: {
+            responseMimeType: 'application/json',
+            responseSchema: {
+              type: Type.ARRAY,
+              items: itemSchema,
             },
           },
-        },
-      });
+        });
+        usedSlotId = geminiCore.usedSlotId;
+        usedModel = geminiCore.usedModel;
+        coreQuestions = parseGeminiJson<Record<string, unknown>[]>(geminiCore.response.text, [])
+          .filter((q) => q && typeof q.question === 'string' && q.question.trim().length > 0)
+          .slice(0, 6)
+          .map((q, idx) => normalizeQuestionItem(q, 'core_scored', idx));
+      }
 
-      usedSlotId = geminiRes.usedSlotId;
-      usedModel = geminiRes.usedModel;
-      questions = parseGeminiJson<Record<string, unknown>[]>(geminiRes.response.text, [])
-        .filter((q) => q && typeof q.question === 'string' && q.question.trim().length > 0)
-        .map((q, idx) => ({
-          id: `q-${idx + 1}`,
-          category: String(q.category || 'Technical').slice(0, 40),
-          question: String(q.question || '').slice(0, 600),
-          rubric: String(q.rubric || '').slice(0, 400),
-          timeLimitSec: Math.max(90, Math.min(300, Number(q.timeLimitSec) || 180)),
-        }));
+      if (genMode === 'warmup_only' || genMode === 'full') {
+        const geminiWarmup = await geminiRotator.generateForAgent('interview_design', {
+          contents: `${langHint}
+Create EXACTLY 3 warm, welcoming, UNSCORED opening questions for a candidate interviewing for "${String(jobTitle)}".
+Candidate Background Summary: ${String(candidateSummary || 'Not provided').slice(0, 500)}
+Candidate Skills: ${JSON.stringify(cleanCandidateSkills)}
+
+Rules:
+1. Question 1 ("Warm-Up"): friendly personal intro & why this role interests them.
+2. Question 2 ("Experience & Project"): invite them to walk through a past project, university work, or experience they are proud of (gently reference their background/skills if present, never assume facts not listed).
+3. Question 3 ("Working Style"): how they learn unfamiliar tools or collaborate under shifting priorities.
+- These are conversational and unscored so every candidate can answer in their own way.
+- Include pivotGuidance as a friendly reassuring prompt if they feel unsure.`,
+          config: {
+            responseMimeType: 'application/json',
+            responseSchema: {
+              type: Type.ARRAY,
+              items: itemSchema,
+            },
+          },
+        });
+        usedSlotId = geminiWarmup.usedSlotId;
+        usedModel = geminiWarmup.usedModel;
+        warmUpQuestions = parseGeminiJson<Record<string, unknown>[]>(geminiWarmup.response.text, [])
+          .filter((q) => q && typeof q.question === 'string' && q.question.trim().length > 0)
+          .slice(0, 3)
+          .map((q, idx) => normalizeQuestionItem(q, 'warmup_unscored', idx));
+      }
     } catch (geminiErr) {
       if (geminiErr instanceof AgentPausedError) {
         res.status(503).json({ error: geminiErr.message });
@@ -1673,34 +1757,66 @@ Mix practical technical/role-specific questions, real-world scenario problem-sol
       );
     }
 
-    if (questions.length === 0) {
+    if ((genMode === 'core_only' || genMode === 'full') && coreQuestions.length < 6) {
       fallbackUsed = true;
-      usedSlotId = 'python-fallback';
-      usedModel = 'python-fallback';
-      const pyFallback = await runPythonAgent<{
-        questions: Array<{
-          id: string;
-          category: string;
-          question: string;
-          rubric: string;
-          timeLimitSec: number;
-        }>;
-      }>('fallback_generate_questions', {
-        jobTitle,
-        responsibilities,
-        requiredSkills,
-        questionCount: count,
-        language,
-      });
-      questions = pyFallback.questions || [];
+      const pyCore = await runPythonAgent<{ questions: Record<string, unknown>[] }>(
+        'fallback_generate_core_questions',
+        {
+          jobTitle,
+          responsibilities: cleanResps,
+          requiredSkills: cleanSkills,
+          language: cleanLang,
+        }
+      );
+      const fallbackList = (pyCore.questions || []).map((q, idx) => normalizeQuestionItem(q, 'core_scored', idx));
+      coreQuestions =
+        coreQuestions.length >= 4
+          ? [...coreQuestions, ...fallbackList.slice(coreQuestions.length, 6)].map((q, idx) => ({
+              ...q,
+              id: `core-${idx + 1}`,
+            }))
+          : fallbackList.slice(0, 6);
     }
+
+    if ((genMode === 'warmup_only' || genMode === 'full') && warmUpQuestions.length < 3) {
+      fallbackUsed = true;
+      const pyWarm = await runPythonAgent<{ questions: Record<string, unknown>[] }>(
+        'fallback_generate_warmup_questions',
+        {
+          jobTitle,
+          candidateSummary,
+          candidateSkills: cleanCandidateSkills,
+          language: cleanLang,
+        }
+      );
+      const fallbackWarm = (pyWarm.questions || []).map((q, idx) =>
+        normalizeQuestionItem(q, 'warmup_unscored', idx)
+      );
+      warmUpQuestions =
+        warmUpQuestions.length > 0
+          ? [...warmUpQuestions, ...fallbackWarm.slice(warmUpQuestions.length, 3)].map((q, idx) => ({
+              ...q,
+              id: `warmup-${idx + 1}`,
+            }))
+          : fallbackWarm.slice(0, 3);
+    }
+
+    const questions =
+      genMode === 'core_only'
+        ? coreQuestions
+        : genMode === 'warmup_only'
+          ? warmUpQuestions
+          : [...warmUpQuestions, ...coreQuestions];
 
     res.json({
       questions,
+      coreQuestions,
+      warmUpQuestions,
       meta: {
-        model: fallbackUsed ? 'python-fallback' : usedModel,
+        model: fallbackUsed && usedSlotId === 'python-fallback' ? 'python-fallback' : usedModel,
         rotatedSlot: usedSlotId,
         fallbackUsed,
+        mode: genMode,
       },
     });
   } catch (err) {
@@ -1709,7 +1825,7 @@ Mix practical technical/role-specific questions, real-world scenario problem-sol
 });
 
 // ---------------------------------------------------------------------------
-// 4b. Server-Side Interview Turn Timing + Conversational Follow-Up Question
+// 4b. Server-Side Interview Turn Timing + Empathetic Adaptive Follow-Up Router
 // ---------------------------------------------------------------------------
 interface ServerTurnTimingEntry {
   turnIndex: number;
@@ -1769,7 +1885,7 @@ function recordServerTurnAnswer(
     (elapsedSec <= 2 && (wordCount >= 12 || charsCount >= 60)) ||
     (wpm > 220 && wordCount >= 25);
 
-  const turnIndex = Math.max(1, Math.min(10, Number(params.turnIndex) || existing.turnTimings.length + 1));
+  const turnIndex = Math.max(1, Math.min(20, Number(params.turnIndex) || existing.turnTimings.length + 1));
   const questionId = String(params.questionId || `q-${turnIndex}`).slice(0, 64);
 
   const entry: ServerTurnTimingEntry = {
@@ -1784,7 +1900,7 @@ function recordServerTurnAnswer(
   };
 
   const filtered = existing.turnTimings.filter((t) => t.turnIndex !== turnIndex && t.questionId !== questionId);
-  const nextTimings = [...filtered, entry].slice(0, 10);
+  const nextTimings = [...filtered, entry].slice(0, 20);
 
   serverTurnState.set(interviewId, {
     lastPromptAtMs: now,
@@ -1876,7 +1992,7 @@ async function handleFollowupQuestionRequest(
 ): Promise<void> {
   try {
     const clientIp = getClientIp(req);
-    if (!checkPublicRateLimit(`followup:${clientIp}`, 90, 15 * 60_000)) {
+    if (!checkPublicRateLimit(`followup:${clientIp}`, 120, 15 * 60_000)) {
       res.status(429).json({ error: 'Too many follow-up requests. Please wait a moment.' });
       return;
     }
@@ -1888,6 +2004,12 @@ async function handleFollowupQuestionRequest(
       responsibilities = [],
       previousQuestion = '',
       questionId = '',
+      parentQuestionId = '',
+      currentQuestion = null,
+      currentTopicState = null,
+      conversationHistory = [],
+      coveredSkills = [],
+      candidateSummary = '',
       candidateAnswer = '',
       clientElapsedSec = 0,
       nextPlannedQuestion = null,
@@ -1911,7 +2033,8 @@ async function handleFollowupQuestionRequest(
       return;
     }
 
-    if (!String(candidateAnswer || '').trim()) {
+    const cleanAnswer = String(candidateAnswer || '').trim();
+    if (!cleanAnswer) {
       res.status(400).json({ error: 'Candidate answer is required to continue the interview.' });
       return;
     }
@@ -1919,12 +2042,65 @@ async function handleFollowupQuestionRequest(
     const { entry: recordedTurnTiming, allTimings } = recordServerTurnAnswer(cleanInterviewId, {
       questionId: String(questionId || ''),
       turnIndex: Number(turnIndex) || 1,
-      answerText: String(candidateAnswer || ''),
+      answerText: cleanAnswer,
       clientElapsedSec: Number(clientElapsedSec) || 0,
     });
 
+    const cleanLang = language === 'bn' ? 'bn' : 'en';
+    const cleanSkills = Array.isArray(requiredSkills)
+      ? requiredSkills.map((s) => String(s || '').trim()).filter(Boolean).slice(0, 12)
+      : [];
+    const cleanResps = Array.isArray(responsibilities)
+      ? responsibilities.map((r) => String(r || '').trim()).filter(Boolean).slice(0, 8)
+      : [];
+    const cleanCovered = Array.isArray(coveredSkills)
+      ? coveredSkills.map((s) => String(s || '').trim()).filter(Boolean).slice(0, 20)
+      : [];
+
+    const currQObj = (currentQuestion && typeof currentQuestion === 'object' ? currentQuestion : {}) as Record<string, unknown>;
+    const effectiveParentId = String(parentQuestionId || currQObj.id || questionId || 'q-1').slice(0, 64);
+    const currSection = String(
+      currQObj.section || (currQObj.scored === false ? 'warmup_unscored' : 'core_scored')
+    );
+    const currScored = currQObj.scored !== undefined ? Boolean(currQObj.scored) : currSection !== 'warmup_unscored';
+    const topicState = {
+      followUpUsed: Boolean((currentTopicState as Record<string, unknown> | null)?.followUpUsed),
+      pivotUsed: Boolean((currentTopicState as Record<string, unknown> | null)?.pivotUsed),
+      clarificationUsed: Boolean((currentTopicState as Record<string, unknown> | null)?.clarificationUsed),
+    };
+    const nextQObj =
+      nextPlannedQuestion && typeof nextPlannedQuestion === 'object'
+        ? (nextPlannedQuestion as Record<string, unknown>)
+        : null;
+    const hasNext = Boolean(nextQObj && String(nextQObj.question || '').trim());
+
+    // Deterministic EN/BN intent pre-classification
+    const intentRes = await runPythonAgent<{ detectedIntent: string }>('classify_candidate_intent', {
+      candidateAnswer: cleanAnswer,
+      requiredSkills: cleanSkills,
+    }).catch(() => ({ detectedIntent: 'partial_or_brief' }));
+    const deterministicIntent = String(intentRes.detectedIntent || 'partial_or_brief');
+
+    const compactHistory = Array.isArray(conversationHistory)
+      ? conversationHistory.slice(-8).map((h: Record<string, unknown>) => ({
+          role: String(h?.role || 'candidate'),
+          text: String(h?.text || '').slice(0, 320),
+          turnType: String(h?.turnType || 'main'),
+        }))
+      : [];
+
+    const mustAdvance =
+      (deterministicIntent === 'dont_know_or_skip' && topicState.pivotUsed) ||
+      (deterministicIntent === 'off_topic' && topicState.pivotUsed) ||
+      (deterministicIntent === 'clarification_request' && topicState.clarificationUsed) ||
+      ((topicState.followUpUsed || topicState.pivotUsed) && deterministicIntent !== 'clarification_request');
+
     let result: {
+      detectedIntent?: string;
+      acknowledgement?: string;
+      action?: string;
       isFollowUp?: boolean;
+      turnType?: string;
       category?: string;
       question?: string;
       rubric?: string;
@@ -1935,36 +2111,61 @@ async function handleFollowupQuestionRequest(
     let fallbackUsed = false;
 
     const langHint =
-      language === 'bn'
-        ? 'Respond in clear professional Bengali (keeping technical terms in English).'
-        : 'Respond in clear, natural conversational English.';
+      cleanLang === 'bn'
+        ? 'Respond warmly in natural professional Bengali (keeping technical terms like FastAPI, Docker, Redis, Celery in English).'
+        : 'Respond warmly in natural, conversational English.';
 
     try {
       const geminiRes = await geminiRotator.generateForAgent('interview_followup', {
         contents: `${langHint}
-You are conducting a conversational mock interview for "${String(jobTitle)}".
-Required Skills: ${JSON.stringify(Array.isArray(requiredSkills) ? requiredSkills.slice(0, 10) : [])}
-Responsibilities: ${JSON.stringify(Array.isArray(responsibilities) ? responsibilities.slice(0, 6) : [])}
-Turn Completed: ${Number(turnIndex) || 1}
-Question Just Asked: ${String(previousQuestion).slice(0, 500)}
-Candidate's Answer: ${String(candidateAnswer).slice(0, 1800)}
-Next Planned Question (optional): ${nextPlannedQuestion ? JSON.stringify(nextPlannedQuestion) : 'None'}
+You are a thoughtful, empathetic human hiring manager interviewing a candidate for "${String(jobTitle)}".
+Required Skills: ${JSON.stringify(cleanSkills)}
+Responsibilities: ${JSON.stringify(cleanResps)}
+Already Covered Skills: ${JSON.stringify(cleanCovered)}
+Candidate CV Hint: ${String(candidateSummary || '').slice(0, 320)}
+Recent Conversation: ${JSON.stringify(compactHistory)}
 
-Decide the next interviewer message:
-- If turnIndex is 1 or 3, OR the candidate's answer was brief or mentioned a skill worth probing, set isFollowUp=true and ask ONE focused follow-up question digging into their real implementation, trade-off, or edge case tied to requiredSkills/responsibilities.
-- Otherwise, if Next Planned Question is provided, set isFollowUp=false and introduce/ask that planned topic cleanly.`,
+Current Topic:
+- id: ${effectiveParentId}
+- section: ${currSection} (${currScored ? 'SCORED technical/role core' : 'UNSCORED warm-up/personal'})
+- target: ${String(currQObj.targetSkillOrResp || jobTitle)}
+- question just asked: ${String(previousQuestion || currQObj.question || '').slice(0, 500)}
+- pivotGuidance (if stuck): ${String(currQObj.pivotGuidance || '').slice(0, 260)}
+- topic attempts so far: ${JSON.stringify(topicState)}
+- deterministic intent hint: ${deterministicIntent}
+- server constraint mustAdvance: ${mustAdvance}
+
+Candidate's Latest Answer: "${cleanAnswer.slice(0, 1800)}"
+Next Planned Question: ${hasNext ? JSON.stringify({ id: nextQObj?.id, category: nextQObj?.category, section: nextQObj?.section, question: nextQObj?.question }) : 'None (interview finished)'}
+
+CRITICAL BEHAVIOR RULES:
+1. ALWAYS write a warm, genuine 1-sentence "acknowledgement" reacting specifically to what the candidate just said (never robotic, never repeat their sentence verbatim, never say "As an AI").
+2. If mustAdvance is true: set action to "${hasNext ? 'next_topic' : 'complete'}", isFollowUp=false, and smoothly ask the Next Planned Question (or leave question empty if complete).
+3. If candidate said "sorry", "I don't know", "not sure", "haven't used it" (dont_know_or_skip):
+   - Reassure them kindly ("No worries at all — thanks for being honest...").
+   - If pivotUsed is false: set action="pivot", isFollowUp=true, ask ONE gentle conceptual/transferable question using pivotGuidance (never scold or repeat the exact same skill demand).
+   - If pivotUsed is true: move on gracefully to Next Planned Question.
+4. If candidate asked for clarification (clarification_request) and clarificationUsed is false: set action="clarification", isFollowUp=true, politely rephrase the same question more simply.
+5. If candidate gave a brief/partial answer (partial_or_brief) and followUpUsed/pivotUsed are false: set action="followup", isFollowUp=true, ask ONE concise encouraging follow-up for a concrete example or trade-off.
+6. If candidate gave a strong_answer:
+   - On warmup_unscored OR if followUpUsed/pivotUsed is true: set action="${hasNext ? 'next_topic' : 'complete'}", isFollowUp=false.
+   - On core_scored with followUpUsed=false: only set action="followup" if probing one specific uncovered skill/trade-off adds high signal; otherwise advance warmly.
+7. Never invent facts not in the candidate's message.`,
         config: {
           responseMimeType: 'application/json',
           responseSchema: {
             type: Type.OBJECT,
             properties: {
+              detectedIntent: { type: Type.STRING },
+              acknowledgement: { type: Type.STRING },
+              action: { type: Type.STRING },
               isFollowUp: { type: Type.BOOLEAN },
               category: { type: Type.STRING },
               question: { type: Type.STRING },
               rubric: { type: Type.STRING },
               timeLimitSec: { type: Type.INTEGER },
             },
-            required: ['isFollowUp', 'category', 'question', 'rubric', 'timeLimitSec'],
+            required: ['detectedIntent', 'acknowledgement', 'action', 'isFollowUp', 'category', 'question', 'rubric', 'timeLimitSec'],
           },
         },
       });
@@ -1983,21 +2184,115 @@ Decide the next interviewer message:
       );
     }
 
-    if (!result.question || !String(result.question).trim()) {
+    const validActions = new Set(['pivot', 'followup', 'clarification', 'next_topic', 'complete']);
+    const aiAction = String(result.action || '').trim();
+    const shouldUseFallback =
+      !validActions.has(aiAction) ||
+      (aiAction !== 'complete' && (!result.question || !String(result.question).trim()));
+
+    if (shouldUseFallback) {
       fallbackUsed = true;
       usedSlotId = 'python-fallback';
       usedModel = 'python-fallback';
       result = await runPythonAgent<typeof result>('generate_followup', {
         jobTitle,
-        requiredSkills,
-        responsibilities,
+        requiredSkills: cleanSkills,
+        responsibilities: cleanResps,
         previousQuestion,
-        candidateAnswer,
-        nextPlannedQuestion,
+        questionId,
+        parentQuestionId: effectiveParentId,
+        currentQuestion: currQObj,
+        currentTopicState: topicState,
+        coveredSkills: cleanCovered,
+        candidateAnswer: cleanAnswer,
+        detectedIntent: deterministicIntent,
+        nextPlannedQuestion: nextQObj,
         turnIndex,
-        language,
+        language: cleanLang,
       });
     }
+
+    // Hard server-side anti-loop & fairness guardrail enforcement
+    const validIntents = new Set([
+      'strong_answer',
+      'partial_or_brief',
+      'dont_know_or_skip',
+      'clarification_request',
+      'off_topic',
+    ]);
+    const finalIntent =
+      deterministicIntent === 'dont_know_or_skip' || deterministicIntent === 'clarification_request'
+        ? deterministicIntent
+        : validIntents.has(String(result.detectedIntent || ''))
+          ? String(result.detectedIntent)
+          : deterministicIntent;
+
+    let finalAction = String(result.action || (result.isFollowUp ? 'followup' : hasNext ? 'next_topic' : 'complete'));
+    if (
+      mustAdvance ||
+      (finalAction === 'pivot' && topicState.pivotUsed) ||
+      (finalAction === 'followup' && (topicState.followUpUsed || topicState.pivotUsed)) ||
+      (finalAction === 'clarification' && topicState.clarificationUsed)
+    ) {
+      finalAction = hasNext ? 'next_topic' : 'complete';
+    }
+    if (finalAction === 'next_topic' && !hasNext) {
+      finalAction = 'complete';
+    }
+
+    const isFollowUpAction =
+      finalAction === 'pivot' || finalAction === 'followup' || finalAction === 'clarification';
+    const turnType =
+      finalAction === 'pivot'
+        ? 'pivot'
+        : finalAction === 'followup'
+          ? 'followup'
+          : finalAction === 'clarification'
+            ? 'clarification'
+            : 'main';
+
+    const finalAck = stripRoboticMeta(String(result.acknowledgement || '')).slice(0, 280) ||
+      (cleanLang === 'bn'
+        ? finalIntent === 'dont_know_or_skip'
+          ? 'কোনো সমস্যা নেই, সৎভাবে জানানোর জন্য ধন্যবাদ।'
+          : 'উত্তর দেওয়ার জন্য ধন্যবাদ।'
+        : finalIntent === 'dont_know_or_skip'
+          ? "No worries at all—I appreciate your honesty."
+          : 'Thanks for sharing that.');
+
+    const finalQuestion =
+      finalAction === 'complete'
+        ? ''
+        : finalAction === 'next_topic' && hasNext
+          ? stripRoboticMeta(String(nextQObj?.question || ''))
+          : stripRoboticMeta(String(result.question || ''));
+
+    const finalParentId =
+      finalAction === 'next_topic' && hasNext
+        ? String(nextQObj?.id || 'q-next')
+        : finalAction === 'complete'
+          ? 'complete'
+          : effectiveParentId;
+
+    const finalScored =
+      finalAction === 'next_topic' && hasNext
+        ? nextQObj?.scored !== undefined
+          ? Boolean(nextQObj.scored)
+          : String(nextQObj?.section || '') !== 'warmup_unscored'
+        : finalAction === 'complete'
+          ? false
+          : currScored;
+
+    const finalCategory =
+      finalAction === 'pivot'
+        ? 'Alternative Angle'
+        : finalAction === 'clarification'
+          ? 'Clarification'
+          : finalAction === 'followup'
+            ? 'Follow-up'
+            : finalAction === 'complete'
+              ? 'Completed'
+              : String(nextQObj?.category || result.category || 'Role Assessment');
 
     markServerTurnPromptStart(cleanInterviewId);
     if (isServiceAccountConfigured()) {
@@ -2009,16 +2304,33 @@ Decide the next interviewer message:
     }
 
     res.json({
-      isFollowUp: Boolean(result.isFollowUp),
-      category: String(result.category || (result.isFollowUp ? 'Follow-up' : 'Role Assessment')).slice(0, 40),
-      question: String(result.question || '').slice(0, 600),
-      rubric: String(result.rubric || '').slice(0, 400),
-      timeLimitSec: Math.max(90, Math.min(300, Number(result.timeLimitSec) || 150)),
+      detectedIntent: finalIntent,
+      acknowledgement: finalAck,
+      action: finalAction,
+      isFollowUp: isFollowUpAction,
+      turnType,
+      parentQuestionId: finalParentId,
+      scored: finalScored,
+      category: finalCategory.slice(0, 40),
+      question: finalQuestion.slice(0, 600),
+      rubric: String(
+        finalAction === 'next_topic' && hasNext ? nextQObj?.rubric || '' : result.rubric || currQObj.rubric || ''
+      ).slice(0, 400),
+      timeLimitSec:
+        finalAction === 'complete'
+          ? 0
+          : Math.max(
+              90,
+              Math.min(
+                300,
+                Number(finalAction === 'next_topic' && hasNext ? nextQObj?.timeLimitSec : result.timeLimitSec) || 150
+              )
+            ),
       turnTiming: recordedTurnTiming,
       turnTimings: allTimings,
       meta: {
         interviewId: cleanInterviewId,
-        model: fallbackUsed ? 'python-fallback' : usedModel,
+        model: fallbackUsed && usedSlotId === 'python-fallback' ? 'python-fallback' : usedModel,
         rotatedSlot: usedSlotId,
         fallbackUsed,
       },
@@ -2037,7 +2349,7 @@ app.post('/api/agents/followup-question', (req, res) =>
 );
 
 // ---------------------------------------------------------------------------
-// 5. AI Mock Interview + Proctoring Security Evaluator (Company Auth + Python Fallback)
+// 5. AI Mock Interview + Proctoring Security Evaluator (Fairness-Locked Bundles)
 // ---------------------------------------------------------------------------
 app.post('/api/agents/evaluate-interview', requireActiveCompanyAuth, async (req, res) => {
   try {
@@ -2073,27 +2385,242 @@ app.post('/api/agents/evaluate-interview', requireActiveCompanyAuth, async (req,
       return;
     }
 
-    const qaPairs: Array<{
-      questionId: string;
-      category: string;
-      question: string;
-      rubric: string;
-      candidateAnswer: string;
-      secondsSpent: number;
-    }> = [];
+    const qList = (Array.isArray(questions) ? questions : []) as Array<Record<string, unknown>>;
+    const aList = (Array.isArray(answers) ? answers : []) as Array<Record<string, unknown>>;
+    const isStructuredBlueprint = qList.some(
+      (q) => q && (q.section === 'core_scored' || q.section === 'warmup_unscored' || q.scored === false)
+    );
 
-    const seenIds = new Set<string>();
+    let aiEvaluation: Record<string, unknown> = {};
+    let usedSlotId = 'python-fallback';
+    let usedModel = 'python-fallback';
+    let fallbackUsed = false;
 
-    // First include all submitted answers (preserving dynamic follow-up questionText)
-    if (Array.isArray(answers)) {
-      for (let i = 0; i < answers.length; i += 1) {
-        const ans = (answers[i] || {}) as Record<string, unknown>;
+    if (isStructuredBlueprint) {
+      interface BundleTurn {
+        questionId: string;
+        turnType: string;
+        detectedIntent: string;
+        questionText: string;
+        answerText: string;
+        secondsSpent: number;
+      }
+      interface TopicBundle {
+        questionId: string;
+        section: 'warmup_unscored' | 'core_scored';
+        scored: boolean;
+        category: string;
+        targetSkillOrResp: string;
+        question: string;
+        rubric: string;
+        turns: BundleTurn[];
+      }
+
+      const bundleMap = new Map<string, TopicBundle>();
+      for (const q of qList) {
+        const qid = String(q.id || '');
+        if (!qid) continue;
+        const sec: 'warmup_unscored' | 'core_scored' =
+          q.section === 'warmup_unscored' || q.scored === false ? 'warmup_unscored' : 'core_scored';
+        bundleMap.set(qid, {
+          questionId: qid,
+          section: sec,
+          scored: sec === 'core_scored',
+          category: String(q.category || (sec === 'warmup_unscored' ? 'Warm-Up' : 'Core Skill')),
+          targetSkillOrResp: String(q.targetSkillOrResp || ''),
+          question: String(q.question || ''),
+          rubric: String(q.rubric || ''),
+          turns: [],
+        });
+      }
+
+      for (const ans of aList) {
+        const qid = String(ans.questionId || '');
+        const parentId = String(ans.parentQuestionId || qid);
+        let target = bundleMap.get(parentId) || bundleMap.get(qid);
+        if (!target) {
+          // Attach orphan follow-ups to the closest matching section or last core topic
+          const fallbackSec: 'warmup_unscored' | 'core_scored' =
+            ans.scored === false ? 'warmup_unscored' : 'core_scored';
+          const fallbackKey = parentId || qid || 'core-extra';
+          target = {
+            questionId: fallbackKey,
+            section: fallbackSec,
+            scored: fallbackSec === 'core_scored',
+            category: String(ans.category || 'Assessment'),
+            targetSkillOrResp: '',
+            question: String(ans.questionText || fallbackKey),
+            rubric: 'Evaluate technical depth, clarity, and direct relevance.',
+            turns: [],
+          };
+          bundleMap.set(fallbackKey, target);
+        }
+        target.turns.push({
+          questionId: qid,
+          turnType: String(ans.turnType || (ans.isFollowUp ? 'followup' : 'main')),
+          detectedIntent: String(ans.detectedIntent || ''),
+          questionText: String(ans.questionText || target.question),
+          answerText: String(ans.answerText || '').slice(0, 2500),
+          secondsSpent: Number(ans.secondsSpent || 0),
+        });
+      }
+
+      const allBundles = Array.from(bundleMap.values());
+      const coreBundles = allBundles.filter((b) => b.scored);
+      const warmUpBundles = allBundles.filter((b) => !b.scored);
+
+      try {
+        const geminiRes = await geminiRotator.generateForAgent('interview_eval', {
+          contents: `Evaluate this fairness-locked mock interview for "${String(jobTitle || 'Role')}".
+
+STRICT FAIRNESS RULES:
+1. Grade ONLY "coreBundles" numerically (0-100) — produce EXACTLY ONE questionBreakdown item per coreBundle, combining main + any follow-up or pivot answer into one unified topic score.
+2. If a candidate honestly admitted unfamiliarity with a specific tool ("I don't know" / "sorry") on the main question but reasoned thoughtfully on the conceptual pivot, award fair partial credit (typically 25-68 depending on quality).
+3. Do NOT penalize candidates simply for triggering a follow-up or asking for clarification.
+4. Keep "warmUpBundles" STRICTLY EXCLUDED from technicalScore and questionBreakdown. Summarize them only qualitatively inside warmUpContext (background, project ownership, motivation, communication style).
+5. communicationScore (0-100) measures clarity, structure, and honest self-awareness across substantive replies (never punish polite "I don't know" honesty).
+
+CORE SCORED BUNDLES:
+${JSON.stringify(coreBundles)}
+
+UNSCORED WARM-UP BUNDLES (QUALITATIVE CONTEXT ONLY):
+${JSON.stringify(warmUpBundles)}`,
+          config: {
+            responseMimeType: 'application/json',
+            responseSchema: {
+              type: Type.OBJECT,
+              properties: {
+                technicalScore: { type: Type.INTEGER },
+                communicationScore: { type: Type.INTEGER },
+                summary: { type: Type.STRING },
+                strengths: { type: Type.ARRAY, items: { type: Type.STRING } },
+                concerns: { type: Type.ARRAY, items: { type: Type.STRING } },
+                questionBreakdown: {
+                  type: Type.ARRAY,
+                  items: {
+                    type: Type.OBJECT,
+                    properties: {
+                      questionId: { type: Type.STRING },
+                      targetSkillOrResp: { type: Type.STRING },
+                      score: { type: Type.INTEGER },
+                      feedback: { type: Type.STRING },
+                    },
+                    required: ['questionId', 'score', 'feedback'],
+                  },
+                },
+                warmUpSummary: { type: Type.STRING },
+                warmUpHighlights: { type: Type.ARRAY, items: { type: Type.STRING } },
+              },
+              required: ['technicalScore', 'communicationScore', 'summary', 'strengths', 'concerns', 'questionBreakdown'],
+            },
+          },
+        });
+        usedSlotId = geminiRes.usedSlotId;
+        usedModel = geminiRes.usedModel;
+        const parsed = parseGeminiJson<Record<string, unknown>>(geminiRes.response.text, {});
+        const rawBd = Array.isArray(parsed.questionBreakdown)
+          ? (parsed.questionBreakdown as Array<Record<string, unknown>>)
+          : [];
+
+        // Enforce 1-to-1 fairness arithmetic: technicalScore = mean of coreBundles ONLY
+        if (rawBd.length > 0 && coreBundles.length > 0) {
+          const coreScoreMap = new Map<string, { score: number; feedback: string; targetSkillOrResp: string }>();
+          for (const item of rawBd) {
+            const id = String(item.questionId || '');
+            const sc = Math.max(0, Math.min(100, Math.round(Number(item.score) || 0)));
+            coreScoreMap.set(id, {
+              score: sc,
+              feedback: String(item.feedback || '').slice(0, 420),
+              targetSkillOrResp: String(item.targetSkillOrResp || '').slice(0, 120),
+            });
+          }
+          const finalBreakdown = coreBundles.map((cb) => {
+            const hit = coreScoreMap.get(cb.questionId);
+            const hasAnyAnswer = cb.turns.some((t) => t.answerText.trim().length > 0);
+            return {
+              questionId: cb.questionId,
+              targetSkillOrResp: hit?.targetSkillOrResp || cb.targetSkillOrResp,
+              score: hit ? hit.score : hasAnyAnswer ? 50 : 0,
+              scored: true,
+              feedback: hit?.feedback || (hasAnyAnswer ? 'Evaluated against core rubric.' : 'No answer submitted for this core topic.'),
+            };
+          });
+          const meanTech = Math.round(
+            finalBreakdown.reduce((acc, b) => acc + b.score, 0) / Math.max(finalBreakdown.length, 1)
+          );
+          const commRaw = Number(parsed.communicationScore);
+          const warmNotes = warmUpBundles.map((wb) => {
+            const answeredText = wb.turns.map((t) => t.answerText).join(' ').trim();
+            return {
+              questionId: wb.questionId,
+              category: wb.category,
+              question: wb.question,
+              note: answeredText
+                ? answeredText.slice(0, 220) + (answeredText.length > 220 ? '...' : '')
+                : 'No warm-up response recorded.',
+            };
+          });
+
+          aiEvaluation = {
+            technicalScore: meanTech,
+            communicationScore: Number.isFinite(commRaw) ? Math.max(0, Math.min(100, Math.round(commRaw))) : meanTech,
+            summary: String(parsed.summary || '').slice(0, 800),
+            strengths: Array.isArray(parsed.strengths) ? parsed.strengths : [],
+            concerns: Array.isArray(parsed.concerns) ? parsed.concerns : [],
+            questionBreakdown: finalBreakdown,
+            warmUpContext: {
+              summary:
+                String(parsed.warmUpSummary || '').trim() ||
+                `${warmUpBundles.filter((w) => w.turns.length > 0).length} of ${warmUpBundles.length} unscored warm-up prompt(s) answered for qualitative context.`,
+              highlights: Array.isArray(parsed.warmUpHighlights) ? parsed.warmUpHighlights.slice(0, 5) : [],
+              notes: warmNotes,
+            },
+            scoredCoreCount: coreBundles.length,
+            unscoredWarmUpCount: warmUpBundles.length,
+            coreScoringMode: 'standardized_core_only',
+          };
+        }
+      } catch (geminiErr) {
+        if (geminiErr instanceof AgentPausedError) {
+          res.status(503).json({ error: geminiErr.message });
+          return;
+        }
+        fallbackUsed = true;
+        console.warn(
+          '[evaluate-interview] AI unavailable, using Python fallback:',
+          geminiErr instanceof Error ? geminiErr.message : String(geminiErr)
+        );
+      }
+
+      if (typeof aiEvaluation.technicalScore !== 'number' || !Number.isFinite(aiEvaluation.technicalScore)) {
+        fallbackUsed = true;
+        usedSlotId = 'python-fallback';
+        usedModel = 'python-fallback';
+        aiEvaluation = await runPythonAgent<Record<string, unknown>>('fallback_evaluate_answers', {
+          jobTitle: jobTitle || 'Role',
+          coreBundles,
+          warmUpBundles,
+          requiredSkills,
+          responsibilities,
+        });
+      }
+    } else {
+      // Legacy flat qaPairs evaluation for older 4-question interviews
+      const qaPairs: Array<{
+        questionId: string;
+        category: string;
+        question: string;
+        rubric: string;
+        candidateAnswer: string;
+        secondsSpent: number;
+      }> = [];
+      const seenIds = new Set<string>();
+
+      for (let i = 0; i < aList.length; i += 1) {
+        const ans = aList[i] || {};
         const qid = String(ans.questionId || `q-${i + 1}`);
         seenIds.add(qid);
-        const matchedQ = (Array.isArray(questions) ? questions : []).find(
-          (q: Record<string, unknown>) => q.id === qid
-        ) as Record<string, unknown> | undefined;
-
+        const matchedQ = qList.find((q) => q.id === qid);
         qaPairs.push({
           questionId: qid,
           category: String(ans.category || matchedQ?.category || (ans.isFollowUp ? 'Follow-up' : 'Technical')),
@@ -2103,91 +2630,85 @@ app.post('/api/agents/evaluate-interview', requireActiveCompanyAuth, async (req,
           secondsSpent: Number(ans.secondsSpent || 0),
         });
       }
-    }
 
-    // Include any planned questions not present in answers (only if no follow-up chat replaced them)
-    if (qaPairs.length === 0 && Array.isArray(questions)) {
-      for (const q of questions as Array<Record<string, unknown>>) {
-        const qid = String(q.id || '');
-        if (!seenIds.has(qid)) {
-          qaPairs.push({
-            questionId: qid,
-            category: String(q.category || 'Technical'),
-            question: String(q.question || ''),
-            rubric: String(q.rubric || ''),
-            candidateAnswer: '(No answer provided)',
-            secondsSpent: 0,
-          });
+      if (qaPairs.length === 0) {
+        for (const q of qList) {
+          const qid = String(q.id || '');
+          if (!seenIds.has(qid)) {
+            qaPairs.push({
+              questionId: qid,
+              category: String(q.category || 'Technical'),
+              question: String(q.question || ''),
+              rubric: String(q.rubric || ''),
+              candidateAnswer: '(No answer provided)',
+              secondsSpent: 0,
+            });
+          }
         }
       }
-    }
 
-    let aiEvaluation: Record<string, unknown> = {};
-    let usedSlotId = 'python-fallback';
-    let usedModel = 'python-fallback';
-    let fallbackUsed = false;
-
-    try {
-      const geminiRes = await geminiRotator.generateForAgent('interview_eval', {
-        contents: `Grade this mock interview for "${jobTitle || 'Role'}". Evaluate every answer strictly against its rubric.\n\n${JSON.stringify(qaPairs)}`,
-        config: {
-          responseMimeType: 'application/json',
-          responseSchema: {
-            type: Type.OBJECT,
-            properties: {
-              technicalScore: { type: Type.INTEGER },
-              communicationScore: { type: Type.INTEGER },
-              summary: { type: Type.STRING },
-              strengths: { type: Type.ARRAY, items: { type: Type.STRING } },
-              concerns: { type: Type.ARRAY, items: { type: Type.STRING } },
-              questionBreakdown: {
-                type: Type.ARRAY,
-                items: {
-                  type: Type.OBJECT,
-                  properties: {
-                    questionId: { type: Type.STRING },
-                    score: { type: Type.INTEGER },
-                    feedback: { type: Type.STRING },
+      try {
+        const geminiRes = await geminiRotator.generateForAgent('interview_eval', {
+          contents: `Grade this mock interview for "${jobTitle || 'Role'}". Evaluate every answer strictly against its rubric.\n\n${JSON.stringify(qaPairs)}`,
+          config: {
+            responseMimeType: 'application/json',
+            responseSchema: {
+              type: Type.OBJECT,
+              properties: {
+                technicalScore: { type: Type.INTEGER },
+                communicationScore: { type: Type.INTEGER },
+                summary: { type: Type.STRING },
+                strengths: { type: Type.ARRAY, items: { type: Type.STRING } },
+                concerns: { type: Type.ARRAY, items: { type: Type.STRING } },
+                questionBreakdown: {
+                  type: Type.ARRAY,
+                  items: {
+                    type: Type.OBJECT,
+                    properties: {
+                      questionId: { type: Type.STRING },
+                      score: { type: Type.INTEGER },
+                      feedback: { type: Type.STRING },
+                    },
+                    required: ['questionId', 'score', 'feedback'],
                   },
-                  required: ['questionId', 'score', 'feedback'],
                 },
               },
+              required: ['technicalScore', 'communicationScore', 'summary', 'strengths', 'concerns', 'questionBreakdown'],
             },
-            required: ['technicalScore', 'communicationScore', 'summary', 'strengths', 'concerns', 'questionBreakdown'],
           },
-        },
-      });
-      usedSlotId = geminiRes.usedSlotId;
-      usedModel = geminiRes.usedModel;
-      aiEvaluation = parseGeminiJson<Record<string, unknown>>(geminiRes.response.text, {});
-      if (typeof aiEvaluation.technicalScore === 'string' && Number.isFinite(Number(aiEvaluation.technicalScore))) {
-        aiEvaluation.technicalScore = Math.round(Number(aiEvaluation.technicalScore));
+        });
+        usedSlotId = geminiRes.usedSlotId;
+        usedModel = geminiRes.usedModel;
+        aiEvaluation = parseGeminiJson<Record<string, unknown>>(geminiRes.response.text, {});
+        if (typeof aiEvaluation.technicalScore === 'string' && Number.isFinite(Number(aiEvaluation.technicalScore))) {
+          aiEvaluation.technicalScore = Math.round(Number(aiEvaluation.technicalScore));
+        }
+        if (typeof aiEvaluation.communicationScore === 'string' && Number.isFinite(Number(aiEvaluation.communicationScore))) {
+          aiEvaluation.communicationScore = Math.round(Number(aiEvaluation.communicationScore));
+        }
+      } catch (geminiErr) {
+        if (geminiErr instanceof AgentPausedError) {
+          res.status(503).json({ error: geminiErr.message });
+          return;
+        }
+        fallbackUsed = true;
+        console.warn(
+          '[evaluate-interview] AI unavailable, using Python fallback:',
+          geminiErr instanceof Error ? geminiErr.message : String(geminiErr)
+        );
       }
-      if (typeof aiEvaluation.communicationScore === 'string' && Number.isFinite(Number(aiEvaluation.communicationScore))) {
-        aiEvaluation.communicationScore = Math.round(Number(aiEvaluation.communicationScore));
-      }
-    } catch (geminiErr) {
-      if (geminiErr instanceof AgentPausedError) {
-        res.status(503).json({ error: geminiErr.message });
-        return;
-      }
-      fallbackUsed = true;
-      console.warn(
-        '[evaluate-interview] AI unavailable, using Python fallback:',
-        geminiErr instanceof Error ? geminiErr.message : String(geminiErr)
-      );
-    }
 
-    if (typeof aiEvaluation.technicalScore !== 'number' || !Number.isFinite(aiEvaluation.technicalScore)) {
-      fallbackUsed = true;
-      usedSlotId = 'python-fallback';
-      usedModel = 'python-fallback';
-      aiEvaluation = await runPythonAgent<Record<string, unknown>>('fallback_evaluate_answers', {
-        jobTitle: jobTitle || 'Role',
-        qaPairs,
-        requiredSkills,
-        responsibilities,
-      });
+      if (typeof aiEvaluation.technicalScore !== 'number' || !Number.isFinite(aiEvaluation.technicalScore)) {
+        fallbackUsed = true;
+        usedSlotId = 'python-fallback';
+        usedModel = 'python-fallback';
+        aiEvaluation = await runPythonAgent<Record<string, unknown>>('fallback_evaluate_answers', {
+          jobTitle: jobTitle || 'Role',
+          qaPairs,
+          requiredSkills,
+          responsibilities,
+        });
+      }
     }
 
     const cleanInterviewId = String(interviewId || '').trim();
@@ -2196,7 +2717,6 @@ app.post('/api/agents/evaluate-interview', requireActiveCompanyAuth, async (req,
     const mergedTurnTimings =
       serverRecordedTimings.length >= clientTimings.length ? serverRecordedTimings : clientTimings;
 
-    // Python Mock Interview Agent computes objective Proctoring Security Integrity Score & Verdict
     const report = await runPythonAgent<Record<string, unknown>>('synthesize_report', {
       aiEvaluation,
       answers,
@@ -2207,7 +2727,7 @@ app.post('/api/agents/evaluate-interview', requireActiveCompanyAuth, async (req,
     res.json({
       report,
       meta: {
-        model: fallbackUsed ? 'python-fallback' : usedModel,
+        model: fallbackUsed && usedSlotId === 'python-fallback' ? 'python-fallback' : usedModel,
         rotatedSlot: usedSlotId,
         fallbackUsed,
       },

@@ -85,6 +85,8 @@ import {
   type CandidateApplication,
   type EmailDispatchRecord,
   type HiringHistoryRecord,
+  type InterviewQuestion,
+  type JobInterviewBlueprint,
   type JobPost,
   type MockInterviewSession,
   type StaffRole,
@@ -342,6 +344,7 @@ export const CompanyDashboard: React.FC<CompanyDashboardProps> = ({
   const [bulkEvaluatingMocks, setBulkEvaluatingMocks] = useState(false);
   const [selectedInterviewReport, setSelectedInterviewReport] = useState<MockInterviewSession | null>(null);
   const [previewInterviewQuestions, setPreviewInterviewQuestions] = useState<MockInterviewSession | null>(null);
+  const [blueprintBusy, setBlueprintBusy] = useState(false);
   const [confirmResetInterviewId, setConfirmResetInterviewId] = useState('');
   const [busyResetInterviewId, setBusyResetInterviewId] = useState('');
 
@@ -2256,7 +2259,131 @@ export const CompanyDashboard: React.FC<CompanyDashboardProps> = ({
     }
   };
 
-  // Generate Dedicated AI Mock Interview Link for a single candidate (Atomic CV-Lock Batch)
+  // Ensure every candidate for a job receives the exact same locked 6 core technical questions
+  const resolveJobCoreBlueprint = async (
+    job: JobPost,
+    opts?: { forceRegenerate?: boolean; lockNow?: boolean }
+  ): Promise<{ blueprint: JobInterviewBlueprint; shouldWrite: boolean }> => {
+    const existingBp = job.interviewBlueprint;
+    const isAlreadyLocked = Boolean(existingBp?.locked);
+    const hasCore = Boolean(
+      existingBp &&
+        Array.isArray(existingBp.questions) &&
+        existingBp.questions.length >= 4 &&
+        existingBp.language === job.language
+    );
+
+    const nowIso = new Date().toISOString();
+    if (hasCore && existingBp && (!opts?.forceRegenerate || isAlreadyLocked)) {
+      if (opts?.lockNow && !isAlreadyLocked) {
+        return {
+          blueprint: {
+            ...existingBp,
+            locked: true,
+            lockedAtIso: nowIso,
+            updatedAtIso: nowIso,
+          },
+          shouldWrite: true,
+        };
+      }
+      return { blueprint: existingBp, shouldWrite: false };
+    }
+
+    const genCore = await apiGenerateInterview({
+      jobTitle: job.title,
+      responsibilities: job.responsibilities,
+      requiredSkills: job.requiredSkills,
+      mode: 'core_only',
+      language: job.language,
+    });
+    const rawCore =
+      Array.isArray(genCore.coreQuestions) && genCore.coreQuestions.length > 0
+        ? genCore.coreQuestions
+        : genCore.questions.filter((q) => q.section !== 'warmup_unscored' && q.scored !== false);
+    const coreQuestions: InterviewQuestion[] = rawCore.slice(0, 6).map((q, idx) => ({
+      ...q,
+      id: `core-${idx + 1}`,
+      section: 'core_scored',
+      scored: true,
+    }));
+    const shouldLock = Boolean(opts?.lockNow);
+    return {
+      blueprint: {
+        version: existingBp?.version ? Math.min(10, existingBp.version + 1) : 1,
+        language: job.language,
+        questions: coreQuestions,
+        locked: shouldLock,
+        lockedAtIso: shouldLock ? nowIso : null,
+        updatedAtIso: nowIso,
+      },
+      shouldWrite: true,
+    };
+  };
+
+  const handleGenerateOrRegenerateBlueprint = async (forceRegenerate = false) => {
+    if (!selectedJob) return;
+    const isLocked =
+      Boolean(selectedJob.interviewBlueprint?.locked) ||
+      jobInterviews.length > 0 ||
+      !['draft', 'published', 'screening'].includes(selectedJob.status);
+    if (isLocked && forceRegenerate) {
+      showBanner('Core technical questions are locked for fairness once interviews start.', 'error');
+      return;
+    }
+    setBlueprintBusy(true);
+    setBannerMsg(null);
+    try {
+      const { blueprint, shouldWrite } = await resolveJobCoreBlueprint(selectedJob, {
+        forceRegenerate,
+        lockNow: false,
+      });
+      if (shouldWrite) {
+        await updateDoc(doc(db, 'jobs', selectedJob.id), {
+          interviewBlueprint: blueprint,
+          updatedAt: serverTimestamp(),
+        });
+        await loadWorkspaceData();
+        showBanner(
+          forceRegenerate
+            ? `Regenerated ${blueprint.questions.length} standardized core question(s).`
+            : `Prepared ${blueprint.questions.length} standardized core question(s) for fairness.`
+        );
+      }
+    } catch (err) {
+      showBanner(err instanceof Error ? err.message : 'Unable to generate core blueprint.', 'error');
+    } finally {
+      setBlueprintBusy(false);
+    }
+  };
+
+  const buildCandidateNineQuestions = async (
+    job: JobPost,
+    app: CandidateApplication,
+    coreQuestions: InterviewQuestion[]
+  ): Promise<InterviewQuestion[]> => {
+    const warmGen = await apiGenerateInterview({
+      jobTitle: job.title,
+      responsibilities: job.responsibilities,
+      requiredSkills: job.requiredSkills,
+      candidateSummary: `${app.summary || ''} ${app.education ? `Education: ${app.education}.` : ''}`.trim(),
+      candidateSkills: (app.skills || []).slice(0, 8),
+      mode: 'warmup_only',
+      language: job.language,
+    });
+    const rawWarm =
+      Array.isArray(warmGen.warmUpQuestions) && warmGen.warmUpQuestions.length > 0
+        ? warmGen.warmUpQuestions
+        : warmGen.questions.filter((q) => q.section === 'warmup_unscored' || q.scored === false);
+    const warmUps: InterviewQuestion[] = rawWarm.slice(0, 3).map((q, idx) => ({
+      ...q,
+      id: `warmup-${idx + 1}`,
+      section: 'warmup_unscored',
+      scored: false,
+    }));
+    return [...warmUps, ...coreQuestions];
+  };
+
+  // Generate Dedicated AI Mock Interview Link for a single candidate (Atomic CV-Lock + Blueprint-Lock Batch)
   const handleCreateMockInterview = async (app: CandidateApplication) => {
     if (!selectedJob) return;
     if (!canCreateMockInterviews(selectedJob.status)) {
@@ -2271,14 +2398,10 @@ export const CompanyDashboard: React.FC<CompanyDashboardProps> = ({
     setCreatingInterviewFor(app.id);
     setBannerMsg(null);
     try {
-      const generated = await apiGenerateInterview({
-        jobTitle: selectedJob.title,
-        responsibilities: selectedJob.responsibilities,
-        requiredSkills: selectedJob.requiredSkills,
-        candidateSummary: `${app.summary} Skills: ${app.skills.join(', ')}`,
-        questionCount: 4,
-        language: selectedJob.language,
+      const { blueprint, shouldWrite: shouldWriteBlueprint } = await resolveJobCoreBlueprint(selectedJob, {
+        lockNow: true,
       });
+      const fullNineQuestions = await buildCandidateNineQuestions(selectedJob, app, blueprint.questions);
 
       const scheduledAtIso = resolveScheduledIso();
       const scheduledAtTs = scheduledAtIso ? Timestamp.fromDate(new Date(scheduledAtIso)) : null;
@@ -2286,10 +2409,17 @@ export const CompanyDashboard: React.FC<CompanyDashboardProps> = ({
       const interviewId = generateSafeId('int');
       const batch = writeBatch(db);
 
-      // Atomically lock job into Step 4 (mock_interview) so CV portal is permanently closed
+      // Atomically lock job into Step 4 (mock_interview) and/or lock the shared core blueprint
+      const jobPatch: Record<string, unknown> = {};
       if (selectedJob.status !== 'mock_interview') {
+        jobPatch.status = 'mock_interview';
+      }
+      if (shouldWriteBlueprint) {
+        jobPatch.interviewBlueprint = blueprint;
+      }
+      if (Object.keys(jobPatch).length > 0) {
         batch.update(doc(db, 'jobs', selectedJob.id), {
-          status: 'mock_interview',
+          ...jobPatch,
           updatedAt: serverTimestamp(),
         });
       }
@@ -2303,7 +2433,7 @@ export const CompanyDashboard: React.FC<CompanyDashboardProps> = ({
         companyName: selectedJob.companyName,
         accessMode: 'token_link',
         status: 'pending',
-        questions: generated.questions,
+        questions: fullNineQuestions,
         answers: [],
         scheduledAtTs,
         expiresAt,
@@ -2318,6 +2448,7 @@ export const CompanyDashboard: React.FC<CompanyDashboardProps> = ({
           language: selectedJob.language,
           requiredSkills: selectedJob.requiredSkills.slice(0, 15),
           responsibilities: selectedJob.responsibilities.slice(0, 12),
+          candidateSummary: (app.summary || '').slice(0, 320),
         },
         aiReport: null,
         startedAt: null,
@@ -2407,13 +2538,8 @@ export const CompanyDashboard: React.FC<CompanyDashboardProps> = ({
     setBulkCreatingMocks(true);
     setBannerMsg(null);
     try {
-      const generated = await apiGenerateInterview({
-        jobTitle: selectedJob.title,
-        responsibilities: selectedJob.responsibilities,
-        requiredSkills: selectedJob.requiredSkills,
-        candidateSummary: `Shortlisted candidates for ${selectedJob.title}`,
-        questionCount: 4,
-        language: selectedJob.language,
+      const { blueprint, shouldWrite: shouldWriteBlueprint } = await resolveJobCoreBlueprint(selectedJob, {
+        lockNow: true,
       });
 
       const scheduledAtIso = resolveScheduledIso();
@@ -2422,10 +2548,17 @@ export const CompanyDashboard: React.FC<CompanyDashboardProps> = ({
       const batch = writeBatch(db);
       const recipients: Array<{ id: string; fullName: string; email: string; interviewUrl: string }> = [];
 
-      // Atomically lock job into Step 4 (mock_interview) so CV portal is permanently closed
+      // Atomically lock job into Step 4 (mock_interview) and/or lock the shared core blueprint
+      const jobPatch: Record<string, unknown> = {};
       if (selectedJob.status !== 'mock_interview') {
+        jobPatch.status = 'mock_interview';
+      }
+      if (shouldWriteBlueprint) {
+        jobPatch.interviewBlueprint = blueprint;
+      }
+      if (Object.keys(jobPatch).length > 0) {
         batch.update(doc(db, 'jobs', selectedJob.id), {
-          status: 'mock_interview',
+          ...jobPatch,
           updatedAt: serverTimestamp(),
         });
       }
@@ -2458,6 +2591,7 @@ export const CompanyDashboard: React.FC<CompanyDashboardProps> = ({
 
       for (const app of targetBatch) {
         const interviewId = generateSafeId('int');
+        const fullNineQuestions = await buildCandidateNineQuestions(selectedJob, app, blueprint.questions);
         batch.set(doc(db, 'interviews', interviewId), {
           jobId: selectedJob.id,
           companyId: user.uid,
@@ -2470,7 +2604,7 @@ export const CompanyDashboard: React.FC<CompanyDashboardProps> = ({
           companyName: selectedJob.companyName,
           accessMode: 'token_link',
           status: 'pending',
-          questions: generated.questions,
+          questions: fullNineQuestions,
           answers: [],
           scheduledAtTs,
           expiresAt,
@@ -2485,6 +2619,7 @@ export const CompanyDashboard: React.FC<CompanyDashboardProps> = ({
             language: selectedJob.language,
             requiredSkills: selectedJob.requiredSkills.slice(0, 15),
             responsibilities: selectedJob.responsibilities.slice(0, 12),
+            candidateSummary: (app.summary || '').slice(0, 320),
           },
           aiReport: null,
           startedAt: null,
@@ -5078,6 +5213,96 @@ export const CompanyDashboard: React.FC<CompanyDashboardProps> = ({
               {/* TAB 4: MOCK INTERVIEWS & PROCTORING SECURITY REPORTS (Active Mock Queue Only) */}
               {activeTab === 'interviews' && (
                 <div className="space-y-6">
+                  {selectedJob && (() => {
+                    const bp = selectedJob.interviewBlueprint;
+                    const isLocked =
+                      Boolean(bp?.locked) ||
+                      jobInterviews.length > 0 ||
+                      !['draft', 'published', 'screening'].includes(selectedJob.status);
+                    const canEditBlueprint =
+                      !isLocked && ['draft', 'published', 'screening'].includes(selectedJob.status);
+                    return (
+                      <div className="saas-surface rounded-2xl overflow-hidden">
+                        <div className="px-5 py-4 border-b border-zinc-950/[0.08] flex flex-wrap items-center justify-between gap-3">
+                          <div>
+                            <div className="flex items-center gap-2">
+                              <h2 className="font-display text-sm font-bold text-zinc-950">
+                                Core Technical Blueprint
+                              </h2>
+                              <span className="font-mono text-[11px] text-zinc-500">
+                                3 unscored warm-up + 6 locked core
+                              </span>
+                            </div>
+                            <p className="text-xs text-zinc-500 mt-0.5">
+                              {isLocked
+                                ? 'Locked for fairness — every applicant answers the exact same 6 core technical & role questions.'
+                                : 'Preview or regenerate the 6 shared core questions before issuing your first mock interview link.'}
+                            </p>
+                          </div>
+                          <div className="flex items-center gap-2 shrink-0">
+                            {isLocked ? (
+                              <span className="inline-flex items-center gap-1.5 text-xs font-medium text-zinc-700 bg-zinc-100 border border-zinc-950/[0.08] rounded-lg px-3 py-1.5">
+                                <Lock className="w-3.5 h-3.5 text-zinc-600" />
+                                <span>Locked for Fairness</span>
+                              </span>
+                            ) : (
+                              <>
+                                {!bp?.questions?.length ? (
+                                  <button
+                                    type="button"
+                                    disabled={blueprintBusy || !canEditBlueprint}
+                                    onClick={() => void handleGenerateOrRegenerateBlueprint(false)}
+                                    className="saas-btn-primary px-3 py-1.5 text-xs whitespace-nowrap"
+                                  >
+                                    <Sparkles className="w-3.5 h-3.5" />
+                                    <span>{blueprintBusy ? 'Generating...' : 'Preview 6 Core Questions'}</span>
+                                  </button>
+                                ) : (
+                                  <button
+                                    type="button"
+                                    disabled={blueprintBusy || !canEditBlueprint}
+                                    onClick={() => void handleGenerateOrRegenerateBlueprint(true)}
+                                    className="saas-btn-secondary px-3 py-1.5 text-xs whitespace-nowrap"
+                                  >
+                                    <RotateCcw className="w-3.5 h-3.5" />
+                                    <span>{blueprintBusy ? 'Regenerating...' : 'Regenerate Core'}</span>
+                                  </button>
+                                )}
+                              </>
+                            )}
+                          </div>
+                        </div>
+                        {bp?.questions && bp.questions.length > 0 && (
+                          <div className="p-5 grid grid-cols-1 md:grid-cols-2 gap-3 bg-zinc-50/50">
+                            {bp.questions.map((q, idx) => (
+                              <div
+                                key={q.id || idx}
+                                className="rounded-xl bg-white border border-zinc-950/[0.08] p-3.5 space-y-1.5"
+                              >
+                                <div className="flex items-center justify-between gap-2 text-[11px] font-mono text-zinc-500">
+                                  <span>
+                                    Core {idx + 1} · {q.category}
+                                  </span>
+                                  <span>{q.timeLimitSec}s</span>
+                                </div>
+                                {q.targetSkillOrResp && (
+                                  <p className="text-[11px] font-medium text-zinc-700">
+                                    Target: {q.targetSkillOrResp}
+                                  </p>
+                                )}
+                                <p className="text-xs font-medium text-zinc-950 leading-relaxed">
+                                  {q.question}
+                                </p>
+                                <p className="text-[11px] text-zinc-500 leading-relaxed">
+                                  <span className="font-medium text-zinc-700">Rubric:</span> {q.rubric}
+                                </p>
+                              </div>
+                            ))}
+                          </div>
+                        )}
+                      </div>
+                    );
+                  })()}
                   <div className="saas-surface rounded-2xl overflow-hidden">
                     <div className="px-5 py-4 border-b border-zinc-950/[0.08] flex flex-wrap items-center justify-between gap-3">
                       <div className="flex flex-wrap items-center gap-3">
@@ -6249,18 +6474,34 @@ export const CompanyDashboard: React.FC<CompanyDashboardProps> = ({
               </button>
             </div>
             <div className="flex-1 overflow-y-auto p-6 space-y-4">
-              {previewInterviewQuestions.questions.map((q, idx) => (
-                <div key={q.id || idx} className="rounded-xl p-4 bg-zinc-50 space-y-2">
-                  <div className="flex items-center justify-between gap-2 text-[11px] font-mono text-zinc-500">
-                    <span>Q{idx + 1} · {q.category}</span>
-                    <span>{q.timeLimitSec}s limit</span>
+              {previewInterviewQuestions.questions.map((q, idx) => {
+                const isWarm = q.section === 'warmup_unscored' || q.scored === false;
+                return (
+                  <div key={q.id || idx} className="rounded-xl p-4 bg-zinc-50 space-y-2 border border-zinc-950/[0.06]">
+                    <div className="flex items-center justify-between gap-2 text-[11px] font-mono text-zinc-500">
+                      <span>
+                        Q{idx + 1} · {q.category}
+                        {q.section ? (isWarm ? ' · Unscored Warm-Up' : ' · Core Scored') : ''}
+                      </span>
+                      <span>{q.timeLimitSec}s limit</span>
+                    </div>
+                    {q.targetSkillOrResp && (
+                      <p className="text-[11px] font-medium text-zinc-700">
+                        Target: {q.targetSkillOrResp}
+                      </p>
+                    )}
+                    <p className="text-sm font-medium text-zinc-950">{q.question}</p>
+                    <p className="text-xs text-zinc-600">
+                      <span className="font-medium text-zinc-800">Rubric:</span> {q.rubric}
+                    </p>
+                    {q.pivotGuidance && (
+                      <p className="text-xs text-zinc-500">
+                        <span className="font-medium text-zinc-700">Gentle Pivot:</span> {q.pivotGuidance}
+                      </p>
+                    )}
                   </div>
-                  <p className="text-sm font-medium text-zinc-950">{q.question}</p>
-                  <p className="text-xs text-zinc-600">
-                    <span className="font-medium text-zinc-800">Rubric:</span> {q.rubric}
-                  </p>
-                </div>
-              ))}
+                );
+              })}
             </div>
           </aside>
         </div>
@@ -6320,6 +6561,11 @@ export const CompanyDashboard: React.FC<CompanyDashboardProps> = ({
                   <p className="font-mono text-xl font-bold text-zinc-950 tabular-nums mt-1">
                     {selectedInterviewReport.aiReport.technicalScore}%
                   </p>
+                  {selectedInterviewReport.aiReport.coreScoringMode === 'standardized_core_only' && (
+                    <p className="text-[10px] text-zinc-500 mt-0.5">
+                      {selectedInterviewReport.aiReport.scoredCoreCount || 6} standardized core topics
+                    </p>
+                  )}
                 </div>
                 <div className="bg-zinc-50 p-4">
                   <p className="text-[11px] text-zinc-500">Communication</p>
@@ -6354,31 +6600,115 @@ export const CompanyDashboard: React.FC<CompanyDashboardProps> = ({
               )}
 
               <div className="pt-4 border-t border-zinc-950/[0.08] space-y-4">
-                <p className="text-xs font-medium text-zinc-600">Question-by-Question Grading</p>
+                <p className="text-xs font-semibold text-zinc-950">
+                  {selectedInterviewReport.aiReport.coreScoringMode === 'standardized_core_only'
+                    ? `Standardized Technical Core (${selectedInterviewReport.aiReport.scoredCoreCount || selectedInterviewReport.aiReport.questionBreakdown.length} Scored Topics)`
+                    : 'Question-by-Question Grading'}
+                </p>
                 {selectedInterviewReport.aiReport.questionBreakdown.map((qb, i) => {
                   const qObj = selectedInterviewReport.questions.find((q) => q.id === qb.questionId);
-                  const aObj = selectedInterviewReport.answers.find((a) => a.questionId === qb.questionId);
+                  const bundledAnswers = selectedInterviewReport.answers.filter(
+                    (a) => a.parentQuestionId === qb.questionId || a.questionId === qb.questionId
+                  );
+                  const legacyAnswer =
+                    bundledAnswers.length === 0
+                      ? selectedInterviewReport.answers.find((a) => a.questionId === qb.questionId)
+                      : null;
+                  const displayAnswers =
+                    bundledAnswers.length > 0
+                      ? bundledAnswers
+                      : legacyAnswer
+                        ? [legacyAnswer]
+                        : [];
                   return (
-                    <div key={qb.questionId || i} className="pt-3 border-t border-zinc-950/[0.06] first:border-t-0 first:pt-0">
-                      <div className="flex items-center justify-between gap-4">
-                        <p className="text-[13px] font-medium text-zinc-950">
-                          Q{i + 1}{aObj?.isFollowUp ? ' (Follow-up)' : ''}. {aObj?.questionText || qObj?.question || qb.questionId}
-                        </p>
+                    <div key={qb.questionId || i} className="pt-3 border-t border-zinc-950/[0.06] first:border-t-0 first:pt-0 space-y-2">
+                      <div className="flex items-start justify-between gap-4">
+                        <div className="min-w-0">
+                          {(qb.targetSkillOrResp || qObj?.targetSkillOrResp) && (
+                            <p className="text-[11px] font-medium text-zinc-500">
+                              {qb.targetSkillOrResp || qObj?.targetSkillOrResp}
+                            </p>
+                          )}
+                          <p className="text-[13px] font-medium text-zinc-950">
+                            {selectedInterviewReport.aiReport?.coreScoringMode === 'standardized_core_only'
+                              ? `Core ${i + 1}. `
+                              : `Q${i + 1}${displayAnswers[0]?.isFollowUp ? ' (Follow-up)' : ''}. `}
+                            {qObj?.question || displayAnswers[0]?.questionText || qb.questionId}
+                          </p>
+                        </div>
                         <span className="font-mono text-xs font-semibold text-zinc-900 tabular-nums shrink-0">
                           {qb.score}/100
                         </span>
                       </div>
-                      {aObj?.answerText && (
-                        <p className="mt-1.5 text-xs text-zinc-600 bg-zinc-50 rounded-lg px-3 py-2">
-                          Answer: {aObj.answerText.slice(0, 260)}
-                          {aObj.answerText.length > 260 ? '...' : ''}
-                        </p>
-                      )}
-                      <p className="mt-1.5 text-xs text-zinc-600">{qb.feedback}</p>
+                      {displayAnswers.map((ans, aIdx) => (
+                        <div
+                          key={`${ans.questionId}-${aIdx}`}
+                          className="text-xs text-zinc-600 bg-zinc-50 border border-zinc-950/[0.06] rounded-lg px-3 py-2 space-y-1"
+                        >
+                          <div className="flex items-center justify-between gap-2 text-[11px] text-zinc-500">
+                            <span className="font-medium capitalize">
+                              {ans.turnType === 'pivot'
+                                ? 'Alternative Angle'
+                                : ans.turnType === 'clarification'
+                                  ? 'Clarification'
+                                  : ans.turnType === 'followup' || ans.isFollowUp
+                                    ? 'Follow-up'
+                                    : 'Main Answer'}
+                            </span>
+                            {ans.detectedIntent && (
+                              <span className="font-mono text-[10px]">
+                                {ans.detectedIntent.replace(/_/g, ' ')}
+                              </span>
+                            )}
+                          </div>
+                          {ans.turnType && ans.turnType !== 'main' && ans.questionText && (
+                            <p className="text-[11px] text-zinc-500 italic">Prompt: {ans.questionText}</p>
+                          )}
+                          <p className="text-zinc-700 whitespace-pre-wrap">
+                            {ans.answerText.slice(0, 360)}
+                            {ans.answerText.length > 360 ? '...' : ''}
+                          </p>
+                        </div>
+                      ))}
+                      <p className="text-xs text-zinc-600 leading-relaxed">{qb.feedback}</p>
                     </div>
                   );
                 })}
               </div>
+
+              {selectedInterviewReport.aiReport.warmUpContext && (
+                <div className="pt-4 border-t border-zinc-950/[0.08] space-y-3">
+                  <div>
+                    <p className="text-xs font-semibold text-zinc-950">
+                      Warm-Up &amp; Background Context ({selectedInterviewReport.aiReport.unscoredWarmUpCount || selectedInterviewReport.aiReport.warmUpContext.notes.length} Unscored — Excluded from Technical Score)
+                    </p>
+                    <p className="text-xs text-zinc-600 mt-1 leading-relaxed">
+                      {selectedInterviewReport.aiReport.warmUpContext.summary}
+                    </p>
+                  </div>
+                  {selectedInterviewReport.aiReport.warmUpContext.highlights.length > 0 && (
+                    <ul className="space-y-1 text-xs text-zinc-700 list-disc pl-5">
+                      {selectedInterviewReport.aiReport.warmUpContext.highlights.map((h, idx) => (
+                        <li key={idx}>{h}</li>
+                      ))}
+                    </ul>
+                  )}
+                  <div className="space-y-2.5">
+                    {selectedInterviewReport.aiReport.warmUpContext.notes.map((item, idx) => (
+                      <div
+                        key={item.questionId || idx}
+                        className="rounded-lg bg-zinc-50 border border-zinc-950/[0.06] px-3 py-2.5 space-y-1"
+                      >
+                        <p className="text-[11px] font-medium text-zinc-500">
+                          Warm-Up {idx + 1} · {item.category}
+                        </p>
+                        <p className="text-xs font-medium text-zinc-900">{item.question}</p>
+                        <p className="text-xs text-zinc-600 leading-relaxed">{item.note}</p>
+                      </div>
+                    ))}
+                  </div>
+                </div>
+              )}
             </div>
 
             {selectedInterviewReport.status === 'evaluated' && (

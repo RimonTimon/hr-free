@@ -14,9 +14,12 @@ from document_parser import parse_document
 from job_post_agent import build_fallback_job_post, build_job_prompt, finalize_job_post
 from cv_screening_agent import compute_baseline_match, merge_and_rank
 from mock_interview_agent import (
+    classify_candidate_intent,
     evaluate_security,
     fallback_evaluate_answers,
+    fallback_generate_core_questions,
     fallback_generate_questions,
+    fallback_generate_warmup_questions,
     generate_followup_question,
     synthesize_report,
 )
@@ -45,7 +48,10 @@ ACTIONS: dict[str, Callable[[dict[str, Any]], dict[str, Any]]] = {
     "evaluate_security": evaluate_security,
     "synthesize_report": synthesize_report,
     "generate_followup": generate_followup_question,
+    "classify_candidate_intent": classify_candidate_intent,
     "fallback_generate_questions": fallback_generate_questions,
+    "fallback_generate_core_questions": fallback_generate_core_questions,
+    "fallback_generate_warmup_questions": fallback_generate_warmup_questions,
     "fallback_evaluate_answers": fallback_evaluate_answers,
     "build_retention_plan": build_retention_plan,
     "email_health": email_health,

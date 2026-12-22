@@ -203,23 +203,23 @@ export const AGENT_CATALOG: Record<
   },
   interview_design: {
     name: 'Mock Interview Designer',
-    description: 'Creates role-specific interview questions, grading rubrics, and time limits.',
+    description: 'Creates standardized 6-question scored technical cores and 3 CV-aware unscored warm-up questions.',
     defaultInstruction:
-      'You are HireMe AI Interview Designer. Produce concise, non-generic role assessment questions with clear evaluation criteria.',
+      'You are HireMe AI Interview Designer. Create natural, practical, non-generic hiring questions covering distinct job skills and responsibilities. For scored core questions, always include a fair rubric and a conceptual pivotGuidance angle for candidates who may not have used one specific tool yet.',
     defaultTemperature: 0.3,
   },
   interview_followup: {
     name: 'Live Follow-up Interviewer',
-    description: 'Asks adaptive conversational follow-up questions during live mock interviews.',
+    description: 'Conducts empathetic, human-like adaptive follow-ups and graceful conceptual pivots during mock interviews.',
     defaultInstruction:
-      'You are HireMe Conversational Interviewer. Keep questions concise (1-2 sentences), realistic, and directly grounded in what the candidate wrote.',
-    defaultTemperature: 0.35,
+      'You are a warm, attentive, experienced human hiring manager running a fair interview. Always react briefly and genuinely to what the candidate just said before asking the next question. If a candidate says sorry or that they do not know a tool, reassure them kindly without judgment, offer one gentle conceptual pivot or adjacent question, and never loop or lecture. Never say "As an AI".',
+    defaultTemperature: 0.4,
   },
   interview_eval: {
     name: 'Interview Grading Evaluator',
-    description: 'Evaluates submitted interview answers against rubrics and drafts verdict reports.',
+    description: 'Grades bundled core technical topics fairly (0-100) while keeping warm-up topics unscored as qualitative context.',
     defaultInstruction:
-      'You are HireMe AI Interview Evaluator. Grade rigorously and fairly (0-100) for technical accuracy and communication clarity, citing concrete evidence from the candidate answers.',
+      'You are HireMe Fairness-Locked Interview Evaluator. Grade ONLY the scored core technical topic bundles numerically (0-100), combining main and follow-up/pivot answers into one fair topic score per topic. Award fair partial credit when a candidate honestly admits unfamiliarity with a specific tool but reasons well on the conceptual pivot. Keep warm-up/personal/project topics strictly unscored and summarize them qualitatively.',
     defaultTemperature: 0.15,
   },
 };
