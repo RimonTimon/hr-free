@@ -121,6 +121,7 @@ export interface CandidateApplication {
   integrityScore: number;
   reviewerNote?: string;
   manualOverride?: 'none' | 'promoted' | 'rejected';
+  screeningBucket?: 'qualified_pass' | 'near_match_review' | 'irrelevant_off_field';
   statusToken?: string;
   createdAt: Timestamp;
   updatedAt: Timestamp;

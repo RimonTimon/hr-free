@@ -1430,7 +1430,7 @@ class MultiProviderAIRouter {
         bodyPayload.response_format = { type: 'json_object' };
       }
       const controller = new AbortController();
-      const timer = setTimeout(() => controller.abort(), 35_000);
+      const timer = setTimeout(() => controller.abort(), 60_000);
       return fetch(endpoint, {
         method: 'POST',
         headers: {
@@ -1465,8 +1465,12 @@ class MultiProviderAIRouter {
     }
 
     const json = (await resp.json()) as {
-      choices?: Array<{ message?: { content?: string } }>;
+      choices?: Array<{ message?: { content?: string }; finish_reason?: string }>;
     };
+    const finishReason = json.choices?.[0]?.finish_reason || '';
+    if (wantsJson && finishReason === 'length') {
+      throw new Error(`Truncated JSON response (finish_reason=length) from ${provider} (${model}).`);
+    }
     let text = stripThinkAndFences(json.choices?.[0]?.message?.content || '');
 
     if (wantsJson && text.trim()) {
@@ -1576,7 +1580,8 @@ class MultiProviderAIRouter {
 
     const attempted = new Set<string>();
     let lastError: unknown = null;
-    const maxAttempts = Math.min(Math.max(poolSlots.length, 1), 12);
+    let singleSlotRetried = false;
+    const maxAttempts = Math.min(Math.max(poolSlots.length, 1), 12) + (poolSlots.length === 1 ? 1 : 0);
 
     for (let attempt = 0; attempt < maxAttempts; attempt++) {
       const slot = this.pickSlot(preferredProvider, attempted, strictProvider);
@@ -1648,6 +1653,13 @@ class MultiProviderAIRouter {
           low.includes('decommissioned')
         ) {
           slot.cooldownUntil = Date.now() + 300_000;
+          continue;
+        }
+        // If this is the only slot in the pool and error is transient (timeout/truncation/network), retry once with brief backoff
+        if (poolSlots.length === 1 && !singleSlotRetried && /abort|timeout|truncated|fetch|network|econnreset/i.test(msg)) {
+          singleSlotRetried = true;
+          attempted.delete(slot.slotId);
+          await new Promise((resolve) => setTimeout(resolve, 900));
           continue;
         }
         // In unified multi-key mode, try remaining keys before failing

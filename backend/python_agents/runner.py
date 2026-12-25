@@ -60,12 +60,41 @@ ACTIONS: dict[str, Callable[[dict[str, Any]], dict[str, Any]]] = {
 }
 
 
+def _run_worker_loop() -> None:
+    """Persistent NDJSON worker mode: processes requests line-by-line with zero startup overhead."""
+    for raw_line in sys.stdin:
+        line = raw_line.strip()
+        if not line:
+            continue
+        req_id = ""
+        try:
+            req = json.loads(line)
+            req_id = str(req.get("id", ""))
+            action = str(req.get("action", "")).strip()
+            payload = req.get("payload")
+            if not isinstance(payload, dict):
+                payload = {}
+            handler = ACTIONS.get(action)
+            if handler is None:
+                resp: dict[str, Any] = {"id": req_id, "ok": False, "error": f"Unknown agent action: {action}"}
+            else:
+                resp = {"id": req_id, "ok": True, "result": handler(payload)}
+        except Exception as exc:
+            resp = {"id": req_id, "ok": False, "error": str(exc)[:400]}
+        sys.stdout.write(json.dumps(resp, ensure_ascii=False) + "\n")
+        sys.stdout.flush()
+
+
 def main() -> None:
     if len(sys.argv) < 2:
         sys.stdout.write(json.dumps({"error": "Missing action argument"}))
         sys.exit(1)
 
     action = sys.argv[1].strip()
+    if action == "--worker":
+        _run_worker_loop()
+        return
+
     handler = ACTIONS.get(action)
     if handler is None:
         sys.stdout.write(json.dumps({"error": f"Unknown agent action: {action}"}))

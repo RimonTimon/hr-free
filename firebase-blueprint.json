@@ -119,6 +119,7 @@
         "integrityScore": { "type": "number" },
         "reviewerNote": { "type": "string", "maxLength": 600 },
         "manualOverride": { "type": "string", "enum": ["none", "promoted", "rejected"] },
+        "screeningBucket": { "type": "string", "enum": ["qualified_pass", "near_match_review", "irrelevant_off_field"] },
         "statusToken": { "type": "string", "maxLength": 64 },
         "createdAt": { "type": "string", "format": "date-time" },
         "updatedAt": { "type": "string", "format": "date-time" }

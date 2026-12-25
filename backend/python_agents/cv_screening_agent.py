@@ -49,8 +49,29 @@ _SKILL_ALIASES: dict[str, tuple[str, ...]] = {
     "next.js": ("next.js", "nextjs", "next"),
     "node.js": ("node.js", "nodejs", "node"),
     "python": ("python", "py", "python3"),
-    "postgresql": ("postgresql", "postgres", "psql"),
-    "mongodb": ("mongodb", "mongo"),
+    "fastapi": ("fastapi", "fast api", "fast-api"),
+    "django": ("django", "django rest framework", "drf"),
+    "flask": ("flask",),
+    "redis": ("redis", "redis cache", "in-memory cache"),
+    "celery": ("celery", "celery worker", "celery beat"),
+    "rabbitmq": ("rabbitmq", "rabbit mq", "amqp"),
+    "express": ("express", "express.js", "expressjs"),
+    "spring boot": ("spring boot", "springboot", "spring framework"),
+    "laravel": ("laravel", "php laravel"),
+    "flutter": ("flutter", "dart flutter"),
+    "postgresql": ("postgresql", "postgres", "psql", "pg"),
+    "mysql": ("mysql", "mariadb"),
+    "mongodb": ("mongodb", "mongo", "mongoose"),
+    "linux": ("linux", "ubuntu", "debian", "centos", "bash scripting"),
+    "nginx": ("nginx", "reverse proxy"),
+    "git": ("git", "github", "gitlab", "bitbucket", "version control"),
+    "pytest": ("pytest", "python testing", "unit testing"),
+    "sqlalchemy": ("sqlalchemy", "sql alchemy"),
+    "pandas": ("pandas",),
+    "numpy": ("numpy",),
+    "power bi": ("power bi", "powerbi"),
+    "tableau": ("tableau",),
+    "microservices": ("microservices", "micro-services", "microservice architecture"),
     "kubernetes": ("kubernetes", "k8s"),
     "docker": ("docker", "dockerfile", "containers", "containerized", "containerization"),
     "aws": ("aws", "amazon web services"),
@@ -89,14 +110,16 @@ _INTENT_CLUSTERS: dict[str, tuple[str, ...]] = {
         "schema optimization", "migrations", "slow queries", "n+1", "postgresql", "mysql", "ডাটাবেজ",
     ),
     "api_backend": (
-        "backend services", "backend architecture", "rest api", "restful", "api development",
-        "http endpoints", "microservices", "server routes", "express", "fastapi", "django",
-        "distributed systems", "backend integration", "এপিআই",
+        "backend services", "backend architecture", "backend apis", "backend api", "backend",
+        "rest api", "restful", "api development", "apis", "api", "http endpoints", "microservices",
+        "server routes", "express", "fastapi", "fast api", "django", "flask", "celery", "redis",
+        "rabbitmq", "background tasks", "background jobs", "worker queues", "async jobs", "task queue",
+        "caching", "distributed systems", "backend integration", "reliably", "reliable", "এপিআই",
     ),
     "cloud_devops": (
         "deployments", "deployment", "shipped", "production release", "ci/cd", "docker",
         "containerized", "containers", "kubernetes", "cloud run", "aws", "gcp", "pipeline",
-        "infrastructure", "observability", "monitoring", "devops",
+        "infrastructure", "observability", "monitoring", "devops", "nginx", "linux", "uptime",
     ),
     "frontend_ui": (
         "frontend", "user interface", "ui components", "responsive design", "state management",
@@ -105,6 +128,7 @@ _INTENT_CLUSTERS: dict[str, tuple[str, ...]] = {
     "testing_quality": (
         "automated testing", "unit tests", "integration tests", "end-to-end", "quality assurance",
         "qa", "test coverage", "playwright", "cypress", "jest", "pytest", "debugging", "reliability",
+        "reliable", "fault tolerant", "error handling", "high availability", "production stability",
     ),
     "team_collaboration": (
         "collaborate", "collaboration", "cross-functional", "stakeholders", "product teams",
@@ -396,21 +420,23 @@ def _term_present_indexed(
     for variant in variants:
         if variant in skills_lower or variant in bigrams or variant in tokens:
             return True
-        if len(variant) <= 3 and variant.isascii():
-            pattern = r"(?<![a-z0-9])" + re.escape(variant) + r"(?![a-z0-9])"
+        if variant.isascii():
+            # Always enforce ASCII boundaries so e.g. 'java' != 'javascript', 'rest' != 'interest', 'excel' != 'excellent'
+            pattern = r"(?<![a-z0-9+#])" + re.escape(variant) + r"(?![a-z0-9+#])"
             if re.search(pattern, combined_lower):
                 return True
+            if " " in variant:
+                words = _tokenize_ordered(variant)
+                if len(words) >= 2:
+                    word_stems = [_stem_token(w) for w in words]
+                    if all((w in tokens or s in stems) for w, s in zip(words, word_stems)):
+                        return True
+            elif len(variant) >= 6 and variant.isalpha():
+                if _stem_token(variant) in stems:
+                    return True
         else:
             if variant in combined_lower:
                 return True
-            words = _tokenize_ordered(variant)
-            if len(words) >= 2:
-                word_stems = [_stem_token(w) for w in words]
-                if all((w in tokens or s in stems) for w, s in zip(words, word_stems)):
-                    return True
-            elif len(words) == 1:
-                if _stem_token(words[0]) in stems:
-                    return True
     return False
 
 
@@ -469,6 +495,95 @@ def _dedupe_skills(raw_skills: list[Any], limit_count: int = 20) -> list[str]:
     return clean_list
 
 
+def _build_focused_blind_excerpt(
+    blind_summary: str,
+    blind_cv: str,
+    full_name: str = "",
+    max_chars: int = 1000,
+) -> str:
+    """Prioritize high-signal lines (skills, experience, projects, education) over raw top-of-page truncation."""
+    signal_re = re.compile(
+        r"(skill|tech|stack|experience|worked|built|led|managed|developed|designed|deployed|"
+        r"project|engineer|developer|analyst|manager|accountant|marketing|sales|degree|"
+        r"b\.?sc|m\.?sc|bachelor|master|university|certification|python|react|node|sql|"
+        r"aws|docker|redis|api|kpi|revenue|campaign|achievement|result|improved|reduced|"
+        r"\d+\s*(?:years?|yrs?|%|x\b))",
+        re.IGNORECASE,
+    )
+    parts: list[str] = []
+    seen_norm: set[str] = set()
+    used_len = 0
+
+    def _add(text: str) -> bool:
+        nonlocal used_len
+        cleaned = re.sub(r"\s+", " ", text or "").strip()
+        if not cleaned or len(cleaned) < 4:
+            return False
+        key = cleaned.lower()[:80]
+        if key in seen_norm:
+            return False
+        seen_norm.add(key)
+        remaining = max_chars - used_len - (3 if parts else 0)
+        if remaining <= 20:
+            return False
+        snippet = cleaned[:remaining]
+        parts.append(snippet)
+        used_len += len(snippet) + (3 if len(parts) > 1 else 0)
+        return used_len < max_chars
+
+    if blind_summary:
+        _add(blind_summary)
+
+    lines = [ln.strip() for ln in re.split(r"[\r\n]+", blind_cv or "") if ln.strip()]
+    high_signal: list[str] = []
+    fallback_lines: list[str] = []
+    for ln in lines:
+        if signal_re.search(ln):
+            high_signal.append(ln)
+        else:
+            fallback_lines.append(ln)
+
+    for ln in high_signal:
+        if not _add(ln):
+            break
+    if used_len < int(max_chars * 0.7):
+        for ln in fallback_lines:
+            if not _add(ln):
+                break
+
+    if not parts:
+        return _sanitize_blind_text(f"{blind_summary} {blind_cv}".strip(), full_name=full_name, max_chars=max_chars)
+    return _sanitize_blind_text(" | ".join(parts), full_name=full_name, max_chars=max_chars)
+
+
+def _classify_screening_bucket(
+    passed_stage1: bool,
+    borderline_intent: bool,
+    skill_ratio: float,
+    resp_intent_ratio: float,
+    echo_factor: float,
+    combined_add_ratio: float,
+    matched_concepts_count: int,
+    has_required_skills: bool,
+) -> str:
+    if passed_stage1:
+        return "qualified_pass"
+    if echo_factor <= 0.30:
+        return "irrelevant_off_field"
+    if borderline_intent:
+        return "near_match_review"
+    if has_required_skills:
+        # Clearly wrong field/department when both skill overlap and responsibility intent are very low
+        if skill_ratio < 0.34 and resp_intent_ratio < 0.25 and matched_concepts_count == 0:
+            return "irrelevant_off_field"
+        if skill_ratio >= 0.40 or (skill_ratio >= 0.25 and (matched_concepts_count >= 1 or combined_add_ratio >= 0.35)):
+            return "near_match_review"
+        return "irrelevant_off_field"
+    if resp_intent_ratio >= 0.20 or matched_concepts_count >= 1:
+        return "near_match_review"
+    return "irrelevant_off_field"
+
+
 def compute_baseline_match(payload: dict[str, Any]) -> dict[str, Any]:
     started_ns = time.perf_counter_ns()
     job = payload.get("job", {}) or {}
@@ -513,12 +628,10 @@ def compute_baseline_match(payload: dict[str, Any]) -> dict[str, Any]:
         cand_skills_lower = {s.lower() for s in cand_skills}
 
         blind_edu = _normalize_education_blind(str(cand.get("education", "") or ""))
-        blind_summary = _sanitize_blind_text(str(cand.get("summary", "") or ""), full_name=full_name, max_chars=280)
+        blind_summary = _sanitize_blind_text(str(cand.get("summary", "") or ""), full_name=full_name, max_chars=300)
         raw_cv = str(cand.get("cvText", "") or cand.get("summary", ""))
-        blind_cv = _sanitize_blind_text(raw_cv, full_name=full_name, max_chars=2600)
-        blind_excerpt_ai = _sanitize_blind_text(
-            f"{blind_summary} {blind_cv}".strip(), full_name=full_name, max_chars=750
-        )
+        blind_cv = _sanitize_blind_text(raw_cv, full_name=full_name, max_chars=6000)
+        blind_excerpt_ai = _build_focused_blind_excerpt(blind_summary, blind_cv, full_name=full_name, max_chars=1400)
 
         combined_lower = f"{' '.join(cand_skills)} {blind_edu} {blind_cv}".lower()
         cand_idx = _build_candidate_index(combined_lower, cand_skills_lower, job_clusters)
@@ -558,9 +671,14 @@ def compute_baseline_match(payload: dict[str, Any]) -> dict[str, Any]:
             term for term in derived_role_terms
             if _term_present_indexed(term, cand_idx, job_skill_aliases)
         ]
+        req_alias_set = {r.lower() for r in required_skills}
+        for r in required_skills:
+            r_low = r.lower()
+            req_alias_set.update(_SKILL_ALIASES.get(r_low, ()))
+            req_alias_set.update(job_skill_aliases.get(r_low, ()))
         bonus_skills = [
             s for s in cand_skills
-            if s.lower() not in {r.lower() for r in required_skills}
+            if s.lower() not in req_alias_set
         ]
         additional_matched_all = _dedupe_skills(matched_explicit_extra + derived_matched, limit_count=12)
         derived_ratio = (
@@ -651,11 +769,23 @@ def compute_baseline_match(payload: dict[str, Any]) -> dict[str, Any]:
             + (len(matched_concepts) * 3.0)
         )
 
+        screening_bucket = _classify_screening_bucket(
+            passed_stage1=passed_stage1,
+            borderline_intent=borderline_intent,
+            skill_ratio=skill_ratio,
+            resp_intent_ratio=resp_intent_ratio,
+            echo_factor=echo_factor,
+            combined_add_ratio=combined_add_ratio,
+            matched_concepts_count=len(matched_concepts),
+            has_required_skills=bool(required_skills),
+        )
+
         row = {
             "candidateId": cand_id,
             "baselineScore": baseline_score,
             "passedStage1": passed_stage1,
             "borderlineIntent": borderline_intent,
+            "screeningBucket": screening_bucket,
             "failedPillars": failed_pillars,
             "matchedSkills": matched_skills[:12],
             "missingSkills": (missing_skills + missing_explicit_extra)[:12],
@@ -718,6 +848,11 @@ def compute_baseline_match(payload: dict[str, Any]) -> dict[str, Any]:
         "blindFinalists": blind_finalists,
         "stage1PassedCount": sum(1 for r in sorted_baselines if r["passedStage1"]),
         "borderlineRescuedCount": sum(1 for r in eligible_rows[:ai_top_limit] if r["borderlineIntent"]),
+        "bucketCounts": {
+            "qualified_pass": sum(1 for r in sorted_baselines if r.get("screeningBucket") == "qualified_pass"),
+            "near_match_review": sum(1 for r in sorted_baselines if r.get("screeningBucket") == "near_match_review"),
+            "irrelevant_off_field": sum(1 for r in sorted_baselines if r.get("screeningBucket") == "irrelevant_off_field"),
+        },
         "totalCandidates": len(sorted_baselines),
         "aiTopLimit": ai_top_limit,
         "strictPassGate": strict_pass_gate,
@@ -788,6 +923,12 @@ def merge_and_rank(payload: dict[str, Any]) -> dict[str, Any]:
         )
         reasoning = f"{prefix}{str(item.get('reasoning', '')).strip()}"
 
+        merged_bucket = (
+            "qualified_pass"
+            if (passed_stage1 or (borderline_intent and recommended))
+            else str(base.get("screeningBucket") or ("near_match_review" if borderline_intent else "irrelevant_off_field"))
+        )
+
         merged.append({
             "candidateId": cid,
             "aiScore": final_score,
@@ -800,6 +941,7 @@ def merge_and_rank(payload: dict[str, Any]) -> dict[str, Any]:
             "recommendedShortlist": recommended,
             "aiEvaluated": True,
             "passedStage1": passed_stage1 or (borderline_intent and recommended),
+            "screeningBucket": merged_bucket,
         })
 
     for cid, base in baselines.items():
@@ -843,6 +985,9 @@ def merge_and_rank(payload: dict[str, Any]) -> dict[str, Any]:
                 "recommendedShortlist": recommended,
                 "aiEvaluated": False,
                 "passedStage1": passed_stage1,
+                "screeningBucket": str(
+                    base.get("screeningBucket") or ("qualified_pass" if passed_stage1 else "irrelevant_off_field")
+                ),
             })
 
     merged.sort(

@@ -90,6 +90,10 @@ export interface FinalInterviewTemplateParams {
   interviewDate: string;
   interviewTime: string;
   meetingLink?: string;
+  interviewMode?: 'online' | 'on_location';
+  officeAddress?: string;
+  mapsLink?: string;
+  arrivalInstructions?: string;
   customMessage?: string;
   hadMockInterview?: boolean;
   emailSignature?: string;
@@ -103,7 +107,11 @@ export function renderFinalInterviewTemplate(
   const role = cleanSingleLine(params.jobTitle || 'Open Position', 120) || 'Open Position';
   const date = cleanSingleLine(params.interviewDate || 'To be confirmed', 60) || 'To be confirmed';
   const time = cleanSingleLine(params.interviewTime || 'To be confirmed', 60) || 'To be confirmed';
+  const isOnLocation = params.interviewMode === 'on_location';
   const linkOrVenue = cleanSingleLine(params.meetingLink || '', 300);
+  const officeAddress = cleanSingleLine(params.officeAddress || '', 300);
+  const mapsLink = cleanSingleLine(params.mapsLink || '', 300);
+  const arrivalInstructions = cleanMultiline(params.arrivalInstructions || '', 500);
   const note = cleanMultiline(params.customMessage || '', 1200);
   const signature = cleanMultiline(params.emailSignature || '', 300);
   const hadMockInterview = params.hadMockInterview !== false;
@@ -113,28 +121,40 @@ export function renderFinalInterviewTemplate(
     ? `Thank you for your time and strong performance during the mock interview stage for the ${role} position at ${company}.`
     : `Thank you for your application and strong qualifications for the ${role} position at ${company}.`;
 
+  const displayVenueText = isOnLocation
+    ? officeAddress || linkOrVenue || 'Will be shared shortly'
+    : linkOrVenue || 'Will be shared shortly';
+
   const textLines: string[] = [
     `Dear ${fullName},`,
     '',
     introText,
     '',
-    'We are pleased to inform you that you have been selected for the Final Interview.',
+    `We are pleased to inform you that you have been selected for the ${isOnLocation ? 'Final On-Location Interview' : 'Final Interview'}.`,
     '',
     'FINAL INTERVIEW DETAILS',
     '--------------------------------------------------',
     `• Position: ${role}`,
     `• Company: ${company}`,
+    `• Format: ${isOnLocation ? 'In-Person (On-Location)' : 'Online / Scheduled'}`,
     `• Date: ${date}`,
     `• Time: ${time}`,
-    `• Location / Meeting Link: ${linkOrVenue || 'Will be shared shortly'}`,
+    `• ${isOnLocation ? 'Office Address' : 'Location / Meeting Link'}: ${displayVenueText}`,
+    ...(isOnLocation && mapsLink ? [`• Directions / Map: ${mapsLink}`] : []),
     '--------------------------------------------------',
     '',
     'BEFORE YOUR INTERVIEW',
     '• Please reply to this email to confirm your attendance.',
     '• Join or arrive at least 10 minutes before the scheduled time.',
-    '• For online interviews, please ensure a stable internet connection and a quiet setting.',
+    isOnLocation
+      ? '• Please bring a valid photo ID and a printed or digital copy of your CV.'
+      : '• For online interviews, please ensure a stable internet connection and a quiet setting.',
     '• Kindly let us know in advance if you need to request a reschedule.',
   ];
+
+  if (isOnLocation && arrivalInstructions) {
+    textLines.push('', 'ARRIVAL & RECEPTION INSTRUCTIONS', arrivalInstructions);
+  }
 
   if (note) {
     textLines.push('', 'ADDITIONAL NOTE FROM THE HIRING TEAM', note);
@@ -145,11 +165,23 @@ export function renderFinalInterviewTemplate(
     textLines.push('', signature);
   }
 
-  const linkHtml = linkOrVenue
-    ? isSafeHttpUrl(linkOrVenue)
-      ? `<a href="${escapeHtml(linkOrVenue)}" style="color:#111827;font-weight:600;text-decoration:underline;">${escapeHtml(linkOrVenue)}</a>`
-      : escapeHtml(linkOrVenue)
+  const linkHtml = displayVenueText
+    ? !isOnLocation && isSafeHttpUrl(displayVenueText)
+      ? `<a href="${escapeHtml(displayVenueText)}" style="color:#111827;font-weight:600;text-decoration:underline;">${escapeHtml(displayVenueText)}</a>`
+      : escapeHtml(displayVenueText)
     : 'Will be shared shortly';
+
+  const mapRowHtml =
+    isOnLocation && mapsLink
+      ? isSafeHttpUrl(mapsLink)
+        ? `<tr><td style="color:#525252;"><strong>Map Link</strong></td><td><a href="${escapeHtml(mapsLink)}" style="color:#111827;font-weight:600;text-decoration:underline;">Open Google Maps</a></td></tr>`
+        : `<tr><td style="color:#525252;"><strong>Map / Landmark</strong></td><td>${escapeHtml(mapsLink)}</td></tr>`
+      : '';
+
+  const arrivalHtml =
+    isOnLocation && arrivalInstructions
+      ? `<div style="margin:18px 0;padding:12px 14px;background-color:#fafafa;border:1px solid #e5e5e5;border-radius:6px;"><div style="font-size:12px;font-weight:700;text-transform:uppercase;color:#404040;margin-bottom:4px;">Arrival &amp; Reception Instructions</div><div style="white-space:pre-wrap;">${escapeHtml(arrivalInstructions)}</div></div>`
+      : '';
 
   const noteHtml = note
     ? `<div style="margin:18px 0;padding:12px 14px;background-color:#f9fafb;border-left:3px solid #111827;border-radius:4px;"><div style="font-size:12px;font-weight:700;text-transform:uppercase;color:#404040;margin-bottom:4px;">Additional Note</div><div style="white-space:pre-wrap;">${escapeHtml(note)}</div></div>`
@@ -166,17 +198,20 @@ export function renderFinalInterviewTemplate(
   const htmlInner = `
     <p style="margin:0 0 14px;">Dear <strong>${escapeHtml(fullName)}</strong>,</p>
     <p style="margin:0 0 14px;">${introHtml}</p>
-    <p style="margin:0 0 18px;">We are pleased to inform you that you have been selected for the <strong>Final Interview</strong>.</p>
+    <p style="margin:0 0 18px;">We are pleased to inform you that you have been selected for the <strong>${isOnLocation ? 'Final On-Location Interview' : 'Final Interview'}</strong>.</p>
     <div style="margin:18px 0;padding:16px 18px;background-color:#fafafa;border:1px solid #e5e5e5;border-radius:8px;">
       <div style="font-size:12px;font-weight:700;letter-spacing:0.05em;text-transform:uppercase;color:#525252;margin-bottom:10px;">Final Interview Details</div>
       <table role="presentation" width="100%" cellspacing="0" cellpadding="4" style="font-size:14px;">
         <tr><td style="color:#525252;width:155px;"><strong>Position</strong></td><td>${escapeHtml(role)}</td></tr>
         <tr><td style="color:#525252;"><strong>Company</strong></td><td>${escapeHtml(company)}</td></tr>
+        <tr><td style="color:#525252;"><strong>Format</strong></td><td>${isOnLocation ? 'In-Person (On-Location)' : 'Online / Scheduled'}</td></tr>
         <tr><td style="color:#525252;"><strong>Date</strong></td><td>${escapeHtml(date)}</td></tr>
         <tr><td style="color:#525252;"><strong>Time</strong></td><td>${escapeHtml(time)}</td></tr>
-        <tr><td style="color:#525252;"><strong>Location / Link</strong></td><td>${linkHtml}</td></tr>
+        <tr><td style="color:#525252;"><strong>${isOnLocation ? 'Office Address' : 'Location / Link'}</strong></td><td>${linkHtml}</td></tr>
+        ${mapRowHtml}
       </table>
     </div>
+    ${arrivalHtml}
     <div style="margin:18px 0;">
       <div style="font-size:12px;font-weight:700;letter-spacing:0.05em;text-transform:uppercase;color:#525252;margin-bottom:8px;">Before Your Interview</div>
       <ul style="margin:0;padding-left:18px;color:#374151;">

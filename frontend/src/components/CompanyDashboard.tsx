@@ -308,6 +308,10 @@ export const CompanyDashboard: React.FC<CompanyDashboardProps> = ({
 
   // Candidate filtering, independent AI screening controls, multi-select & inspector drawer
   const [searchQuery, setSearchQuery] = useState('');
+  const [screeningBucketFilter, setScreeningBucketFilter] = useState<
+    'all' | 'qualified_pass' | 'near_match_review' | 'irrelevant_off_field'
+  >('all');
+  const [confirmRejectIrrelevant, setConfirmRejectIrrelevant] = useState(false);
   const [aiTopLimit, setAiTopLimit] = useState<number>(5);
   const [screenAllCvs, setScreenAllCvs] = useState<boolean>(false);
   const [shortlistThreshold, setShortlistThreshold] = useState<number>(70);
@@ -315,15 +319,22 @@ export const CompanyDashboard: React.FC<CompanyDashboardProps> = ({
   const [extraFilterSkills, setExtraFilterSkills] = useState('');
   const [selectedAppIds, setSelectedAppIds] = useState<string[]>([]);
   const [bulkAppActionBusy, setBulkAppActionBusy] = useState(false);
+  const [batchProgressText, setBatchProgressText] = useState('');
   const [lastScreeningMeta, setLastScreeningMeta] = useState<{
     totalCandidates: number;
     stage1PassedCount: number;
     borderlineRescuedCount: number;
+    bucketCounts?: {
+      qualified_pass: number;
+      near_match_review: number;
+      irrelevant_off_field: number;
+    };
     aiEvaluatedCount: number;
     preFilteredSkippedCount: number;
     tokensSavedPct: number;
     indexTimeMs: number;
     strictPassGate: boolean;
+    failedChunksCount?: number;
   } | null>(null);
   const [screeningLoading, setScreeningLoading] = useState(false);
   const [inspectedApp, setInspectedApp] = useState<CandidateApplication | null>(null);
@@ -342,6 +353,7 @@ export const CompanyDashboard: React.FC<CompanyDashboardProps> = ({
   const [bulkResendingMockEmails, setBulkResendingMockEmails] = useState(false);
   const [evaluatingInterviewId, setEvaluatingInterviewId] = useState<string>('');
   const [bulkEvaluatingMocks, setBulkEvaluatingMocks] = useState(false);
+  const [failedEvaluationIds, setFailedEvaluationIds] = useState<string[]>([]);
   const [selectedInterviewReport, setSelectedInterviewReport] = useState<MockInterviewSession | null>(null);
   const [previewInterviewQuestions, setPreviewInterviewQuestions] = useState<MockInterviewSession | null>(null);
   const [blueprintBusy, setBlueprintBusy] = useState(false);
@@ -357,7 +369,11 @@ export const CompanyDashboard: React.FC<CompanyDashboardProps> = ({
     new Date(Date.now() + 86_400_000).toISOString().slice(0, 10)
   );
   const [interviewTime, setInterviewTime] = useState('11:00 AM');
+  const [finalInterviewMode, setFinalInterviewMode] = useState<'online' | 'on_location'>('online');
   const [meetingLink, setMeetingLink] = useState('');
+  const [officeAddress, setOfficeAddress] = useState('');
+  const [mapsLink, setMapsLink] = useState('');
+  const [arrivalInstructions, setArrivalInstructions] = useState('');
   const [customMessage, setCustomMessage] = useState('');
   const [dispatchingEmails, setDispatchingEmails] = useState(false);
   const [lastDispatchResults, setLastDispatchResults] = useState<EmailDispatchItemResult[]>([]);
@@ -757,11 +773,49 @@ export const CompanyDashboard: React.FC<CompanyDashboardProps> = ({
     [applications]
   );
 
+  const screeningBucketCounts = useMemo(() => {
+    let qualified = 0;
+    let nearMatch = 0;
+    let irrelevant = 0;
+    for (const app of cvRankStageApps) {
+      if (app.screeningBucket === 'qualified_pass') qualified += 1;
+      else if (app.screeningBucket === 'near_match_review') nearMatch += 1;
+      else if (app.screeningBucket === 'irrelevant_off_field') irrelevant += 1;
+    }
+    return { qualified, nearMatch, irrelevant };
+  }, [cvRankStageApps]);
+
   const filteredApplications = useMemo(() => {
     const q = searchQuery.trim().toLowerCase();
-    if (!q) return cvRankStageApps;
-    return cvRankStageApps.filter((app) => (appSearchIndex.get(app.id) || '').includes(q));
-  }, [cvRankStageApps, searchQuery, appSearchIndex]);
+    return cvRankStageApps.filter((app) => {
+      if (screeningBucketFilter !== 'all' && app.screeningBucket !== screeningBucketFilter) {
+        return false;
+      }
+      if (q && !(appSearchIndex.get(app.id) || '').includes(q)) {
+        return false;
+      }
+      return true;
+    });
+  }, [cvRankStageApps, searchQuery, screeningBucketFilter, appSearchIndex]);
+
+  // Warn before accidentally closing/refreshing the tab during long bulk operations
+  const isAnyBatchBusy =
+    screeningLoading ||
+    bulkCreatingMocks ||
+    bulkEvaluatingMocks ||
+    dispatchingEmails ||
+    feedbackDispatching ||
+    bulkAppActionBusy ||
+    bulkResendingMockEmails;
+  useEffect(() => {
+    if (!isAnyBatchBusy) return;
+    const onBeforeUnload = (e: BeforeUnloadEvent) => {
+      e.preventDefault();
+      e.returnValue = '';
+    };
+    window.addEventListener('beforeunload', onBeforeUnload);
+    return () => window.removeEventListener('beforeunload', onBeforeUnload);
+  }, [isAnyBatchBusy]);
 
   // Keep row checkboxes synchronized whenever candidates advance out of CV Rank
   useEffect(() => {
@@ -1664,30 +1718,45 @@ export const CompanyDashboard: React.FC<CompanyDashboardProps> = ({
     setBusyJobId(job.id);
     setBannerMsg(null);
     try {
-      const batch = writeBatch(db);
-      batch.update(doc(db, 'jobs', job.id), {
-        status: 'final_interview',
-        updatedAt: serverTimestamp(),
-      });
-      // Automatically promote evaluated mock-stage candidates into the active Top-N Mail queue
+      // Automatically promote evaluated mock-stage candidates into the active Top-N Mail queue in <=400-op batches
       const evaluatedIds = new Set<string>();
       for (const s of evaluatedMockSessions) {
         if (s.jobId === job.id) {
           evaluatedIds.add(s.applicationId);
         }
       }
-      for (const appId of evaluatedIds) {
-        batch.update(doc(db, 'jobs', job.id, 'applications', appId), {
+      const evaluatedList = Array.from(evaluatedIds);
+      const firstBatch = writeBatch(db);
+      firstBatch.update(doc(db, 'jobs', job.id), {
+        status: 'final_interview',
+        updatedAt: serverTimestamp(),
+      });
+      for (const appId of evaluatedList.slice(0, 399)) {
+        firstBatch.update(doc(db, 'jobs', job.id, 'applications', appId), {
           status: 'final_review',
           updatedAt: serverTimestamp(),
         });
       }
-      await batch.commit();
+      await firstBatch.commit();
+      for (let i = 399; i < evaluatedList.length; i += 400) {
+        const chunk = evaluatedList.slice(i, i + 400);
+        const batch = writeBatch(db);
+        for (const appId of chunk) {
+          batch.update(doc(db, 'jobs', job.id, 'applications', appId), {
+            status: 'final_review',
+            updatedAt: serverTimestamp(),
+          });
+        }
+        await batch.commit();
+      }
       await syncStatusTokensForTokens(
-        Array.from(evaluatedIds).map((id) => applicationById.get(id)?.statusToken),
+        evaluatedList.map((id) => applicationById.get(id)?.statusToken),
         'Final Stage'
       );
-      await Promise.all([loadWorkspaceData(), loadApplicationsForJob(job.id, true)]);
+      await Promise.all([
+        loadWorkspaceData(),
+        job.id !== selectedJobId ? loadApplicationsForJob(job.id, true) : Promise.resolve(),
+      ]);
       setActiveTab('mailer');
       showBanner(
         evaluatedIds.size > 0
@@ -1829,29 +1898,40 @@ export const CompanyDashboard: React.FC<CompanyDashboardProps> = ({
         const nextMatched = item.matchedSkills.slice(0, 15);
         const nextMissing = item.missingSkills.slice(0, 15);
         const nextReason = item.aiReasoning.slice(0, 800);
+        const nextBucket =
+          item.screeningBucket === 'qualified_pass' ||
+          item.screeningBucket === 'near_match_review' ||
+          item.screeningBucket === 'irrelevant_off_field'
+            ? item.screeningBucket
+            : undefined;
         if (
           existingApp.aiScore === item.aiScore &&
           existingApp.skillMatchScore === item.skillMatchScore &&
           existingApp.responsibilityMatchScore === item.responsibilityMatchScore &&
           existingApp.aiRank === item.aiRank &&
           existingApp.status === nextStatus &&
-          existingApp.aiReasoning === nextReason
+          existingApp.aiReasoning === nextReason &&
+          existingApp.screeningBucket === nextBucket
         ) {
           continue;
         }
+        const patchData: Record<string, unknown> = {
+          aiScore: item.aiScore,
+          skillMatchScore: item.skillMatchScore,
+          responsibilityMatchScore: item.responsibilityMatchScore,
+          aiRank: item.aiRank,
+          matchedSkills: nextMatched,
+          missingSkills: nextMissing,
+          aiReasoning: nextReason,
+          status: nextStatus,
+          updatedAt: serverTimestamp(),
+        };
+        if (nextBucket) {
+          patchData.screeningBucket = nextBucket;
+        }
         dirtyUpdates.push({
           id: item.candidateId,
-          data: {
-            aiScore: item.aiScore,
-            skillMatchScore: item.skillMatchScore,
-            responsibilityMatchScore: item.responsibilityMatchScore,
-            aiRank: item.aiRank,
-            matchedSkills: nextMatched,
-            missingSkills: nextMissing,
-            aiReasoning: nextReason,
-            status: nextStatus,
-            updatedAt: serverTimestamp(),
-          },
+          data: patchData,
         });
       }
 
@@ -1871,10 +1951,9 @@ export const CompanyDashboard: React.FC<CompanyDashboardProps> = ({
       if (shortlistedStatusTokens.length > 0) {
         await syncStatusTokensForTokens(shortlistedStatusTokens, 'Under Review');
       }
-      await Promise.all([
-        closedIntakeNow ? loadWorkspaceData() : Promise.resolve(),
-        loadApplicationsForJob(selectedJob.id, true),
-      ]);
+      if (closedIntakeNow) {
+        await loadWorkspaceData();
+      }
 
       const total = result.meta?.totalCandidates ?? result.rankedCandidates.length;
       const stage1PassedCount = result.meta?.stage1PassedCount ?? 0;
@@ -1884,18 +1963,23 @@ export const CompanyDashboard: React.FC<CompanyDashboardProps> = ({
       const savedPct = result.meta?.tokensSavedPct ?? 0;
       const indexTimeMs = result.meta?.indexTimeMs ?? 0;
       const usedStrict = result.meta?.strictPassGate ?? strictPassGate;
+      const failedChunksCount = result.meta?.failedChunksCount ?? 0;
       setLastScreeningMeta({
         totalCandidates: total,
         stage1PassedCount,
         borderlineRescuedCount,
+        bucketCounts: result.meta?.bucketCounts,
         aiEvaluatedCount: aiCount,
         preFilteredSkippedCount: skipped,
         tokensSavedPct: savedPct,
         indexTimeMs,
         strictPassGate: usedStrict,
+        failedChunksCount,
       });
 
       const intakeNote = closedIntakeNow ? 'CV intake closed · ' : '';
+      const fallbackNote =
+        failedChunksCount > 0 ? ` · ${failedChunksCount} chunk(s) used Python fallback` : '';
       if (usedStrict && stage1PassedCount === 0 && borderlineRescuedCount === 0) {
         showBanner(
           `${intakeNote}0 of ${total} CVs met 100% of all 5 strict Stage-1 criteria (${indexTimeMs}ms indexed) — 0 AI tokens spent. Switch to Flexible Top-K or select candidates manually.`
@@ -1903,11 +1987,11 @@ export const CompanyDashboard: React.FC<CompanyDashboardProps> = ({
       } else if (aiCount > 0) {
         const rescueNote = borderlineRescuedCount > 0 ? ` (+${borderlineRescuedCount} semantic borderline)` : '';
         showBanner(
-          `${intakeNote}Stage-1 PASS: ${stage1PassedCount}/${total} CVs${rescueNote} → AI ranked Top ${aiCount} finalists at ${safeThreshold}% threshold (${savedPct}% AI tokens saved, ${indexTimeMs}ms indexed).`
+          `${intakeNote}Stage-1 PASS: ${stage1PassedCount}/${total} CVs${rescueNote} → AI ranked Top ${aiCount} finalists at ${safeThreshold}% threshold (${savedPct}% AI tokens saved, ${indexTimeMs}ms indexed)${fallbackNote}.`
         );
       } else {
         showBanner(
-          `${intakeNote}Stage-1 PASS: ${stage1PassedCount} of ${total} CVs ranked deterministically at ${safeThreshold}% threshold (${result.meta?.rotatedSlot || 'python-fallback'}).`
+          `${intakeNote}Stage-1 PASS: ${stage1PassedCount} of ${total} CVs ranked deterministically at ${safeThreshold}% threshold (${result.meta?.rotatedSlot || 'python-fallback'})${fallbackNote}.`
         );
       }
     } catch (err) {
@@ -1925,7 +2009,6 @@ export const CompanyDashboard: React.FC<CompanyDashboardProps> = ({
         updatedAt: serverTimestamp(),
       });
       await syncStatusTokensForTokens([app.statusToken], applicationStatusToTrackerStage(status));
-      await loadApplicationsForJob(selectedJob.id, true);
       if (status === 'rejected' || status === 'final_review' || status === 'invited_main') {
         if (inspectedApp?.id === app.id) {
           setInspectedApp(null);
@@ -1961,10 +2044,49 @@ export const CompanyDashboard: React.FC<CompanyDashboardProps> = ({
       }
       await syncStatusTokensForTokens(tokens, applicationStatusToTrackerStage(status));
       setSelectedAppIds([]);
-      await loadApplicationsForJob(selectedJob.id, true);
       showBanner(`Updated ${targetIds.length} candidate(s) to "${status.replace('_', ' ')}".`);
     } catch (err) {
       showBanner(err instanceof Error ? err.message : 'Unable to update selected candidates.', 'error');
+    } finally {
+      setBulkAppActionBusy(false);
+    }
+  };
+
+  const handleRejectIrrelevantApps = async () => {
+    if (!selectedJob) return;
+    const irrelevantApps = cvRankStageApps.filter(
+      (a) => a.screeningBucket === 'irrelevant_off_field'
+    );
+    if (irrelevantApps.length === 0) {
+      setConfirmRejectIrrelevant(false);
+      return;
+    }
+    setBulkAppActionBusy(true);
+    try {
+      const tokens = irrelevantApps.map((a) => a.statusToken);
+      for (let i = 0; i < irrelevantApps.length; i += 400) {
+        const chunk = irrelevantApps.slice(i, i + 400);
+        const batch = writeBatch(db);
+        for (const app of chunk) {
+          batch.update(doc(db, 'jobs', selectedJob.id, 'applications', app.id), {
+            status: 'rejected',
+            updatedAt: serverTimestamp(),
+          });
+        }
+        await batch.commit();
+      }
+      await syncStatusTokensForTokens(tokens, 'Not Selected');
+      setConfirmRejectIrrelevant(false);
+      setScreeningBucketFilter('all');
+      setSelectedAppIds([]);
+      showBanner(
+        `Removed ${irrelevantApps.length} irrelevant/off-field CV(s) from the active screening queue.`
+      );
+    } catch (err) {
+      showBanner(
+        err instanceof Error ? err.message : 'Unable to remove irrelevant CVs.',
+        'error'
+      );
     } finally {
       setBulkAppActionBusy(false);
     }
@@ -2545,7 +2667,6 @@ export const CompanyDashboard: React.FC<CompanyDashboardProps> = ({
       const scheduledAtIso = resolveScheduledIso();
       const scheduledAtTs = scheduledAtIso ? Timestamp.fromDate(new Date(scheduledAtIso)) : null;
       const expiresAt = Timestamp.fromMillis(Date.now() + 72 * 3600_000);
-      const batch = writeBatch(db);
       const recipients: Array<{ id: string; fullName: string; email: string; interviewUrl: string }> = [];
 
       // Atomically lock job into Step 4 (mock_interview) and/or lock the shared core blueprint
@@ -2555,12 +2676,6 @@ export const CompanyDashboard: React.FC<CompanyDashboardProps> = ({
       }
       if (shouldWriteBlueprint) {
         jobPatch.interviewBlueprint = blueprint;
-      }
-      if (Object.keys(jobPatch).length > 0) {
-        batch.update(doc(db, 'jobs', selectedJob.id), {
-          ...jobPatch,
-          updatedAt: serverTimestamp(),
-        });
       }
 
       const seenEmails = new Set<string>(
@@ -2589,51 +2704,17 @@ export const CompanyDashboard: React.FC<CompanyDashboardProps> = ({
         return;
       }
 
-      for (const app of targetBatch) {
+      const preparedSessions: Array<{
+        app: CandidateApplication;
+        interviewId: string;
+        fullNineQuestions: InterviewQuestion[];
+      }> = [];
+      for (let i = 0; i < targetBatch.length; i += 1) {
+        const app = targetBatch[i];
+        setBatchProgressText(`Creating ${i + 1} / ${targetBatch.length}...`);
         const interviewId = generateSafeId('int');
         const fullNineQuestions = await buildCandidateNineQuestions(selectedJob, app, blueprint.questions);
-        batch.set(doc(db, 'interviews', interviewId), {
-          jobId: selectedJob.id,
-          companyId: user.uid,
-          applicationId: app.id,
-          candidateFirstName:
-            app.fullName.trim().split(/\s+/)[0]?.slice(0, 80) ||
-            app.fullName.trim().slice(0, 80) ||
-            'Candidate',
-          jobTitle: selectedJob.title,
-          companyName: selectedJob.companyName,
-          accessMode: 'token_link',
-          status: 'pending',
-          questions: fullNineQuestions,
-          answers: [],
-          scheduledAtTs,
-          expiresAt,
-          securityTelemetry: {
-            tabSwitches: 0,
-            focusLosses: 0,
-            pasteAttempts: 0,
-            fullscreenExits: 0,
-            pageReloads: 0,
-            totalDurationSec: 0,
-            scheduledAtIso,
-            language: selectedJob.language,
-            requiredSkills: selectedJob.requiredSkills.slice(0, 15),
-            responsibilities: selectedJob.responsibilities.slice(0, 12),
-            candidateSummary: (app.summary || '').slice(0, 320),
-          },
-          aiReport: null,
-          startedAt: null,
-          submittedAt: null,
-          createdAt: serverTimestamp(),
-          updatedAt: serverTimestamp(),
-        });
-
-        batch.update(doc(db, 'jobs', selectedJob.id, 'applications', app.id), {
-          interviewId,
-          status: 'interview_sent',
-          updatedAt: serverTimestamp(),
-        });
-
+        preparedSessions.push({ app, interviewId, fullNineQuestions });
         recipients.push({
           id: app.id,
           fullName: app.fullName,
@@ -2642,7 +2723,61 @@ export const CompanyDashboard: React.FC<CompanyDashboardProps> = ({
         });
       }
 
-      await batch.commit();
+      // Commit in <=400-op Firestore chunks (2 ops/candidate). Job status lock goes in chunk 0.
+      const CANDIDATES_PER_BATCH = 180;
+      for (let i = 0; i < preparedSessions.length; i += CANDIDATES_PER_BATCH) {
+        const chunk = preparedSessions.slice(i, i + CANDIDATES_PER_BATCH);
+        const batch = writeBatch(db);
+        if (i === 0 && Object.keys(jobPatch).length > 0) {
+          batch.update(doc(db, 'jobs', selectedJob.id), {
+            ...jobPatch,
+            updatedAt: serverTimestamp(),
+          });
+        }
+        for (const { app, interviewId, fullNineQuestions } of chunk) {
+          batch.set(doc(db, 'interviews', interviewId), {
+            jobId: selectedJob.id,
+            companyId: user.uid,
+            applicationId: app.id,
+            candidateFirstName:
+              app.fullName.trim().split(/\s+/)[0]?.slice(0, 80) ||
+              app.fullName.trim().slice(0, 80) ||
+              'Candidate',
+            jobTitle: selectedJob.title,
+            companyName: selectedJob.companyName,
+            accessMode: 'token_link',
+            status: 'pending',
+            questions: fullNineQuestions,
+            answers: [],
+            scheduledAtTs,
+            expiresAt,
+            securityTelemetry: {
+              tabSwitches: 0,
+              focusLosses: 0,
+              pasteAttempts: 0,
+              fullscreenExits: 0,
+              pageReloads: 0,
+              totalDurationSec: 0,
+              scheduledAtIso,
+              language: selectedJob.language,
+              requiredSkills: selectedJob.requiredSkills.slice(0, 15),
+              responsibilities: selectedJob.responsibilities.slice(0, 12),
+              candidateSummary: (app.summary || '').slice(0, 320),
+            },
+            aiReport: null,
+            startedAt: null,
+            submittedAt: null,
+            createdAt: serverTimestamp(),
+            updatedAt: serverTimestamp(),
+          });
+          batch.update(doc(db, 'jobs', selectedJob.id, 'applications', app.id), {
+            interviewId,
+            status: 'interview_sent',
+            updatedAt: serverTimestamp(),
+          });
+        }
+        await batch.commit();
+      }
       await syncStatusTokensForTokens(
         targetBatch.map((a) => a.statusToken),
         'Mock Interview Scheduled'
@@ -2653,6 +2788,7 @@ export const CompanyDashboard: React.FC<CompanyDashboardProps> = ({
       const replyToEmail = (hrReplyToInput || profile?.hrReplyToEmail || '').trim() || undefined;
       const emailSignature = (emailSignatureInput || profile?.emailSignature || '').trim() || undefined;
       try {
+        setBatchProgressText(`Emailing 0 / ${recipients.length}...`);
         inviteRes = await apiSendMockInvites({
           jobId: selectedJob.id,
           companyName: selectedJob.companyName,
@@ -2661,6 +2797,7 @@ export const CompanyDashboard: React.FC<CompanyDashboardProps> = ({
           replyToEmail,
           emailSignature,
           recipients,
+          onProgress: (done, total) => setBatchProgressText(`Emailing ${done} / ${total}...`),
         });
       } catch (emailErr) {
         emailDispatchError = emailErr instanceof Error ? emailErr.message : 'Email dispatch failed';
@@ -2671,7 +2808,7 @@ export const CompanyDashboard: React.FC<CompanyDashboardProps> = ({
       }
       setSelectedAppIds([]);
 
-      await Promise.all([loadWorkspaceData(), loadApplicationsForJob(selectedJob.id)]);
+      await loadWorkspaceData();
       setActiveTab('interviews');
       const results = inviteRes?.results || [];
       const sentCount = results.filter((r) => r.status === 'sent_smtp').length;
@@ -2694,6 +2831,7 @@ export const CompanyDashboard: React.FC<CompanyDashboardProps> = ({
     } catch (err) {
       showBanner(err instanceof Error ? err.message : 'Unable to send bulk mock interviews.', 'error');
     } finally {
+      setBatchProgressText('');
       setBulkCreatingMocks(false);
     }
   };
@@ -2703,7 +2841,7 @@ export const CompanyDashboard: React.FC<CompanyDashboardProps> = ({
     setEvaluatingInterviewId(session.id);
     setBannerMsg(null);
     try {
-      const { report } = await apiEvaluateInterview({
+      const { report, meta } = await apiEvaluateInterview({
         interviewId: session.id,
         jobId: session.jobId,
         jobTitle: session.jobTitle,
@@ -2729,7 +2867,13 @@ export const CompanyDashboard: React.FC<CompanyDashboardProps> = ({
 
       await Promise.all([loadWorkspaceData(), loadApplicationsForJob(session.jobId)]);
       setSelectedInterviewReport({ ...session, status: 'evaluated', aiReport: report });
-      showBanner(`Evaluated ${session.candidateFirstName}'s exam: ${report.overallScore}/100 (${report.verdict}).`);
+      const fallbackNote = meta?.fallbackUsed
+        ? ' — Note: AI was unavailable or incomplete, so fallback heuristic scoring was used for part or all of this report.'
+        : '';
+      showBanner(
+        `Evaluated ${session.candidateFirstName}'s exam: ${report.overallScore}/100 (${report.verdict})${fallbackNote}.`,
+        meta?.fallbackUsed ? 'error' : 'info'
+      );
     } catch (err) {
       showBanner(err instanceof Error ? err.message : 'Unable to evaluate interview.', 'error');
     } finally {
@@ -2831,19 +2975,25 @@ export const CompanyDashboard: React.FC<CompanyDashboardProps> = ({
     }
   };
 
-  // Batch-evaluate all submitted mock interviews waiting for grading
-  const handleBulkEvaluateSubmittedInterviews = async () => {
-    const submitted = activeJobInterviews.filter((i) => i.status === 'submitted');
+  // Batch-evaluate all submitted mock interviews (or retry only previously failed sessions)
+  const handleBulkEvaluateSubmittedInterviews = async (onlyIds?: string[]) => {
+    const allowedSet = onlyIds && onlyIds.length > 0 ? new Set(onlyIds) : null;
+    const submitted = activeJobInterviews.filter(
+      (i) => i.status === 'submitted' && (!allowedSet || allowedSet.has(i.id))
+    );
     if (submitted.length === 0) return;
     setBulkEvaluatingMocks(true);
     setBannerMsg(null);
     let graded = 0;
-    let failedCount = 0;
+    let fallbackGraded = 0;
+    const nextFailedIds: string[] = [];
     let firstError = '';
     try {
-      for (const session of submitted) {
+      for (let i = 0; i < submitted.length; i += 1) {
+        const session = submitted[i];
+        setBatchProgressText(`Grading ${i + 1} / ${submitted.length}...`);
         try {
-          const { report } = await apiEvaluateInterview({
+          const { report, meta } = await apiEvaluateInterview({
             interviewId: session.id,
             jobId: session.jobId,
             jobTitle: session.jobTitle,
@@ -2865,26 +3015,35 @@ export const CompanyDashboard: React.FC<CompanyDashboardProps> = ({
             updatedAt: serverTimestamp(),
           });
           graded += 1;
+          if (meta?.fallbackUsed) {
+            fallbackGraded += 1;
+          }
         } catch (sessionErr) {
-          failedCount += 1;
+          nextFailedIds.push(session.id);
           if (!firstError) {
             firstError = sessionErr instanceof Error ? sessionErr.message : 'Evaluation failed';
           }
         }
       }
-      await Promise.all([
-        loadWorkspaceData(),
-        selectedJob ? loadApplicationsForJob(selectedJob.id, true) : Promise.resolve(),
-      ]);
-      if (failedCount > 0) {
+      setFailedEvaluationIds(nextFailedIds);
+      await loadWorkspaceData();
+      const fallbackNote =
+        fallbackGraded > 0
+          ? ` · ${fallbackGraded} used fallback heuristic (consider re-grading when AI keys recover)`
+          : '';
+      if (nextFailedIds.length > 0) {
         showBanner(
-          `Graded ${graded} of ${submitted.length} exam(s); ${failedCount} failed (${firstError}).`,
+          `Graded ${graded} of ${submitted.length} exam(s)${fallbackNote}; ${nextFailedIds.length} failed (${firstError}). Click "Retry Failed" to try again.`,
           graded === 0 ? 'error' : 'info'
         );
       } else {
-        showBanner(`Graded ${graded} submitted assessment(s). Advance evaluated candidates to Finalist Invitations.`);
+        showBanner(
+          `Graded ${graded} submitted assessment(s)${fallbackNote}. Advance evaluated candidates to Finalist Invitations.`,
+          fallbackGraded > 0 ? 'error' : 'info'
+        );
       }
     } finally {
+      setBatchProgressText('');
       setBulkEvaluatingMocks(false);
     }
   };
@@ -2902,9 +3061,10 @@ export const CompanyDashboard: React.FC<CompanyDashboardProps> = ({
     setFeedbackDispatching(true);
     setBannerMsg(null);
     try {
-      const targetBatch = activeNotSelectedRecipients.slice(0, 50);
+      const targetBatch = activeNotSelectedRecipients;
       const replyToEmail = (hrReplyToInput || profile?.hrReplyToEmail || '').trim() || undefined;
       const emailSignature = (emailSignatureInput || profile?.emailSignature || '').trim() || undefined;
+      setBatchProgressText(`Sending 0 / ${targetBatch.length}...`);
       const res = await apiSendCandidateFeedback({
         jobId: selectedJob.id,
         companyName: selectedJob.companyName,
@@ -2925,6 +3085,7 @@ export const CompanyDashboard: React.FC<CompanyDashboardProps> = ({
             hadMockInterview: completedMock,
           };
         }),
+        onProgress: (done, total) => setBatchProgressText(`Sending ${done} / ${total}...`),
       });
       setFeedbackResults(res.results);
 
@@ -2937,20 +3098,21 @@ export const CompanyDashboard: React.FC<CompanyDashboardProps> = ({
         return;
       }
 
-      const batch = writeBatch(db);
+      const successfulItems = res.results.filter((item) => item.status !== 'failed' && item.candidateId);
       const rejectedTokens: Array<string | undefined> = [];
-      for (const item of res.results) {
-        if (item.status !== 'failed' && item.candidateId) {
+      for (let i = 0; i < successfulItems.length; i += 400) {
+        const chunk = successfulItems.slice(i, i + 400);
+        const batch = writeBatch(db);
+        for (const item of chunk) {
           batch.update(doc(db, 'jobs', selectedJob.id, 'applications', item.candidateId), {
             status: 'rejected',
             updatedAt: serverTimestamp(),
           });
           rejectedTokens.push(applicationById.get(item.candidateId)?.statusToken);
         }
+        await batch.commit();
       }
-      await batch.commit();
       await syncStatusTokensForTokens(rejectedTokens, 'Not Selected');
-      await loadApplicationsForJob(selectedJob.id, true);
 
       const sentCount = res.results.filter((r) => r.status === 'sent_smtp').length;
       const failedCount = res.results.filter((r) => r.status === 'failed').length;
@@ -2962,6 +3124,7 @@ export const CompanyDashboard: React.FC<CompanyDashboardProps> = ({
     } catch (err) {
       showBanner(err instanceof Error ? err.message : 'Failed to prepare candidate update emails.', 'error');
     } finally {
+      setBatchProgressText('');
       setFeedbackDispatching(false);
     }
   };
@@ -2980,7 +3143,7 @@ export const CompanyDashboard: React.FC<CompanyDashboardProps> = ({
     setDispatchingEmails(true);
     setBannerMsg(null);
     try {
-      const targetRecipients = activeMailerRecipients.slice(0, 50);
+      const targetRecipients = activeMailerRecipients;
       const recipientPayloads = targetRecipients.map((c) => {
         const linked = c.interviewId ? interviewById.get(c.interviewId) : undefined;
         const completedMock =
@@ -2995,18 +3158,29 @@ export const CompanyDashboard: React.FC<CompanyDashboardProps> = ({
       });
       const replyToEmail = (hrReplyToInput || profile?.hrReplyToEmail || '').trim() || undefined;
       const emailSignature = (emailSignatureInput || profile?.emailSignature || '').trim() || undefined;
+      const venueSummary =
+        finalInterviewMode === 'on_location'
+          ? (officeAddress.trim() || meetingLink.trim()).slice(0, 300)
+          : meetingLink.trim().slice(0, 300);
+      setBatchProgressText(`Sending 0 / ${recipientPayloads.length}...`);
       const res = await apiSendTopInvites({
         jobId: selectedJob.id,
         companyName: selectedJob.companyName,
         jobTitle: selectedJob.title,
         interviewDate,
         interviewTime,
-        meetingLink,
+        meetingLink: venueSummary,
+        interviewMode: finalInterviewMode,
+        officeAddress: finalInterviewMode === 'on_location' ? officeAddress.trim() : undefined,
+        mapsLink: finalInterviewMode === 'on_location' ? mapsLink.trim() : undefined,
+        arrivalInstructions:
+          finalInterviewMode === 'on_location' ? arrivalInstructions.trim() : undefined,
         customMessage,
         hadMockInterview: recipientPayloads.some((r) => r.hadMockInterview),
         replyToEmail,
         emailSignature,
         recipients: recipientPayloads,
+        onProgress: (done, total) => setBatchProgressText(`Sending ${done} / ${total}...`),
       });
 
       setLastDispatchResults(res.results);
@@ -3020,43 +3194,54 @@ export const CompanyDashboard: React.FC<CompanyDashboardProps> = ({
         return;
       }
 
-      const batch = writeBatch(db);
       const nextJobStatus =
         selectedJob.status === 'mock_interview' ? 'final_interview' : selectedJob.status;
+      const invitedItems = res.results.filter((item) => item.status !== 'failed' && item.candidateId);
+      const invitedIds = new Set<string>(invitedItems.map((i) => i.candidateId));
+      const invitedTokens: Array<string | undefined> = invitedItems.map(
+        (i) => applicationById.get(i.candidateId)?.statusToken
+      );
+      const dispatchId = generateSafeId('mail');
+      const sentCount = res.results.filter((r) => r.status === 'sent_smtp').length;
+      const failedCount = res.results.filter((r) => r.status === 'failed').length;
+
+      const firstBatch = writeBatch(db);
       if (selectedJob.status === 'mock_interview') {
-        batch.update(doc(db, 'jobs', selectedJob.id), {
+        firstBatch.update(doc(db, 'jobs', selectedJob.id), {
           status: 'final_interview',
           updatedAt: serverTimestamp(),
         });
       }
-      const invitedIds = new Set<string>();
-      const invitedTokens: Array<string | undefined> = [];
-      for (const item of res.results) {
-        if (item.status !== 'failed' && item.candidateId) {
-          invitedIds.add(item.candidateId);
-          batch.update(doc(db, 'jobs', selectedJob.id, 'applications', item.candidateId), {
-            status: 'invited_main',
-            updatedAt: serverTimestamp(),
-          });
-          invitedTokens.push(applicationById.get(item.candidateId)?.statusToken);
-        }
-      }
-      const dispatchId = generateSafeId('mail');
-      const sentCount = res.results.filter((r) => r.status === 'sent_smtp').length;
-      const failedCount = res.results.filter((r) => r.status === 'failed').length;
-      batch.set(doc(db, 'email_dispatches', dispatchId), {
+      firstBatch.set(doc(db, 'email_dispatches', dispatchId), {
         jobId: selectedJob.id,
         companyId: user.uid,
         jobTitle: selectedJob.title,
         topN: Math.max(1, Math.min(100, res.dispatchedCount || topN)),
         interviewDate: interviewDate.slice(0, 60),
         interviewTime: interviewTime.slice(0, 60),
-        meetingLink: meetingLink.slice(0, 300),
-        recipientCount: res.dispatchedCount,
+        meetingLink: venueSummary,
+        recipientCount: Math.min(100, res.dispatchedCount),
         deliveryMode: sentCount > 0 ? 'smtp' : 'queued_ready',
         createdAt: serverTimestamp(),
       });
-      await batch.commit();
+      for (const item of invitedItems.slice(0, 395)) {
+        firstBatch.update(doc(db, 'jobs', selectedJob.id, 'applications', item.candidateId), {
+          status: 'invited_main',
+          updatedAt: serverTimestamp(),
+        });
+      }
+      await firstBatch.commit();
+      for (let i = 395; i < invitedItems.length; i += 400) {
+        const chunk = invitedItems.slice(i, i + 400);
+        const batch = writeBatch(db);
+        for (const item of chunk) {
+          batch.update(doc(db, 'jobs', selectedJob.id, 'applications', item.candidateId), {
+            status: 'invited_main',
+            updatedAt: serverTimestamp(),
+          });
+        }
+        await batch.commit();
+      }
       await syncStatusTokensForTokens(invitedTokens, 'Final Stage');
 
       // Exclude remaining un-invited final_review candidates from Top-N auto-selection so they wait in Polite Notices instead of auto-promoting
@@ -3067,7 +3252,7 @@ export const CompanyDashboard: React.FC<CompanyDashboardProps> = ({
         setExcludedMailerIds((prev) => Array.from(new Set([...prev, ...remainingFinalIds])));
       }
 
-      await Promise.all([loadWorkspaceData(), loadApplicationsForJob(selectedJob.id, true)]);
+      await loadWorkspaceData();
 
       // Optionally auto-complete hiring cycle & start 24h cleanup (controlled by company preference)
       if (autoCompleteOnFinalInvite && res.dispatchedCount > 0 && canCompleteHiring(nextJobStatus)) {
@@ -3090,6 +3275,7 @@ export const CompanyDashboard: React.FC<CompanyDashboardProps> = ({
     } catch (err) {
       showBanner(err instanceof Error ? err.message : 'Failed to send invitations.', 'error');
     } finally {
+      setBatchProgressText('');
       setDispatchingEmails(false);
     }
   };
@@ -4830,6 +5016,7 @@ export const CompanyDashboard: React.FC<CompanyDashboardProps> = ({
                               {' → '}AI ranked Top <strong className="text-zinc-950">{lastScreeningMeta.aiEvaluatedCount}</strong>
                               {' '}({lastScreeningMeta.strictPassGate ? 'Strict Match' : 'Flexible Top-K'}
                               {lastScreeningMeta.indexTimeMs > 0 ? ` · ${lastScreeningMeta.indexTimeMs}ms` : ''}).
+                              {lastScreeningMeta.failedChunksCount ? ` · ${lastScreeningMeta.failedChunksCount} chunk fallback` : ''}
                             </span>
                             {lastScreeningMeta.tokensSavedPct > 0 && (
                               <span className="font-mono font-semibold text-zinc-950 tabular-nums">
@@ -4906,12 +5093,79 @@ export const CompanyDashboard: React.FC<CompanyDashboardProps> = ({
                               className="saas-btn-primary px-3.5 py-1.5 text-xs whitespace-nowrap"
                             >
                               {bulkCreatingMocks
-                                ? 'Creating Assessments...'
+                                ? batchProgressText || 'Creating Assessments...'
                                 : mockSendAll
                                   ? `Send to Assessments (${shortlistedPendingMock.length})`
                                   : `Invite Top ${Math.min(shortlistedPendingMock.length, mockCap)}`}
                             </button>
                           </div>
+                        </div>
+                      )}
+
+                      {/* Search, 3-Bucket Filter & Irrelevant CV Cleanup */}
+                      {(screeningBucketCounts.qualified > 0 ||
+                        screeningBucketCounts.nearMatch > 0 ||
+                        screeningBucketCounts.irrelevant > 0) && (
+                        <div className="flex flex-wrap items-center justify-between gap-2 text-xs">
+                          <div className="flex flex-wrap items-center gap-1 p-0.5 bg-zinc-100 rounded-lg border border-zinc-950/[0.06]">
+                            {(
+                              [
+                                ['all', `All (${cvRankStageApps.length})`],
+                                ['qualified_pass', `Qualified (${screeningBucketCounts.qualified})`],
+                                ['near_match_review', `Near Match (${screeningBucketCounts.nearMatch})`],
+                                ['irrelevant_off_field', `Irrelevant (${screeningBucketCounts.irrelevant})`],
+                              ] as const
+                            ).map(([bucket, label]) => (
+                              <button
+                                key={bucket}
+                                type="button"
+                                onClick={() => setScreeningBucketFilter(bucket)}
+                                className={`px-2.5 py-1 rounded-md font-medium transition-colors whitespace-nowrap ${
+                                  screeningBucketFilter === bucket
+                                    ? 'bg-white text-zinc-950 shadow-2xs'
+                                    : 'text-zinc-600 hover:text-zinc-950'
+                                }`}
+                              >
+                                {label}
+                              </button>
+                            ))}
+                          </div>
+                          {screeningBucketCounts.irrelevant > 0 && (
+                            <div className="flex items-center gap-1.5">
+                              {confirmRejectIrrelevant ? (
+                                <>
+                                  <span className="text-zinc-600">
+                                    Remove {screeningBucketCounts.irrelevant} off-field CV(s)?
+                                  </span>
+                                  <button
+                                    type="button"
+                                    disabled={bulkAppActionBusy}
+                                    onClick={() => void handleRejectIrrelevantApps()}
+                                    className="px-2.5 py-1 font-medium text-white bg-zinc-950 rounded-md hover:bg-zinc-800 disabled:opacity-50"
+                                  >
+                                    {bulkAppActionBusy ? 'Removing...' : 'Confirm'}
+                                  </button>
+                                  <button
+                                    type="button"
+                                    disabled={bulkAppActionBusy}
+                                    onClick={() => setConfirmRejectIrrelevant(false)}
+                                    className="px-2 py-1 text-zinc-600 hover:text-zinc-950"
+                                  >
+                                    Cancel
+                                  </button>
+                                </>
+                              ) : (
+                                <button
+                                  type="button"
+                                  disabled={bulkAppActionBusy}
+                                  onClick={() => setConfirmRejectIrrelevant(true)}
+                                  className="px-2.5 py-1.5 font-medium text-zinc-800 bg-white border border-zinc-950/15 rounded-lg hover:bg-zinc-100 disabled:opacity-50 whitespace-nowrap"
+                                >
+                                  Remove Irrelevant ({screeningBucketCounts.irrelevant})
+                                </button>
+                              )}
+                            </div>
+                          )}
                         </div>
                       )}
 
@@ -5130,6 +5384,16 @@ export const CompanyDashboard: React.FC<CompanyDashboardProps> = ({
                                             Note
                                           </span>
                                         )}
+                                        {app.screeningBucket === 'near_match_review' && (
+                                          <span className="text-[10px] font-medium px-1.5 py-0.5 rounded bg-amber-50 text-amber-800 border border-amber-200/80">
+                                            Near Match
+                                          </span>
+                                        )}
+                                        {app.screeningBucket === 'irrelevant_off_field' && (
+                                          <span className="text-[10px] font-medium px-1.5 py-0.5 rounded bg-zinc-100 text-zinc-500 border border-zinc-200">
+                                            Off-field
+                                          </span>
+                                        )}
                                       </div>
                                       <p className="text-xs text-zinc-500 mt-0.5">
                                         {app.yearsExperience} yrs · {app.skills.slice(0, 4).join(', ')}
@@ -5333,9 +5597,27 @@ export const CompanyDashboard: React.FC<CompanyDashboardProps> = ({
                             <Sparkles className="w-3.5 h-3.5" />
                             <span>
                               {bulkEvaluatingMocks
-                                ? 'Grading Submitted...'
+                                ? batchProgressText || 'Grading Submitted...'
                                 : `Grade All Submitted (${activeJobInterviews.filter((i) => i.status === 'submitted').length})`}
                             </span>
+                          </button>
+                        )}
+                        {failedEvaluationIds.some((id) =>
+                          activeJobInterviews.some((i) => i.id === id && i.status === 'submitted')
+                        ) && (
+                          <button
+                            type="button"
+                            disabled={bulkEvaluatingMocks}
+                            onClick={() => void handleBulkEvaluateSubmittedInterviews(failedEvaluationIds)}
+                            className="saas-btn-secondary px-3 py-1.5 text-xs whitespace-nowrap"
+                          >
+                            Retry Failed (
+                            {
+                              failedEvaluationIds.filter((id) =>
+                                activeJobInterviews.some((i) => i.id === id && i.status === 'submitted')
+                              ).length
+                            }
+                            )
                           </button>
                         )}
                         {evaluatedMockSessions.length > 0 && (
@@ -5711,17 +5993,90 @@ export const CompanyDashboard: React.FC<CompanyDashboardProps> = ({
                       </div>
                     </div>
 
-                    <div>
-                      <label className="block text-xs font-medium text-zinc-600 mb-1">
-                        Meeting Link or Office Venue
-                      </label>
-                      <input
-                        type="text"
-                        value={meetingLink}
-                        onChange={(e) => setMeetingLink(e.target.value)}
-                        placeholder="https://meet.google.com/... or office address"
-                        className="saas-input"
-                      />
+                    <div className="space-y-3">
+                      <div>
+                        <span className="block text-xs font-medium text-zinc-600 mb-1.5">
+                          Interview Format
+                        </span>
+                        <div className="grid grid-cols-2 gap-1 p-0.5 bg-zinc-100 rounded-lg border border-zinc-950/[0.06] text-xs">
+                          <button
+                            type="button"
+                            onClick={() => setFinalInterviewMode('online')}
+                            className={`py-1.5 rounded-md font-medium transition-colors ${
+                              finalInterviewMode === 'online'
+                                ? 'bg-white text-zinc-950 shadow-2xs'
+                                : 'text-zinc-600 hover:text-zinc-950'
+                            }`}
+                          >
+                            Online
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => setFinalInterviewMode('on_location')}
+                            className={`py-1.5 rounded-md font-medium transition-colors ${
+                              finalInterviewMode === 'on_location'
+                                ? 'bg-white text-zinc-950 shadow-2xs'
+                                : 'text-zinc-600 hover:text-zinc-950'
+                            }`}
+                          >
+                            On-Location
+                          </button>
+                        </div>
+                      </div>
+
+                      {finalInterviewMode === 'on_location' ? (
+                        <div className="space-y-2.5">
+                          <div>
+                            <label className="block text-xs font-medium text-zinc-600 mb-1">
+                              Office Address
+                            </label>
+                            <input
+                              type="text"
+                              value={officeAddress}
+                              onChange={(e) => setOfficeAddress(e.target.value)}
+                              placeholder="House / Street, Floor, Suite, City"
+                              className="saas-input"
+                            />
+                          </div>
+                          <div>
+                            <label className="block text-xs font-medium text-zinc-600 mb-1">
+                              Google Maps Link / Landmark (optional)
+                            </label>
+                            <input
+                              type="text"
+                              value={mapsLink}
+                              onChange={(e) => setMapsLink(e.target.value)}
+                              placeholder="https://maps.google.com/..."
+                              className="saas-input"
+                            />
+                          </div>
+                          <div>
+                            <label className="block text-xs font-medium text-zinc-600 mb-1">
+                              Arrival Instructions / What to Bring (optional)
+                            </label>
+                            <textarea
+                              rows={2}
+                              value={arrivalInstructions}
+                              onChange={(e) => setArrivalInstructions(e.target.value)}
+                              placeholder="Ask for HR reception on 4th floor; bring NID/photo ID..."
+                              className="saas-input"
+                            />
+                          </div>
+                        </div>
+                      ) : (
+                        <div>
+                          <label className="block text-xs font-medium text-zinc-600 mb-1">
+                            Meeting Link or Venue
+                          </label>
+                          <input
+                            type="text"
+                            value={meetingLink}
+                            onChange={(e) => setMeetingLink(e.target.value)}
+                            placeholder="https://meet.google.com/... or office address"
+                            className="saas-input"
+                          />
+                        </div>
+                      )}
                     </div>
 
                     <div>
@@ -5760,7 +6115,7 @@ export const CompanyDashboard: React.FC<CompanyDashboardProps> = ({
                       className="w-full saas-btn-primary py-2.5 px-4 text-xs"
                     >
                       {dispatchingEmails
-                        ? 'Dispatching Invitations...'
+                        ? batchProgressText || 'Dispatching Invitations...'
                         : selectedJob && !canSendFinalInterviewEmails(selectedJob.status)
                           ? 'Complete Mock Assessments First'
                           : `${t('sendTopNBtn')} (${activeMailerRecipients.length})`}
@@ -5892,7 +6247,7 @@ export const CompanyDashboard: React.FC<CompanyDashboardProps> = ({
                           className="saas-btn-secondary px-3.5 py-2 text-xs whitespace-nowrap shrink-0"
                         >
                           {feedbackDispatching
-                            ? 'Sending Notice...'
+                            ? batchProgressText || 'Sending Notice...'
                             : `Send Polite Notice (${activeNotSelectedRecipients.length})`}
                         </button>
                       </div>

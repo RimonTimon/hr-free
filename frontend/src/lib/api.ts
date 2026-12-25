@@ -252,6 +252,7 @@ export async function apiScreenCandidates(payload: {
       recommendedShortlist: boolean;
       aiEvaluated?: boolean;
       passedStage1?: boolean;
+      screeningBucket?: 'qualified_pass' | 'near_match_review' | 'irrelevant_off_field';
     }>;
     meta: {
       model: string;
@@ -259,6 +260,11 @@ export async function apiScreenCandidates(payload: {
       totalCandidates?: number;
       stage1PassedCount?: number;
       borderlineRescuedCount?: number;
+      bucketCounts?: {
+        qualified_pass: number;
+        near_match_review: number;
+        irrelevant_off_field: number;
+      };
       aiEvaluatedCount?: number;
       aiTopLimit?: number;
       shortlistThreshold?: number;
@@ -268,6 +274,7 @@ export async function apiScreenCandidates(payload: {
       indexTimeMs?: number;
       strictPassGate?: boolean;
       blindMode?: boolean;
+      failedChunksCount?: number;
     };
   }>(res);
 }
@@ -401,6 +408,57 @@ export interface EmailDispatchItemResult {
   error?: string;
 }
 
+const EMAIL_DISPATCH_CHUNK_SIZE = 25;
+
+type BatchEmailResponse = {
+  smtpConfigured: boolean;
+  emailProvider?: EmailDeliveryProvider;
+  emailProviderLabel?: string;
+  dispatchedCount: number;
+  results: EmailDispatchItemResult[];
+};
+
+async function sendChunkedEmailBatches<TRecipient>(
+  endpoint: string,
+  recipients: TRecipient[],
+  basePayload: Record<string, unknown>,
+  onProgress?: (done: number, total: number) => void
+): Promise<BatchEmailResponse> {
+  const headers = await getAuthHeaders();
+  const mergedResults: EmailDispatchItemResult[] = [];
+  let smtpConfigured = false;
+  let emailProvider: EmailDeliveryProvider | undefined;
+  let emailProviderLabel: string | undefined;
+  let dispatchedCount = 0;
+
+  const total = recipients.length;
+  for (let i = 0; i < total; i += EMAIL_DISPATCH_CHUNK_SIZE) {
+    const chunk = recipients.slice(i, i + EMAIL_DISPATCH_CHUNK_SIZE);
+    const res = await fetch(apiUrl(endpoint), {
+      method: 'POST',
+      headers,
+      body: JSON.stringify({ ...basePayload, recipients: chunk }),
+    });
+    const parsed = await parseResponse<BatchEmailResponse>(res);
+    smtpConfigured = Boolean(parsed.smtpConfigured);
+    if (parsed.emailProvider) emailProvider = parsed.emailProvider;
+    if (parsed.emailProviderLabel) emailProviderLabel = parsed.emailProviderLabel;
+    dispatchedCount += Number(parsed.dispatchedCount || 0);
+    if (Array.isArray(parsed.results)) {
+      mergedResults.push(...parsed.results);
+    }
+    onProgress?.(Math.min(i + chunk.length, total), total);
+  }
+
+  return {
+    smtpConfigured,
+    emailProvider,
+    emailProviderLabel,
+    dispatchedCount,
+    results: mergedResults,
+  };
+}
+
 export async function apiSendTopInvites(payload: {
   jobId: string;
   companyName: string;
@@ -408,25 +466,19 @@ export async function apiSendTopInvites(payload: {
   interviewDate: string;
   interviewTime: string;
   meetingLink: string;
+  interviewMode?: 'online' | 'on_location';
+  officeAddress?: string;
+  mapsLink?: string;
+  arrivalInstructions?: string;
   customMessage: string;
   hadMockInterview?: boolean;
   replyToEmail?: string;
   emailSignature?: string;
   recipients: Array<{ id: string; fullName: string; email: string; hadMockInterview?: boolean }>;
+  onProgress?: (done: number, total: number) => void;
 }) {
-  const headers = await getAuthHeaders();
-  const res = await fetch(apiUrl('/api/agents/send-invites'), {
-    method: 'POST',
-    headers,
-    body: JSON.stringify(payload),
-  });
-  return parseResponse<{
-    smtpConfigured: boolean;
-    emailProvider?: EmailDeliveryProvider;
-    emailProviderLabel?: string;
-    dispatchedCount: number;
-    results: EmailDispatchItemResult[];
-  }>(res);
+  const { recipients, onProgress, ...basePayload } = payload;
+  return sendChunkedEmailBatches('/api/agents/send-invites', recipients, basePayload, onProgress);
 }
 
 export async function apiSendMockInvites(payload: {
@@ -438,20 +490,10 @@ export async function apiSendMockInvites(payload: {
   replyToEmail?: string;
   emailSignature?: string;
   recipients: Array<{ id: string; fullName: string; email: string; interviewUrl: string }>;
+  onProgress?: (done: number, total: number) => void;
 }) {
-  const headers = await getAuthHeaders();
-  const res = await fetch(apiUrl('/api/agents/send-mock-invites'), {
-    method: 'POST',
-    headers,
-    body: JSON.stringify(payload),
-  });
-  return parseResponse<{
-    smtpConfigured: boolean;
-    emailProvider?: EmailDeliveryProvider;
-    emailProviderLabel?: string;
-    dispatchedCount: number;
-    results: EmailDispatchItemResult[];
-  }>(res);
+  const { recipients, onProgress, ...basePayload } = payload;
+  return sendChunkedEmailBatches('/api/agents/send-mock-invites', recipients, basePayload, onProgress);
 }
 
 export type EmailTemplateId =
@@ -504,20 +546,10 @@ export async function apiSendCandidateFeedback(payload: {
     missingSkills?: string[];
     aiReasoning?: string;
   }>;
+  onProgress?: (done: number, total: number) => void;
 }) {
-  const headers = await getAuthHeaders();
-  const res = await fetch(apiUrl('/api/agents/send-feedback'), {
-    method: 'POST',
-    headers,
-    body: JSON.stringify(payload),
-  });
-  return parseResponse<{
-    smtpConfigured: boolean;
-    emailProvider?: EmailDeliveryProvider;
-    emailProviderLabel?: string;
-    dispatchedCount: number;
-    results: EmailDispatchItemResult[];
-  }>(res);
+  const { recipients, onProgress, ...basePayload } = payload;
+  return sendChunkedEmailBatches('/api/agents/send-feedback', recipients, basePayload, onProgress);
 }
 
 export async function apiPlanRetention(payload: {

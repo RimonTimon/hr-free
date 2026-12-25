@@ -213,7 +213,7 @@ service cloud.firestore {
           'skillMatchScore', 'responsibilityMatchScore', 'aiRank',
           'matchedSkills', 'missingSkills', 'aiReasoning',
           'interviewId', 'mockScore', 'integrityScore',
-          'reviewerNote', 'manualOverride', 'statusToken',
+          'reviewerNote', 'manualOverride', 'screeningBucket', 'statusToken',
           'createdAt', 'updatedAt'
         ])
         && data.jobId == jobId
@@ -240,6 +240,7 @@ service cloud.firestore {
         && data.integrityScore is number && data.integrityScore >= 0 && data.integrityScore <= 100
         && (!('reviewerNote' in data) || isValidString(data.reviewerNote, 0, 600))
         && (!('manualOverride' in data) || data.manualOverride in ['none', 'promoted', 'rejected'])
+        && (!('screeningBucket' in data) || data.screeningBucket in ['qualified_pass', 'near_match_review', 'irrelevant_off_field'])
         && (!('statusToken' in data) || data.statusToken == '' || (isValidId(data.statusToken) && data.statusToken.size() >= 24 && data.statusToken.size() <= 64))
         && data.createdAt is timestamp
         && data.updatedAt is timestamp;
@@ -659,7 +660,7 @@ service cloud.firestore {
               && (
                 incoming().diff(existing()).affectedKeys().hasOnly([
                   'aiScore', 'skillMatchScore', 'responsibilityMatchScore', 'aiRank',
-                  'matchedSkills', 'missingSkills', 'aiReasoning', 'status', 'updatedAt'
+                  'matchedSkills', 'missingSkills', 'aiReasoning', 'screeningBucket', 'status', 'updatedAt'
                 ]) ||
                 incoming().diff(existing()).affectedKeys().hasOnly(['status', 'updatedAt']) ||
                 incoming().diff(existing()).affectedKeys().hasOnly(['interviewId', 'status', 'updatedAt']) ||
