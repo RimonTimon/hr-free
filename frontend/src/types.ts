@@ -15,7 +15,8 @@ export interface UserProfile {
   industry?: string;
   recruiterRole?: string;
   linkedInUrl?: string;
-  verificationStatus?: 'domain_verified' | 'website_verified' | 'pending_review';
+  verificationStatus?: 'domain_verified' | 'website_verified' | 'pending_review' | 'rejected';
+  rejectionReason?: string;
   onboardingCompleted?: boolean;
   hrReplyToEmail?: string;
   emailSignature?: string;
@@ -599,6 +600,7 @@ export interface CompanyProfileDoc extends CompanyProfileFields {
   verifiedByUid?: string;
   verifiedByEmail?: string;
   verificationReason?: string;
+  trustedBadgeSource?: '' | 'profile_100' | 'profile_95' | 'admin_trust';
   adminNotes?: string; // Strictly private Super Admin note
   createdAt: Timestamp;
   updatedAt: Timestamp;
@@ -627,6 +629,7 @@ export interface PublicCompanyProfile {
   twitterUrl?: string;
   profileCompletion: number;
   verificationBadgeStatus: 'verified' | 'none';
+  trustedBadgeSource?: '' | 'profile_100' | 'profile_95' | 'admin_trust';
   verifiedAt?: Timestamp | null;
   updatedAt: Timestamp;
 }

@@ -25,9 +25,11 @@ import {
 } from './authVerify.ts';
 import {
   getEmailTemplateCatalog,
+  renderCompanyDecisionEmailTemplate,
   renderFinalInterviewTemplate,
   renderMockInterviewInviteTemplate,
   renderMockNotSelectedTemplate,
+  type CompanyDecisionEmailType,
 } from './emailTemplates.ts';
 import {
   emailConfigManager,
@@ -4459,6 +4461,88 @@ app.post('/api/admin/users/:uid/clear-cache', requireStaffAdmin, (req, res) => {
     clearAccountStateCache(uid);
   }
   res.json({ ok: true });
+});
+
+const ALLOWED_DECISION_EMAILS = new Set<CompanyDecisionEmailType>([
+  'account_approved',
+  'account_rejected',
+  'account_suspended',
+  'verification_approved',
+  'verification_changes_requested',
+  'verification_rejected',
+  'verification_suspended',
+  'verification_revoked',
+]);
+
+const SUPER_ADMIN_ONLY_DECISIONS = new Set<CompanyDecisionEmailType>([
+  'verification_approved',
+  'verification_rejected',
+  'verification_suspended',
+  'verification_revoked',
+]);
+
+app.post('/api/admin/company-decision-email', requireStaffAdmin, async (req, res) => {
+  try {
+    const decision = String(req.body?.decision || '').trim() as CompanyDecisionEmailType;
+    if (!ALLOWED_DECISION_EMAILS.has(decision)) {
+      res.status(400).json({ error: 'Invalid company decision email type.' });
+      return;
+    }
+    if (SUPER_ADMIN_ONLY_DECISIONS.has(decision) && !req.firebaseUser?.isSuperAdmin) {
+      res.status(403).json({ error: 'Super Admin access is required to send badge verification decisions.' });
+      return;
+    }
+
+    const recipientEmail = String(req.body?.recipientEmail || '').trim().toLowerCase();
+    if (!isStrictSingleEmail(recipientEmail)) {
+      res.status(400).json({ error: 'A valid recipient email address is required.' });
+      return;
+    }
+
+    const companyName = String(req.body?.companyName || 'Your Company').trim().slice(0, 120);
+    const contactName = String(req.body?.contactName || '').trim().slice(0, 100);
+    const reason = String(req.body?.reason || '').trim().slice(0, 600);
+    const rawDashboardUrl = String(req.body?.dashboardUrl || '').trim().slice(0, 300);
+    const rawTrustType = String(req.body?.trustGrantType || '').trim();
+    const trustGrantType =
+      rawTrustType === 'profile_100' || rawTrustType === 'profile_95' || rawTrustType === 'admin_trust'
+        ? rawTrustType
+        : undefined;
+
+    const rendered = renderCompanyDecisionEmailTemplate({
+      decision,
+      companyName,
+      contactName,
+      reason,
+      dashboardUrl: rawDashboardUrl,
+      trustGrantType,
+    });
+
+    const dispatchResult = await dispatchEmailBatch([
+      {
+        candidateId: `company-${decision}`,
+        fullName: contactName || companyName,
+        email: recipientEmail,
+        subject: rendered.subject,
+        textBody: rendered.textBody,
+        htmlBody: rendered.htmlBody,
+        senderName: 'HireMe',
+      },
+    ]);
+
+    const item = dispatchResult.results[0];
+    const emailSent = item?.status === 'sent_smtp';
+    res.json({
+      ok: true,
+      emailSent,
+      smtpConfigured: dispatchResult.smtpConfigured,
+      emailProviderLabel: dispatchResult.emailProviderLabel,
+      recipientEmail,
+      error: item?.error || (!dispatchResult.smtpConfigured ? 'Email transport is not configured yet in API Keys & Mail.' : undefined),
+    });
+  } catch (err) {
+    res.status(500).json({ error: sanitizeServerError(err, 'Unable to send decision email notification.') });
+  }
 });
 
 app.post('/api/admin/test-rotation', requireHydratedSuperAdmin, async (req, res) => {

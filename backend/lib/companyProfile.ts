@@ -337,7 +337,7 @@ export function computeBackendCompanyCompletion(p: NormalizedCompanyProfile): Co
   const requiredComplete = missingRequired.length === 0;
   const rawPercentage = Math.max(0, Math.min(100, Math.round(rawEarned)));
   const overallPercentage = requiredComplete ? rawPercentage : Math.min(89, rawPercentage);
-  const eligibleForVerification = requiredComplete && overallPercentage === 100;
+  const eligibleForVerification = requiredComplete && overallPercentage >= 95;
 
   return {
     overallPercentage,

@@ -499,3 +499,169 @@ export function getEmailTemplateCatalog(sample?: {
     },
   ];
 }
+
+// ---------------------------------------------------------------------------
+// Platform Admin → Company Account & Verification Decision Emails
+// ---------------------------------------------------------------------------
+export type CompanyDecisionEmailType =
+  | 'account_approved'
+  | 'account_rejected'
+  | 'account_suspended'
+  | 'verification_approved'
+  | 'verification_changes_requested'
+  | 'verification_rejected'
+  | 'verification_suspended'
+  | 'verification_revoked';
+
+export interface CompanyDecisionEmailParams {
+  decision: CompanyDecisionEmailType;
+  companyName: string;
+  contactName?: string;
+  reason?: string;
+  dashboardUrl?: string;
+  trustGrantType?: 'profile_100' | 'profile_95' | 'admin_trust';
+}
+
+export function renderCompanyDecisionEmailTemplate(params: CompanyDecisionEmailParams): {
+  subject: string;
+  textBody: string;
+  htmlBody: string;
+} {
+  const company = cleanSingleLine(params.companyName || 'Your Company', 120) || 'Your Company';
+  const contact = cleanSingleLine(params.contactName || '', 100) || `${company} Team`;
+  const reason = cleanMultiline(params.reason || '', 600);
+  const rawUrl = cleanSingleLine(params.dashboardUrl || '', 300);
+  const safeUrl = rawUrl && isSafeHttpUrl(rawUrl) ? rawUrl : '';
+
+  let subject = '';
+  let headerTitle = '';
+  let intro = '';
+  let bodyNote = '';
+  let ctaLabel = '';
+  let accentBoxTitle = '';
+  let accentBorderColor = '#111827';
+  let accentBgColor = '#f9fafb';
+
+  switch (params.decision) {
+    case 'account_approved':
+      subject = `Your HireMe Workspace Is Approved — ${company}`;
+      headerTitle = 'Workspace Approved';
+      intro = `Great news! Your company account for ${company} has been reviewed and approved by the HireMe administration team.`;
+      bodyNote = 'You can now sign in to create job posts, share public application links, run AI CV screening, manage mock assessments, and invite finalists.';
+      ctaLabel = 'Open HireMe Workspace';
+      break;
+    case 'account_rejected':
+      subject = `Update on Your HireMe Workspace Application — ${company}`;
+      headerTitle = 'Workspace Application Not Approved';
+      intro = `Thank you for registering ${company} on HireMe. After reviewing your workspace details, our administration team was unable to approve your account at this time.`;
+      bodyNote = 'Your workspace remains restricted until the issue above is resolved. Please update your details or reply to this email if you would like to request another review.';
+      accentBoxTitle = 'Reason from Administration';
+      accentBorderColor = '#b91c1c';
+      accentBgColor = '#fef2f2';
+      ctaLabel = 'Review Company Profile';
+      break;
+    case 'account_suspended':
+      subject = `Your HireMe Workspace Has Been Suspended — ${company}`;
+      headerTitle = 'Workspace Suspended';
+      intro = `Your HireMe hiring workspace for ${company} has been temporarily suspended by a platform administrator.`;
+      bodyNote = 'Publishing new job posts and running candidate workflows are paused while your account is suspended. Please contact our support team if you believe this is a mistake.';
+      accentBoxTitle = 'Administrator Note';
+      accentBorderColor = '#92400e';
+      accentBgColor = '#fffbeb';
+      break;
+    case 'verification_approved': {
+      const sourceText =
+        params.trustGrantType === 'admin_trust'
+          ? 'This badge was activated directly under HireMe Admin Trust verification.'
+          : params.trustGrantType === 'profile_95'
+            ? 'Your company profile met our 95%+ completeness standard and passed administrator review.'
+            : 'Your company profile achieved 100% completion and passed administrator review.';
+      subject = `Trusted Company Badge Activated — ${company}`;
+      headerTitle = 'Trusted Badge Activated';
+      intro = `Congratulations! ${company} has been awarded the HireMe Trusted / Verified Company badge.`;
+      bodyNote = `${sourceText} Your Verified badge is now displayed publicly on your company career page and across all published job postings.`;
+      ctaLabel = 'View Public Company Profile';
+      break;
+    }
+    case 'verification_changes_requested':
+      subject = `Action Requested for Company Verification — ${company}`;
+      headerTitle = 'Verification Changes Requested';
+      intro = `Our review team reviewed the verification profile for ${company} and requested a few updates before granting the Trusted Company badge.`;
+      bodyNote = 'Please sign in to your Company Profile tab, complete the requested updates, and resubmit for review.';
+      accentBoxTitle = 'Requested Updates';
+      accentBorderColor = '#b45309';
+      accentBgColor = '#fffbeb';
+      ctaLabel = 'Update Company Profile';
+      break;
+    case 'verification_rejected':
+      subject = `Company Verification Update — ${company}`;
+      headerTitle = 'Verification Request Declined';
+      intro = `We reviewed the verification request for ${company}, and we are unable to grant the Trusted Company badge at this time.`;
+      bodyNote = 'You may address the feedback above in your Company Profile section and reapply once updated.';
+      accentBoxTitle = 'Reason for Decision';
+      accentBorderColor = '#b91c1c';
+      accentBgColor = '#fef2f2';
+      ctaLabel = 'Open Company Profile';
+      break;
+    case 'verification_suspended':
+      subject = `Company Verification Suspended — ${company}`;
+      headerTitle = 'Verification Suspended';
+      intro = `The public Trusted / Verified badge for ${company} has been suspended by a HireMe Super Admin.`;
+      bodyNote = 'Your badge is currently hidden from public job postings and your career page until verification is restored.';
+      accentBoxTitle = 'Administrator Reason';
+      accentBorderColor = '#b91c1c';
+      accentBgColor = '#fef2f2';
+      ctaLabel = 'Review Company Profile';
+      break;
+    case 'verification_revoked':
+      subject = `Trusted Badge Removed — ${company}`;
+      headerTitle = 'Trusted Badge Removed';
+      intro = `A HireMe Super Admin has removed the public Trusted / Verified badge from ${company}.`;
+      bodyNote = 'Your badge is no longer shown publicly. Please update your company profile details if you would like to request verification again.';
+      accentBoxTitle = 'Administrator Reason';
+      accentBorderColor = '#b45309';
+      accentBgColor = '#fffbeb';
+      ctaLabel = 'Open Company Profile';
+      break;
+  }
+
+  const textLines: string[] = [
+    `Hello ${contact},`,
+    '',
+    intro,
+  ];
+  if (reason) {
+    textLines.push('', `${accentBoxTitle || 'Note from Administration'}:`, reason);
+  }
+  textLines.push('', bodyNote);
+  if (safeUrl) {
+    textLines.push('', `${ctaLabel || 'Open HireMe'}: ${safeUrl}`);
+  }
+  textLines.push('', 'Best regards,', 'HireMe Administration Team');
+
+  const reasonHtml = reason
+    ? `<div style="margin:18px 0;padding:14px 16px;background-color:${accentBgColor};border-left:3px solid ${accentBorderColor};border-radius:4px;">` +
+      `<div style="font-size:12px;font-weight:700;letter-spacing:0.04em;text-transform:uppercase;color:${accentBorderColor};margin-bottom:4px;">${escapeHtml(accentBoxTitle || 'Note from Administration')}</div>` +
+      `<div style="white-space:pre-wrap;color:#171717;">${escapeHtml(reason)}</div></div>`
+    : '';
+
+  const ctaHtml = safeUrl
+    ? `<div style="margin:24px 0 8px;"><a href="${escapeHtml(safeUrl)}" style="display:inline-block;padding:11px 20px;background-color:#111827;color:#ffffff;text-decoration:none;font-size:13px;font-weight:600;border-radius:6px;">${escapeHtml(ctaLabel || 'Open HireMe')}</a></div>`
+    : '';
+
+  const htmlInner = `
+    <p style="margin:0 0 14px;">Hello <strong>${escapeHtml(contact)}</strong>,</p>
+    <p style="margin:0 0 14px;">${escapeHtml(intro)}</p>
+    ${reasonHtml}
+    <p style="margin:0 0 14px;color:#374151;">${escapeHtml(bodyNote)}</p>
+    ${ctaHtml}
+    <p style="margin:20px 0 0;">Best regards,<br/><strong>HireMe Administration Team</strong></p>
+  `;
+
+  return {
+    subject: cleanSingleLine(subject, 200),
+    textBody: textLines.join('\n'),
+    htmlBody: wrapHtmlEmail('HireMe Platform', headerTitle, htmlInner),
+  };
+}
+

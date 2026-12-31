@@ -87,7 +87,7 @@ function getFirebaseProjectId(): string {
 
 const accountStateCache = new Map<
   string,
-  { exists: boolean; suspended: boolean; pendingReview: boolean; expiresAt: number }
+  { exists: boolean; suspended: boolean; pendingReview: boolean; rejected: boolean; expiresAt: number }
 >();
 
 const staffRoleCache = new Map<string, { role: StaffRole | null; expiresAt: number }>();
@@ -165,7 +165,7 @@ async function getDelegatedStaffRole(
 async function getAccountState(
   uid: string,
   bearerToken: string
-): Promise<{ exists: boolean; suspended: boolean; pendingReview: boolean; checkFailed?: boolean }> {
+): Promise<{ exists: boolean; suspended: boolean; pendingReview: boolean; rejected: boolean; checkFailed?: boolean }> {
   const now = Date.now();
   const cached = accountStateCache.get(uid);
   if (cached && now < cached.expiresAt) {
@@ -188,23 +188,25 @@ async function getAccountState(
     }).finally(() => clearTimeout(timer));
 
     if (resp.status === 404) {
-      const state = { exists: false, suspended: false, pendingReview: false };
+      const state = { exists: false, suspended: false, pendingReview: false, rejected: false };
       accountStateCache.set(uid, { ...state, expiresAt: now + 10_000 });
       return state;
     }
     if (!resp.ok) {
-      return { exists: false, suspended: false, pendingReview: false, checkFailed: true };
+      return { exists: false, suspended: false, pendingReview: false, rejected: false, checkFailed: true };
     }
     const docData = (await resp.json()) as { fields?: Record<string, { stringValue?: string }> };
+    const vStatus = docData.fields?.verificationStatus?.stringValue || '';
     const state = {
       exists: true,
       suspended: docData.fields?.status?.stringValue === 'suspended',
-      pendingReview: docData.fields?.verificationStatus?.stringValue === 'pending_review',
+      pendingReview: vStatus === 'pending_review',
+      rejected: vStatus === 'rejected',
     };
     accountStateCache.set(uid, { ...state, expiresAt: now + 30_000 });
     return state;
   } catch {
-    return { exists: false, suspended: false, pendingReview: false, checkFailed: true };
+    return { exists: false, suspended: false, pendingReview: false, rejected: false, checkFailed: true };
   }
 }
 
@@ -415,6 +417,10 @@ export async function requireActiveCompanyAuth(
     }
     if (state.pendingReview) {
       res.status(403).json({ error: 'Your company workspace is awaiting admin preview and approval.' });
+      return;
+    }
+    if (state.rejected) {
+      res.status(403).json({ error: 'Your company workspace application was rejected by the administrator.' });
       return;
     }
     next();

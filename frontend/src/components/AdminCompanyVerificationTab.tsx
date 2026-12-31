@@ -27,10 +27,12 @@ import {
 } from 'lucide-react';
 import { db } from '../lib/firebase';
 import {
+  VERIFICATION_ELIGIBLE_THRESHOLD,
   VERIFICATION_STATUS_META,
   buildPublicCompanyProjectionFields,
   computeCompanyCompletion,
 } from '../lib/companyProfile';
+import { apiSendCompanyDecisionEmail, type CompanyDecisionEmailType } from '../lib/api';
 import type {
   CompanyPrivateDoc,
   CompanyProfileDoc,
@@ -192,10 +194,49 @@ export const AdminCompanyVerificationTab: React.FC<AdminCompanyVerificationTabPr
     });
   }, [enriched, filterStatus, searchQuery]);
 
+  const notifyCompanyDecisionEmail = async (
+    company: CompanyProfileDoc,
+    decision: CompanyDecisionEmailType,
+    reason?: string,
+    trustGrantType?: 'profile_100' | 'profile_95' | 'admin_trust',
+    usePublicPageUrl = false
+  ): Promise<string> => {
+    const email = (company.officialEmail || '').trim();
+    if (!email) {
+      return ' Email skipped (no official company email provided).';
+    }
+    try {
+      const mailRes = await apiSendCompanyDecisionEmail({
+        decision,
+        recipientEmail: email,
+        companyName: company.companyName || 'Your Company',
+        contactName: company.contactPersonName || '',
+        reason: reason || undefined,
+        trustGrantType,
+        dashboardUrl: usePublicPageUrl
+          ? `${window.location.origin}/company/${encodeURIComponent(company.companyId)}`
+          : `${window.location.origin}/dashboard`,
+      });
+      if (mailRes.emailSent) return ` Email sent to ${email}.`;
+      if (mailRes.smtpConfigured) return ` Email failed: ${mailRes.error || 'unknown error'}.`;
+      return ' Email not sent (configure mail transport in API Keys & Mail).';
+    } catch (err) {
+      return ` Email failed: ${err instanceof Error ? err.message : 'delivery error'}.`;
+    }
+  };
+
+  const resolveTrustSourceLabel = (source?: CompanyProfileDoc['trustedBadgeSource']): string => {
+    if (source === 'profile_100') return '100% Complete Profile';
+    if (source === 'profile_95') return '95%+ Eligible Profile';
+    if (source === 'admin_trust') return 'Admin Trust Override';
+    return '';
+  };
+
   const performVerificationAction = async (
     action: CompanyVerificationLog['action'],
     nextStatus: CompanyVerificationStatus,
-    requireReason: boolean
+    requireReason: boolean,
+    explicitTrustSource?: 'profile_100' | 'profile_95' | 'admin_trust'
   ) => {
     if (!selected || !isSuperAdmin) return;
     const reason = reasonInput.trim().slice(0, 600);
@@ -205,15 +246,25 @@ export const AdminCompanyVerificationTab: React.FC<AdminCompanyVerificationTabPr
     }
 
     const live = computeCompanyCompletion(selected);
+    const derivedTrustSource: 'profile_100' | 'profile_95' | 'admin_trust' =
+      explicitTrustSource ||
+      (live.overallPercentage >= 100
+        ? 'profile_100'
+        : live.overallPercentage >= VERIFICATION_ELIGIBLE_THRESHOLD
+          ? 'profile_95'
+          : 'admin_trust');
+
     setActing(true);
     setFeedback(null);
     try {
       const companyRef = doc(db, 'companies', selected.companyId);
       const pubRef = doc(db, 'public_companies', selected.companyId);
       const isNowVerified = nextStatus === 'verified';
+      const storedTrustSource = isNowVerified ? derivedTrustSource : '';
 
       await updateDoc(companyRef, {
         companyVerificationStatus: nextStatus,
+        trustedBadgeSource: storedTrustSource,
         profileCompletion: live.overallPercentage,
         requiredComplete: live.requiredComplete,
         verificationReason: reason,
@@ -234,6 +285,7 @@ export const AdminCompanyVerificationTab: React.FC<AdminCompanyVerificationTabPr
         await setDoc(pubRef, {
           ...pubFields,
           verificationBadgeStatus: isNowVerified ? 'verified' : 'none',
+          trustedBadgeSource: storedTrustSource,
           verifiedAt: isNowVerified ? serverTimestamp() : null,
           updatedAt: serverTimestamp(),
         });
@@ -241,10 +293,15 @@ export const AdminCompanyVerificationTab: React.FC<AdminCompanyVerificationTabPr
         await updateDoc(pubRef, {
           ...pubFields,
           verificationBadgeStatus: isNowVerified ? 'verified' : 'none',
+          trustedBadgeSource: storedTrustSource,
           verifiedAt: isNowVerified ? serverTimestamp() : null,
           updatedAt: serverTimestamp(),
         });
       }
+
+      const defaultLogReason = isNowVerified
+        ? `Trusted / Verified badge enabled (${resolveTrustSourceLabel(derivedTrustSource)}) by Super Admin.`
+        : `Status updated to ${VERIFICATION_STATUS_META[nextStatus].label} by Super Admin.`;
 
       await addDoc(collection(db, 'companies', selected.companyId, 'verification_history'), {
         companyId: selected.companyId,
@@ -254,16 +311,35 @@ export const AdminCompanyVerificationTab: React.FC<AdminCompanyVerificationTabPr
         actorUid: adminUid,
         actorEmail: adminEmail.toLowerCase(),
         actorRole: 'super_admin',
-        reason: reason || `Status updated to ${VERIFICATION_STATUS_META[nextStatus].label} by Super Admin.`,
+        reason: reason || defaultLogReason,
         createdAt: serverTimestamp(),
       });
+
+      const decisionEmailMap: Partial<Record<CompanyVerificationLog['action'], CompanyDecisionEmailType>> = {
+        verified: 'verification_approved',
+        changes_requested: 'verification_changes_requested',
+        rejected: 'verification_rejected',
+        suspended: 'verification_suspended',
+        revoked: 'verification_revoked',
+      };
+      const emailDecision = decisionEmailMap[action];
+      let emailNote = '';
+      if (emailDecision) {
+        emailNote = await notifyCompanyDecisionEmail(
+          selected,
+          emailDecision,
+          reason || undefined,
+          isNowVerified ? derivedTrustSource : undefined,
+          isNowVerified
+        );
+      }
 
       setReasonInput('');
       setFeedback({
         type: 'ok',
         text: isNowVerified
-          ? `${selected.companyName} is now Verified. Their public badge is live across all job postings.`
-          : `Updated ${selected.companyName} to ${VERIFICATION_STATUS_META[nextStatus].label}. Public badge is hidden.`,
+          ? `${selected.companyName} is now Trusted / Verified (${resolveTrustSourceLabel(derivedTrustSource)}). Public badge is live across all job postings.${emailNote}`
+          : `Updated ${selected.companyName} to ${VERIFICATION_STATUS_META[nextStatus].label}. Public badge is hidden.${emailNote}`,
       });
     } catch (err) {
       setFeedback({
@@ -322,8 +398,18 @@ export const AdminCompanyVerificationTab: React.FC<AdminCompanyVerificationTabPr
         reason,
         createdAt: serverTimestamp(),
       });
+      const emailNote = await notifyCompanyDecisionEmail(
+        selected,
+        'verification_changes_requested',
+        reason,
+        undefined,
+        false
+      );
       setReasonInput('');
-      setFeedback({ type: 'ok', text: 'Returned submission to the company with requested changes.' });
+      setFeedback({
+        type: 'ok',
+        text: `Returned submission to the company with requested changes.${emailNote}`,
+      });
     } catch (err) {
       setFeedback({
         type: 'err',
@@ -451,6 +537,14 @@ export const AdminCompanyVerificationTab: React.FC<AdminCompanyVerificationTabPr
                   <p className="text-xs text-zinc-500 mt-1">
                     Live completion: <span className="font-semibold text-zinc-900 tabular-nums">{selectedLive.overallPercentage}%</span>
                     {' '}· Required complete: <span className="font-medium">{selectedLive.requiredComplete ? 'Yes' : 'No'}</span>
+                    {selected.companyVerificationStatus === 'verified' && selected.trustedBadgeSource && (
+                      <>
+                        {' '}· Badge source:{' '}
+                        <span className="font-semibold text-emerald-800">
+                          {resolveTrustSourceLabel(selected.trustedBadgeSource)}
+                        </span>
+                      </>
+                    )}
                   </p>
                 </div>
                 <a
@@ -462,6 +556,64 @@ export const AdminCompanyVerificationTab: React.FC<AdminCompanyVerificationTabPr
                   Public Page <ExternalLink className="w-3 h-3" />
                 </a>
               </div>
+
+              {isSuperAdmin && (
+                <div
+                  className={`border p-3.5 flex flex-col sm:flex-row sm:items-center justify-between gap-3 ${
+                    selected.companyVerificationStatus === 'verified'
+                      ? 'border-emerald-200 bg-emerald-50/70'
+                      : 'border-zinc-200 bg-zinc-50'
+                  }`}
+                >
+                  <div className="space-y-0.5 text-xs">
+                    <div className="flex flex-wrap items-center gap-2">
+                      <span className="font-semibold text-zinc-950">Trusted Badge Control</span>
+                      <span className="text-[11px] font-medium text-zinc-700">
+                        {selectedLive.overallPercentage >= 100
+                          ? '100% Complete — Eligible'
+                          : selectedLive.overallPercentage >= VERIFICATION_ELIGIBLE_THRESHOLD
+                            ? `${selectedLive.overallPercentage}% Complete (95%+ Eligible)`
+                            : `${selectedLive.overallPercentage}% Complete — Admin Trust Override`}
+                      </span>
+                    </div>
+                    <p className="text-[11px] text-zinc-600">
+                      {selected.companyVerificationStatus === 'verified'
+                        ? `Badge is currently ON${selected.trustedBadgeSource ? ` via ${resolveTrustSourceLabel(selected.trustedBadgeSource)}` : ''}. Shown on all job posts and public career pages.`
+                        : selectedLive.overallPercentage >= VERIFICATION_ELIGIBLE_THRESHOLD
+                          ? 'Profile meets the 95%+ threshold. Toggle ON to grant the Trusted / Verified badge and notify the company.'
+                          : 'Below 95% completion. Super Admins can still toggle ON the badge via Admin Trust Override.'}
+                    </p>
+                  </div>
+                  <button
+                    type="button"
+                    disabled={acting}
+                    onClick={() => {
+                      if (selected.companyVerificationStatus === 'verified') {
+                        const fallbackNext = selectedLive.eligibleForVerification ? 'eligible' : 'incomplete';
+                        void performVerificationAction('revoked', fallbackNext, false);
+                      } else {
+                        const source: 'profile_100' | 'profile_95' | 'admin_trust' =
+                          selectedLive.overallPercentage >= 100
+                            ? 'profile_100'
+                            : selectedLive.overallPercentage >= VERIFICATION_ELIGIBLE_THRESHOLD
+                              ? 'profile_95'
+                              : 'admin_trust';
+                        void performVerificationAction('verified', 'verified', false, source);
+                      }
+                    }}
+                    className={`inline-flex items-center justify-center gap-1.5 px-3.5 py-2 text-xs font-medium shrink-0 disabled:opacity-50 transition-colors cursor-pointer ${
+                      selected.companyVerificationStatus === 'verified'
+                        ? 'border border-red-300 bg-white text-red-800 hover:bg-red-50'
+                        : 'bg-emerald-700 text-white hover:bg-emerald-800'
+                    }`}
+                  >
+                    <ShieldCheck className="w-3.5 h-3.5" />
+                    {selected.companyVerificationStatus === 'verified'
+                      ? 'Turn Off Trusted Badge'
+                      : 'Turn On Trusted Badge'}
+                  </button>
+                </div>
+              )}
 
               {feedback && (
                 <div

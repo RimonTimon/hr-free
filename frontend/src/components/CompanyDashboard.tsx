@@ -514,7 +514,9 @@ export const CompanyDashboard: React.FC<CompanyDashboardProps> = ({
   const isSuperAdmin =
     isUserEmailEffectivelyVerified(user) &&
     (Boolean(staffRole) || isBootstrapAdminEmail(getEffectiveUserEmail(user)));
-  const isPendingReview = !isSuperAdmin && profile?.verificationStatus === 'pending_review';
+  const isRejected = !isSuperAdmin && profile?.verificationStatus === 'rejected';
+  const isPendingReview =
+    !isSuperAdmin && (profile?.verificationStatus === 'pending_review' || isRejected);
 
   useEffect(() => {
     const resolvedCompanyName = companyDoc?.companyName || profile?.companyName;
@@ -4641,7 +4643,27 @@ export const CompanyDashboard: React.FC<CompanyDashboardProps> = ({
         </header>
 
         <main className="flex-1 p-4 sm:p-6 lg:p-8 max-w-6xl w-full mx-auto space-y-6">
-          {isPendingReview && (
+          {isRejected ? (
+            <div className="rounded-xl border border-red-200 bg-red-50 px-4 py-3 text-xs text-red-950 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+              <div className="space-y-0.5">
+                <p className="font-semibold text-red-900">
+                  Workspace registration was rejected by an administrator.
+                </p>
+                {profile?.rejectionReason ? (
+                  <p className="text-red-800 leading-relaxed">
+                    Reason: {profile.rejectionReason}
+                  </p>
+                ) : (
+                  <p className="text-red-800">
+                    Publishing and AI screening are blocked until your account is approved.
+                  </p>
+                )}
+              </div>
+              <span className="font-mono text-[11px] font-semibold text-red-800 whitespace-nowrap shrink-0">
+                Rejected
+              </span>
+            </div>
+          ) : isPendingReview ? (
             <div className="rounded-xl border border-zinc-950/15 bg-zinc-100 px-4 py-3 text-xs text-zinc-900 flex items-center justify-between gap-4">
               <span>
                 Workspace pending administrator verification. Publishing and AI screening unlock once approved.
@@ -4650,7 +4672,7 @@ export const CompanyDashboard: React.FC<CompanyDashboardProps> = ({
                 Pending Review
               </span>
             </div>
-          )}
+          ) : null}
 
           {bannerMsg && (
             <div

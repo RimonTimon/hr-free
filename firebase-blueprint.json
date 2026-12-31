@@ -15,7 +15,8 @@
         "industry": { "type": "string", "maxLength": 80 },
         "recruiterRole": { "type": "string", "maxLength": 80 },
         "linkedInUrl": { "type": "string", "maxLength": 240 },
-        "verificationStatus": { "type": "string", "enum": ["domain_verified", "website_verified", "pending_review"] },
+        "verificationStatus": { "type": "string", "enum": ["domain_verified", "website_verified", "pending_review", "rejected"] },
+        "rejectionReason": { "type": "string", "maxLength": 600 },
         "onboardingCompleted": { "type": "boolean" },
         "hrReplyToEmail": { "type": "string", "format": "email", "maxLength": 140 },
         "emailSignature": { "type": "string", "maxLength": 300 },
@@ -416,6 +417,7 @@
         "verifiedByUid": { "type": "string", "maxLength": 128 },
         "verifiedByEmail": { "type": "string", "maxLength": 140 },
         "verificationReason": { "type": "string", "maxLength": 600 },
+        "trustedBadgeSource": { "type": "string", "enum": ["", "profile_100", "profile_95", "admin_trust"] },
         "adminNotes": { "type": "string", "maxLength": 1000 },
         "createdAt": { "type": "string", "format": "date-time" },
         "updatedAt": { "type": "string", "format": "date-time" }
@@ -448,6 +450,7 @@
         "twitterUrl": { "type": "string", "maxLength": 240 },
         "profileCompletion": { "type": "number", "minimum": 0, "maximum": 100 },
         "verificationBadgeStatus": { "type": "string", "enum": ["verified", "none"] },
+        "trustedBadgeSource": { "type": "string", "enum": ["", "profile_100", "profile_95", "admin_trust"] },
         "verifiedAt": { "type": "string", "format": "date-time" },
         "updatedAt": { "type": "string", "format": "date-time" }
       },

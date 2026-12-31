@@ -55,6 +55,7 @@ import {
   apiRunAdminCronTest,
   apiSaveAdminCronConfig,
   apiSaveAdminEmailConfig,
+  apiSendCompanyDecisionEmail,
   apiTestAdminEmail,
   apiTestRotationPing,
   apiTestSingleAgent,
@@ -291,12 +292,15 @@ export const SuperAdminPanel: React.FC<SuperAdminPanelProps> = ({
 
   const [userSearch, setUserSearch] = useState('');
   const [userFilter, setUserFilter] = useState<
-    'all' | 'active' | 'suspended' | 'pending_review' | 'admins'
+    'all' | 'active' | 'pending_review' | 'rejected' | 'suspended' | 'admins'
   >('all');
   const [busyUserUid, setBusyUserUid] = useState<string | null>(null);
   const [confirmRemoveUid, setConfirmRemoveUid] = useState<string | null>(null);
   const [inspectedUser, setInspectedUser] = useState<UserProfile | null>(null);
   const [editCompanyName, setEditCompanyName] = useState('');
+  const [rejectTargetUser, setRejectTargetUser] = useState<UserProfile | null>(null);
+  const [rejectReasonInput, setRejectReasonInput] = useState('');
+  const [rejectError, setRejectError] = useState('');
 
   const [jobSearch, setJobSearch] = useState('');
   const [jobStatusFilter, setJobStatusFilter] = useState<'all' | JobStatus>('all');
@@ -545,14 +549,16 @@ export const SuperAdminPanel: React.FC<SuperAdminPanelProps> = ({
     let active = 0;
     let suspended = 0;
     let pending_review = 0;
+    let rejected = 0;
     let admins = 0;
     for (const u of usersList) {
       if (u.status === 'active') active += 1;
       else if (u.status === 'suspended') suspended += 1;
       if (u.verificationStatus === 'pending_review') pending_review += 1;
+      if (u.verificationStatus === 'rejected') rejected += 1;
       if (getUserStaffBadge(u)) admins += 1;
     }
-    return { all: usersList.length, active, suspended, pending_review, admins };
+    return { all: usersList.length, active, suspended, pending_review, rejected, admins };
   }, [usersList, getUserStaffBadge]);
 
   const jobCountByCompanyId = useMemo(() => {
@@ -580,6 +586,7 @@ export const SuperAdminPanel: React.FC<SuperAdminPanelProps> = ({
       if (userFilter === 'active' && u.status !== 'active') return false;
       if (userFilter === 'suspended' && u.status !== 'suspended') return false;
       if (userFilter === 'pending_review' && u.verificationStatus !== 'pending_review') return false;
+      if (userFilter === 'rejected' && u.verificationStatus !== 'rejected') return false;
       if (userFilter === 'admins' && !getUserStaffBadge(u)) return false;
       if (!q) return true;
       return (userSearchIndex.get(u.uid) || '').includes(q);
@@ -1518,9 +1525,28 @@ export const SuperAdminPanel: React.FC<SuperAdminPanelProps> = ({
       if (inspectedUser?.uid === target.uid) {
         setInspectedUser({ ...inspectedUser, status: nextStatus });
       }
+      let emailNote = '';
+      if (nextStatus === 'suspended' && target.email) {
+        try {
+          const mailRes = await apiSendCompanyDecisionEmail({
+            decision: 'account_suspended',
+            recipientEmail: target.email,
+            companyName: target.companyName || 'Your Company',
+            contactName: target.displayName || '',
+            dashboardUrl: `${window.location.origin}/dashboard`,
+          });
+          emailNote = mailRes.emailSent
+            ? ` Notification sent to ${target.email}.`
+            : mailRes.smtpConfigured
+              ? ` Email delivery failed: ${mailRes.error || 'unknown error'}.`
+              : ' Email not sent (configure mail transport in API Keys & Mail).';
+        } catch (mailErr) {
+          emailNote = ` Email not sent: ${mailErr instanceof Error ? mailErr.message : 'delivery error'}.`;
+        }
+      }
       setNotice({
         type: 'info',
-        text: `${target.companyName} (${target.email}) is now ${nextStatus}.`,
+        text: `${target.companyName} (${target.email}) is now ${nextStatus}.${emailNote}`,
       });
     } catch (err) {
       setNotice({ type: 'error', text: err instanceof Error ? err.message : 'Unable to update user status.' });
@@ -1537,13 +1563,14 @@ export const SuperAdminPanel: React.FC<SuperAdminPanelProps> = ({
       await updateDoc(doc(db, 'users', target.uid), {
         verificationStatus: nextVerification,
         status: 'active',
+        rejectionReason: '',
         updatedAt: serverTimestamp(),
       });
       await apiClearUserAuthCache(target.uid).catch(() => undefined);
       setUsersList((prev) =>
         prev.map((u) =>
           u.uid === target.uid
-            ? { ...u, verificationStatus: nextVerification, status: 'active' }
+            ? { ...u, verificationStatus: nextVerification, status: 'active', rejectionReason: '' }
             : u
         )
       );
@@ -1552,14 +1579,106 @@ export const SuperAdminPanel: React.FC<SuperAdminPanelProps> = ({
           ...inspectedUser,
           verificationStatus: nextVerification,
           status: 'active',
+          rejectionReason: '',
         });
+      }
+      let emailNote = '';
+      if (target.email) {
+        try {
+          const mailRes = await apiSendCompanyDecisionEmail({
+            decision: 'account_approved',
+            recipientEmail: target.email,
+            companyName: target.companyName || 'Your Company',
+            contactName: target.displayName || '',
+            dashboardUrl: `${window.location.origin}/dashboard`,
+          });
+          emailNote = mailRes.emailSent
+            ? ` Approval email sent to ${target.email}.`
+            : mailRes.smtpConfigured
+              ? ` Approval email failed: ${mailRes.error || 'unknown error'}.`
+              : ' Approval email not sent (configure mail transport in API Keys & Mail).';
+        } catch (mailErr) {
+          emailNote = ` Approval email failed: ${mailErr instanceof Error ? mailErr.message : 'delivery error'}.`;
+        }
       }
       setNotice({
         type: 'info',
-        text: `${target.companyName} approved and activated.`,
+        text: `${target.companyName} approved and activated.${emailNote}`,
       });
     } catch (err) {
       setNotice({ type: 'error', text: err instanceof Error ? err.message : 'Unable to approve user.' });
+    } finally {
+      setBusyUserUid(null);
+    }
+  };
+
+  const openRejectUserModal = (target: UserProfile) => {
+    setRejectTargetUser(target);
+    setRejectReasonInput(target.rejectionReason || '');
+    setRejectError('');
+  };
+
+  const handleConfirmRejectUser = async () => {
+    if (!rejectTargetUser) return;
+    const reason = rejectReasonInput.trim().slice(0, 600);
+    if (reason.length < 4) {
+      setRejectError('Please provide a clear rejection reason (at least 4 characters).');
+      return;
+    }
+    const target = rejectTargetUser;
+    setBusyUserUid(target.uid);
+    setRejectError('');
+    try {
+      await updateDoc(doc(db, 'users', target.uid), {
+        verificationStatus: 'rejected',
+        status: 'suspended',
+        rejectionReason: reason,
+        updatedAt: serverTimestamp(),
+      });
+      await apiClearUserAuthCache(target.uid).catch(() => undefined);
+      setUsersList((prev) =>
+        prev.map((u) =>
+          u.uid === target.uid
+            ? { ...u, verificationStatus: 'rejected', status: 'suspended', rejectionReason: reason }
+            : u
+        )
+      );
+      if (inspectedUser?.uid === target.uid) {
+        setInspectedUser({
+          ...inspectedUser,
+          verificationStatus: 'rejected',
+          status: 'suspended',
+          rejectionReason: reason,
+        });
+      }
+      let emailNote = '';
+      if (target.email) {
+        try {
+          const mailRes = await apiSendCompanyDecisionEmail({
+            decision: 'account_rejected',
+            recipientEmail: target.email,
+            companyName: target.companyName || 'Your Company',
+            contactName: target.displayName || '',
+            reason,
+            dashboardUrl: `${window.location.origin}/dashboard`,
+          });
+          emailNote = mailRes.emailSent
+            ? ` Rejection email with reason sent to ${target.email}.`
+            : mailRes.smtpConfigured
+              ? ` Rejection email failed: ${mailRes.error || 'unknown error'}.`
+              : ' Rejection email not sent (configure mail transport in API Keys & Mail).';
+        } catch (mailErr) {
+          emailNote = ` Rejection email failed: ${mailErr instanceof Error ? mailErr.message : 'delivery error'}.`;
+        }
+      }
+      setRejectTargetUser(null);
+      setRejectReasonInput('');
+      setNotice({
+        type: 'info',
+        text: `${target.companyName} rejected and access blocked.${emailNote}`,
+      });
+    } catch (err) {
+      setRejectError(err instanceof Error ? err.message : 'Unable to reject account.');
     } finally {
       setBusyUserUid(null);
     }
@@ -2208,8 +2327,9 @@ export const SuperAdminPanel: React.FC<SuperAdminPanelProps> = ({
                       [
                         ['all', `All (${userCounts.all})`],
                         ['active', `Active (${userCounts.active})`],
-                        ['suspended', `Suspended (${userCounts.suspended})`],
                         ['pending_review', `Pending (${userCounts.pending_review})`],
+                        ['rejected', `Rejected (${userCounts.rejected})`],
+                        ['suspended', `Suspended (${userCounts.suspended})`],
                         ['admins', `Admins (${userCounts.admins})`],
                       ] as const
                     ).map(([val, label]) => (
@@ -2275,7 +2395,11 @@ export const SuperAdminPanel: React.FC<SuperAdminPanelProps> = ({
                             <span className="text-zinc-300">·</span>
                             <span
                               className={`text-[11px] font-medium ${
-                                vStatus === 'pending_review' ? 'text-zinc-900 font-semibold' : 'text-zinc-500'
+                                vStatus === 'pending_review'
+                                  ? 'text-zinc-900 font-semibold'
+                                  : vStatus === 'rejected'
+                                    ? 'text-red-700 font-semibold'
+                                    : 'text-zinc-500'
                               }`}
                             >
                               {vStatus === 'domain_verified'
@@ -2284,7 +2408,9 @@ export const SuperAdminPanel: React.FC<SuperAdminPanelProps> = ({
                                   ? 'Approved'
                                   : vStatus === 'pending_review'
                                     ? 'Pending Approval'
-                                    : 'Verified'}
+                                    : vStatus === 'rejected'
+                                      ? 'Rejected'
+                                      : 'Approved'}
                             </span>
                             {userStaffBadge && (
                               <>
@@ -2312,6 +2438,11 @@ export const SuperAdminPanel: React.FC<SuperAdminPanelProps> = ({
                             {u.displayName}
                             {u.recruiterRole ? ` · ${u.recruiterRole}` : ''} · {u.email}
                           </p>
+                          {vStatus === 'rejected' && u.rejectionReason && (
+                            <p className="text-[11px] text-red-700 line-clamp-1">
+                              Reason: {u.rejectionReason}
+                            </p>
+                          )}
                           <div className="flex flex-wrap items-center gap-x-2.5 text-[11px] text-zinc-400">
                             <span className="font-mono tabular-nums">{userJobsCount} job(s)</span>
                             {u.country && <span>· {u.country}</span>}
@@ -2358,7 +2489,17 @@ export const SuperAdminPanel: React.FC<SuperAdminPanelProps> = ({
                                   Approve
                                 </button>
                               )}
-                              {!isSuspended && vStatus !== 'pending_review' && (
+                              {vStatus !== 'rejected' && (
+                                <button
+                                  type="button"
+                                  disabled={rowBusy}
+                                  onClick={() => openRejectUserModal(u)}
+                                  className="px-2.5 py-1.5 rounded-lg border border-red-200 bg-red-50 text-red-800 font-medium hover:bg-red-100 disabled:opacity-50 transition-colors whitespace-nowrap"
+                                >
+                                  Reject
+                                </button>
+                              )}
+                              {!isSuspended && vStatus !== 'pending_review' && vStatus !== 'rejected' && (
                                 <button
                                   type="button"
                                   disabled={rowBusy}
@@ -4629,6 +4770,7 @@ export const SuperAdminPanel: React.FC<SuperAdminPanelProps> = ({
                 inspectedUser.uid !== user.uid && (
                   <div className="rounded-xl bg-zinc-50 p-3.5 flex flex-wrap items-center gap-2">
                     {(inspectedUser.verificationStatus === 'pending_review' ||
+                      inspectedUser.verificationStatus === 'rejected' ||
                       inspectedUser.status === 'suspended') && (
                       <button
                         type="button"
@@ -4639,8 +4781,19 @@ export const SuperAdminPanel: React.FC<SuperAdminPanelProps> = ({
                         Approve &amp; Activate Account
                       </button>
                     )}
+                    {inspectedUser.verificationStatus !== 'rejected' && (
+                      <button
+                        type="button"
+                        disabled={busyUserUid === inspectedUser.uid}
+                        onClick={() => openRejectUserModal(inspectedUser)}
+                        className="px-3 py-2 rounded-lg border border-red-200 bg-red-50 text-red-800 font-medium hover:bg-red-100 disabled:opacity-50 transition-colors"
+                      >
+                        Reject with Reason
+                      </button>
+                    )}
                     {inspectedUser.status === 'active' &&
-                      inspectedUser.verificationStatus !== 'pending_review' && (
+                      inspectedUser.verificationStatus !== 'pending_review' &&
+                      inspectedUser.verificationStatus !== 'rejected' && (
                         <button
                           type="button"
                           disabled={busyUserUid === inspectedUser.uid}
@@ -4665,6 +4818,13 @@ export const SuperAdminPanel: React.FC<SuperAdminPanelProps> = ({
                   </div>
                 )}
 
+              {inspectedUser.verificationStatus === 'rejected' && inspectedUser.rejectionReason && (
+                <div className="rounded-xl border border-red-200 bg-red-50 px-3.5 py-2.5 text-xs text-red-900">
+                  <p className="font-semibold">Rejection Reason</p>
+                  <p className="mt-0.5 leading-relaxed">{inspectedUser.rejectionReason}</p>
+                </div>
+              )}
+
               <div className="grid grid-cols-2 gap-3 bg-zinc-50 rounded-xl p-4">
                 <div>
                   <p className="text-zinc-400">Account Status</p>
@@ -4678,12 +4838,20 @@ export const SuperAdminPanel: React.FC<SuperAdminPanelProps> = ({
                 </div>
                 <div>
                   <p className="text-zinc-400">Verification</p>
-                  <p className="font-medium text-zinc-900 mt-0.5">
+                  <p
+                    className={`font-medium mt-0.5 ${
+                      inspectedUser.verificationStatus === 'rejected' ? 'text-red-700 font-semibold' : 'text-zinc-900'
+                    }`}
+                  >
                     {inspectedUser.verificationStatus === 'pending_review'
                       ? 'Pending Approval'
-                      : inspectedUser.verificationStatus === 'website_verified'
-                        ? 'Approved'
-                        : inspectedUser.verificationStatus || 'Verified'}
+                      : inspectedUser.verificationStatus === 'rejected'
+                        ? 'Rejected'
+                        : inspectedUser.verificationStatus === 'website_verified'
+                          ? 'Approved'
+                          : inspectedUser.verificationStatus === 'domain_verified'
+                            ? 'Domain Verified'
+                            : 'Approved'}
                   </p>
                 </div>
                 <div>
@@ -4784,6 +4952,98 @@ export const SuperAdminPanel: React.FC<SuperAdminPanelProps> = ({
               </div>
             </div>
           </aside>
+        </div>
+      )}
+
+      {rejectTargetUser && (
+        <div
+          className="fixed inset-0 z-50 flex items-center justify-center bg-zinc-950/50 p-4"
+          role="dialog"
+          aria-modal="true"
+          aria-labelledby="reject-company-modal-title"
+          onClick={() => {
+            if (busyUserUid !== rejectTargetUser.uid) {
+              setRejectTargetUser(null);
+              setRejectError('');
+            }
+          }}
+        >
+          <div
+            className="w-full max-w-md rounded-2xl bg-white border border-zinc-200 shadow-2xl p-6 space-y-4"
+            onClick={(e) => e.stopPropagation()}
+          >
+            <div className="flex items-start justify-between gap-3">
+              <div>
+                <h3 id="reject-company-modal-title" className="text-base font-semibold text-zinc-950">
+                  Reject Company Account
+                </h3>
+                <p className="text-xs text-zinc-500 mt-0.5">
+                  {rejectTargetUser.companyName || 'Unnamed Company'} · {rejectTargetUser.email}
+                </p>
+              </div>
+              <button
+                type="button"
+                disabled={busyUserUid === rejectTargetUser.uid}
+                onClick={() => {
+                  setRejectTargetUser(null);
+                  setRejectError('');
+                }}
+                className="p-1 text-zinc-400 hover:text-zinc-900 rounded-md"
+                aria-label="Close modal"
+              >
+                <X className="w-4 h-4" />
+              </button>
+            </div>
+
+            <p className="text-xs text-zinc-600 leading-relaxed">
+              This will block recruiting access for this company and send an email notification with your rejection reason to <span className="font-medium text-zinc-900">{rejectTargetUser.email}</span>.
+            </p>
+
+            <div className="space-y-1.5">
+              <label htmlFor="reject-reason-textarea" className="block text-xs font-medium text-zinc-800">
+                Rejection Reason (required)
+              </label>
+              <textarea
+                id="reject-reason-textarea"
+                rows={4}
+                maxLength={600}
+                value={rejectReasonInput}
+                onChange={(e) => {
+                  setRejectReasonInput(e.target.value);
+                  if (rejectError) setRejectError('');
+                }}
+                placeholder="Explain why the company registration could not be approved (e.g., incomplete business details, unverified domain, missing website)..."
+                className="w-full rounded-lg border border-zinc-300 px-3 py-2 text-xs text-zinc-900 focus:border-zinc-900 focus:outline-none"
+              />
+              <div className="flex items-center justify-between text-[11px] text-zinc-400">
+                <span>Shown to the company in their dashboard and email</span>
+                <span className="tabular-nums">{rejectReasonInput.length}/600</span>
+              </div>
+              {rejectError && <p className="text-xs text-red-700 font-medium">{rejectError}</p>}
+            </div>
+
+            <div className="flex items-center justify-end gap-2 pt-2 border-t border-zinc-100">
+              <button
+                type="button"
+                disabled={busyUserUid === rejectTargetUser.uid}
+                onClick={() => {
+                  setRejectTargetUser(null);
+                  setRejectError('');
+                }}
+                className="saas-btn-secondary px-3.5 py-2 text-xs"
+              >
+                Cancel
+              </button>
+              <button
+                type="button"
+                disabled={busyUserUid === rejectTargetUser.uid}
+                onClick={() => void handleConfirmRejectUser()}
+                className="px-3.5 py-2 rounded-lg bg-red-700 text-white text-xs font-medium hover:bg-red-800 disabled:opacity-50 transition-colors"
+              >
+                {busyUserUid === rejectTargetUser.uid ? 'Rejecting...' : 'Reject & Send Email'}
+              </button>
+            </div>
+          </div>
         </div>
       )}
     </div>

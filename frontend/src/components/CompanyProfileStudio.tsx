@@ -297,8 +297,8 @@ export const CompanyProfileStudio: React.FC<CompanyProfileStudioProps> = ({
       let includeRequestTs = false;
 
       if (requestVerificationAfter) {
-        if (!comp.requiredComplete || comp.overallPercentage !== 100) {
-          throw new Error('Complete all required and optional profile fields (100%) before requesting verification.');
+        if (!comp.requiredComplete || comp.overallPercentage < 95) {
+          throw new Error('Complete all required fields and reach at least 95% profile completion before requesting verification.');
         }
         nextStatus = 'pending_review';
         includeRequestTs = true;
@@ -418,7 +418,7 @@ export const CompanyProfileStudio: React.FC<CompanyProfileStudioProps> = ({
           actorUid: userUid,
           actorEmail: userEmail.toLowerCase(),
           actorRole: 'owner',
-          reason: 'Company profile reached 100% completion and was submitted for Super Admin verification.',
+          reason: `Company profile reached ${comp.overallPercentage}% completion (95%+ eligible) and was submitted for Super Admin verification.`,
           createdAt: serverTimestamp(),
         });
       }
@@ -686,7 +686,7 @@ export const CompanyProfileStudio: React.FC<CompanyProfileStudioProps> = ({
                   : dirty
                   ? 'Save your latest changes first'
                   : !completion.eligibleForVerification
-                  ? 'Reach 100% completion (all required and optional fields) to unlock verification'
+                  ? 'Reach at least 95% completion with all required fields filled to unlock verification'
                   : storedStatus === 'verified'
                   ? 'Already verified'
                   : storedStatus === 'pending_review'
@@ -1296,7 +1296,7 @@ export const CompanyProfileStudio: React.FC<CompanyProfileStudioProps> = ({
                 </>
               )}
               <div className="border-t border-zinc-100 pt-3 text-[11px] text-zinc-500 leading-relaxed">
-                Saved company details automatically populate Job Studio, AI job descriptions, and your public career page. Completing 100% grants <span className="font-medium text-zinc-800">Eligible</span> status — verification requires Super Admin approval.
+                Saved company details automatically populate Job Studio, AI job descriptions, and your public career page. Reaching 95%+ (or 100%) grants <span className="font-medium text-zinc-800">Eligible</span> status — the Trusted / Verified badge is turned on by a Super Admin.
               </div>
             </div>
           </div>
@@ -1738,7 +1738,7 @@ export const CompanyProfileStudio: React.FC<CompanyProfileStudioProps> = ({
           </div>
           {historyLogs.length === 0 ? (
             <div className="p-8 text-center text-xs text-zinc-500">
-              No verification events recorded yet. Submit once your profile reaches 100% completion.
+              No verification events recorded yet. Submit once your profile reaches at least 95% completion.
             </div>
           ) : (
             historyLogs.map((log) => (

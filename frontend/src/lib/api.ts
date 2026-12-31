@@ -1141,3 +1141,39 @@ export async function apiValidateCompanyProfile(
   }>(res);
 }
 
+export type CompanyDecisionEmailType =
+  | 'account_approved'
+  | 'account_rejected'
+  | 'account_suspended'
+  | 'verification_approved'
+  | 'verification_changes_requested'
+  | 'verification_rejected'
+  | 'verification_suspended'
+  | 'verification_revoked';
+
+export async function apiSendCompanyDecisionEmail(payload: {
+  decision: CompanyDecisionEmailType;
+  recipientEmail: string;
+  companyName: string;
+  contactName?: string;
+  reason?: string;
+  dashboardUrl?: string;
+  trustGrantType?: 'profile_100' | 'profile_95' | 'admin_trust';
+}) {
+  const headers = await getAuthHeaders();
+  const res = await fetch(apiUrl('/api/admin/company-decision-email'), {
+    method: 'POST',
+    headers,
+    body: JSON.stringify(payload),
+  });
+  return parseResponse<{
+    ok: boolean;
+    emailSent: boolean;
+    smtpConfigured: boolean;
+    emailProviderLabel: string;
+    recipientEmail: string;
+    error?: string;
+  }>(res);
+}
+
+

@@ -76,7 +76,7 @@ service cloud.firestore {
           exists(/databases/$(database)/documents/users/$(request.auth.uid))
           && get(/databases/$(database)/documents/users/$(request.auth.uid)).data.status == 'active'
           && (!('verificationStatus' in get(/databases/$(database)/documents/users/$(request.auth.uid)).data)
-              || get(/databases/$(database)/documents/users/$(request.auth.uid)).data.verificationStatus != 'pending_review')
+              || !(get(/databases/$(database)/documents/users/$(request.auth.uid)).data.verificationStatus in ['pending_review', 'rejected']))
         )
       );
     }
@@ -97,7 +97,7 @@ service cloud.firestore {
         && data.keys().hasOnly([
           'uid', 'displayName', 'email', 'companyName',
           'companyWebsite', 'country', 'companySize', 'industry',
-          'recruiterRole', 'linkedInUrl', 'verificationStatus', 'onboardingCompleted',
+          'recruiterRole', 'linkedInUrl', 'verificationStatus', 'rejectionReason', 'onboardingCompleted',
           'hrReplyToEmail', 'emailSignature',
           'role', 'status', 'createdAt', 'updatedAt'
         ])
@@ -111,7 +111,8 @@ service cloud.firestore {
         && (!('industry' in data) || isValidString(data.industry, 0, 80))
         && (!('recruiterRole' in data) || isValidString(data.recruiterRole, 0, 80))
         && (!('linkedInUrl' in data) || isValidString(data.linkedInUrl, 0, 240))
-        && (!('verificationStatus' in data) || data.verificationStatus in ['domain_verified', 'website_verified', 'pending_review'])
+        && (!('verificationStatus' in data) || data.verificationStatus in ['domain_verified', 'website_verified', 'pending_review', 'rejected'])
+        && (!('rejectionReason' in data) || isValidString(data.rejectionReason, 0, 600))
         && (!('onboardingCompleted' in data) || data.onboardingCompleted is bool)
         && (!('hrReplyToEmail' in data) || isValidString(data.hrReplyToEmail, 0, 140))
         && (!('emailSignature' in data) || isValidString(data.emailSignature, 0, 300))
@@ -543,7 +544,7 @@ service cloud.firestore {
           'linkedInUrl', 'facebookUrl', 'twitterUrl', 'profileCompletion',
           'requiredComplete', 'sectionCompletion', 'missingFields',
           'companyVerificationStatus', 'verificationRequestedAt', 'verifiedAt',
-          'verifiedByUid', 'verifiedByEmail', 'verificationReason', 'adminNotes',
+          'verifiedByUid', 'verifiedByEmail', 'verificationReason', 'trustedBadgeSource', 'adminNotes',
           'createdAt', 'updatedAt'
         ])
         && data.companyId == companyId
@@ -582,6 +583,7 @@ service cloud.firestore {
         && (!('verifiedByUid' in data) || isValidString(data.verifiedByUid, 0, 128))
         && (!('verifiedByEmail' in data) || isValidString(data.verifiedByEmail, 0, 140))
         && (!('verificationReason' in data) || isValidString(data.verificationReason, 0, 600))
+        && (!('trustedBadgeSource' in data) || data.trustedBadgeSource in ['', 'profile_100', 'profile_95', 'admin_trust'])
         && (!('adminNotes' in data) || isValidString(data.adminNotes, 0, 1000))
         && data.createdAt is timestamp
         && data.updatedAt is timestamp;
@@ -596,7 +598,7 @@ service cloud.firestore {
           'description', 'missionStatement', 'companyType', 'foundedYear',
           'website', 'country', 'city', 'headquarters', 'officeLocations',
           'logoUrl', 'brandColor', 'linkedInUrl', 'facebookUrl', 'twitterUrl',
-          'profileCompletion', 'verificationBadgeStatus', 'verifiedAt', 'updatedAt'
+          'profileCompletion', 'verificationBadgeStatus', 'trustedBadgeSource', 'verifiedAt', 'updatedAt'
         ])
         && data.companyId == companyId
         && isValidString(data.companyName, 2, 120)
@@ -619,6 +621,7 @@ service cloud.firestore {
         && (!('twitterUrl' in data) || isValidString(data.twitterUrl, 0, 240))
         && data.profileCompletion is number && data.profileCompletion >= 0 && data.profileCompletion <= 100
         && data.verificationBadgeStatus in ['verified', 'none']
+        && (!('trustedBadgeSource' in data) || data.trustedBadgeSource in ['', 'profile_100', 'profile_95', 'admin_trust'])
         && (!('verifiedAt' in data) || data.verifiedAt == null || data.verifiedAt is timestamp)
         && data.updatedAt is timestamp;
     }
@@ -743,7 +746,7 @@ service cloud.firestore {
             && request.auth.uid != userId
             && !isTargetAdmin(userId)
             && incoming().diff(existing()).affectedKeys().hasOnly([
-              'verificationStatus', 'status', 'updatedAt'
+              'verificationStatus', 'rejectionReason', 'status', 'updatedAt'
             ])) ||
           (request.auth.uid == userId
             && incoming().diff(existing()).affectedKeys().hasOnly([
@@ -1222,12 +1225,13 @@ service cloud.firestore {
             && incoming().companyVerificationStatus in ['incomplete', 'eligible']
             && (incoming().companyVerificationStatus != 'eligible'
                 || (incoming().requiredComplete == true
-                    && incoming().profileCompletion == 100
+                    && incoming().profileCompletion >= 95
                     && isCompanyRequiredFieldsComplete(incoming())))
             && (!('verifiedAt' in incoming()) || incoming().verifiedAt == null)
             && (!('verifiedByUid' in incoming()) || incoming().verifiedByUid == '')
             && (!('verifiedByEmail' in incoming()) || incoming().verifiedByEmail == '')
             && (!('verificationReason' in incoming()) || incoming().verificationReason == '')
+            && (!('trustedBadgeSource' in incoming()) || incoming().trustedBadgeSource == '')
             && (!('adminNotes' in incoming()) || incoming().adminNotes == ''))
         );
       allow update: if isValidId(companyId)
@@ -1252,11 +1256,11 @@ service cloud.firestore {
           (isCompanyRole(companyId, ['hr_manager'])
             && !incoming().diff(existing()).affectedKeys().hasAny([
               'companyVerificationStatus', 'verificationRequestedAt',
-              'verifiedAt', 'verifiedByUid', 'verifiedByEmail', 'verificationReason', 'adminNotes'
+              'verifiedAt', 'verifiedByUid', 'verifiedByEmail', 'verificationReason', 'trustedBadgeSource', 'adminNotes'
             ])) ||
           (request.auth.uid == companyId
             && !incoming().diff(existing()).affectedKeys().hasAny([
-              'verifiedAt', 'verifiedByUid', 'verifiedByEmail', 'verificationReason', 'adminNotes'
+              'verifiedAt', 'verifiedByUid', 'verifiedByEmail', 'verificationReason', 'trustedBadgeSource', 'adminNotes'
             ])
             && (
               // Case A: Owner keeps existing verification status (e.g. editing profile while verified/pending/suspended)
@@ -1267,13 +1271,13 @@ service cloud.firestore {
                 && incoming().companyVerificationStatus in ['incomplete', 'eligible']
                 && (incoming().companyVerificationStatus != 'eligible'
                     || (incoming().requiredComplete == true
-                        && incoming().profileCompletion == 100
+                        && incoming().profileCompletion >= 95
                         && isCompanyRequiredFieldsComplete(incoming())))) ||
-              // Case C: Owner submits 100% complete profile for Super Admin review
+              // Case C: Owner submits 95%+ complete profile for Super Admin review
               (existing().companyVerificationStatus in ['eligible', 'incomplete', 'changes_requested', 'rejected']
                 && incoming().companyVerificationStatus == 'pending_review'
                 && incoming().requiredComplete == true
-                && incoming().profileCompletion == 100
+                && incoming().profileCompletion >= 95
                 && isCompanyRequiredFieldsComplete(incoming())
                 && incoming().verificationRequestedAt == request.time)
             ))

@@ -59,6 +59,8 @@ export const COMPANY_SIZES: Array<'1-10' | '11-50' | '51-200' | '201-1000' | '10
   '1000+',
 ];
 
+export const VERIFICATION_ELIGIBLE_THRESHOLD = 95;
+
 export const VERIFICATION_STATUS_META: Record<
   CompanyVerificationStatus,
   { label: string; toneClass: string; description: string }
@@ -66,12 +68,12 @@ export const VERIFICATION_STATUS_META: Record<
   incomplete: {
     label: 'Incomplete',
     toneClass: 'text-zinc-600 bg-zinc-100 border-zinc-200',
-    description: 'Complete all required and optional company profile fields to reach 100% eligibility.',
+    description: 'Complete all required fields and reach at least 95% profile completion to become eligible for a Trusted badge.',
   },
   eligible: {
     label: 'Eligible',
     toneClass: 'text-zinc-900 bg-zinc-100 border-zinc-300',
-    description: 'Your profile is 100% complete and eligible for verification review. Submit when ready.',
+    description: 'Your profile reached 95%+ completion and is eligible for Trusted badge review. Submit when ready.',
   },
   pending_review: {
     label: 'Pending Review',
@@ -79,9 +81,9 @@ export const VERIFICATION_STATUS_META: Record<
     description: 'A HireMe Super Admin is reviewing your company profile and submitted details.',
   },
   verified: {
-    label: 'Verified',
+    label: 'Trusted / Verified',
     toneClass: 'text-emerald-900 bg-emerald-50 border-emerald-200',
-    description: 'Your organization is officially verified. Your badge appears automatically across all job posts.',
+    description: 'Your organization carries the Trusted / Verified badge across your public career page and all job posts.',
   },
   changes_requested: {
     label: 'Changes Requested',
@@ -286,7 +288,7 @@ export function computeCompanyCompletion(profile: Partial<CompanyProfileFields>)
   const rawPercentage = Math.max(0, Math.min(100, Math.round(rawEarned)));
   // Hard invariant: company can never reach 100% if any required field is missing
   const overallPercentage = requiredComplete ? rawPercentage : Math.min(89, rawPercentage);
-  const eligibleForVerification = requiredComplete && overallPercentage === 100;
+  const eligibleForVerification = requiredComplete && overallPercentage >= VERIFICATION_ELIGIBLE_THRESHOLD;
 
   return {
     overallPercentage,
