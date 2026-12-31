@@ -36,6 +36,7 @@ import {
   type EmailProviderChoice,
 } from './emailConfig.ts';
 import { cronConfigManager } from './cronConfig.ts';
+import { normalizeAndValidateCompanyProfile } from './lib/companyProfile.ts';
 import {
   getFirestoreSyncStatus,
   hydrateAdminSecretsOnBoot,
@@ -907,6 +908,108 @@ app.post('/api/onboarding/verify-company', requireFirebaseAuth, async (req, res)
     });
   } catch (err) {
     res.status(500).json({ error: sanitizeServerError(err, 'Unable to verify company details') });
+  }
+});
+
+// ---------------------------------------------------------------------------
+// 0b. Manual Company Profile Validation & Weighted Completion (No AI / Scraping)
+// ---------------------------------------------------------------------------
+app.post('/api/company/profile/validate', requireFirebaseAuth, async (req, res) => {
+  try {
+    const uid = req.firebaseUser!.uid;
+    const clientIp = getClientIp(req);
+    if (
+      !checkPublicRateLimit(`cprof:ip:${clientIp}`, 60, 15 * 60_000) ||
+      !checkPublicRateLimit(`cprof:uid:${uid}`, 40, 15 * 60_000)
+    ) {
+      res.status(429).json({ error: 'Too many profile updates. Please wait a moment and try again.' });
+      return;
+    }
+
+    const result = normalizeAndValidateCompanyProfile(req.body || {});
+    if (!result.ok) {
+      res.status(400).json({ error: result.error });
+      return;
+    }
+
+    res.json({
+      ok: true,
+      normalized: result.normalized,
+      completion: result.completion,
+      publicProjection: result.publicProjection,
+    });
+  } catch (err) {
+    res.status(500).json({ error: sanitizeServerError(err, 'Failed to validate company profile') });
+  }
+});
+
+// Public-safe read-by-ID endpoint for company career pages (never exposes private contact/docs/admin notes)
+app.get('/api/public/companies/:companyId', async (req, res) => {
+  const companyId = String(req.params.companyId || '').trim();
+  if (!/^[a-zA-Z0-9_-]{1,128}$/.test(companyId)) {
+    res.status(400).json({ error: 'Invalid company ID.' });
+    return;
+  }
+  const fb = getFirebaseConfigMeta();
+  if (!fb) {
+    res.status(503).json({ error: 'Database configuration unavailable.' });
+    return;
+  }
+  try {
+    const controller = new AbortController();
+    const timer = setTimeout(() => controller.abort(), 3000);
+    const url = `https://firestore.googleapis.com/v1/projects/${fb.projectId}/databases/${fb.databaseId}/documents/public_companies/${companyId}`;
+    const resp = await fetch(url, { signal: controller.signal }).finally(() => clearTimeout(timer));
+    if (resp.status === 404) {
+      res.status(404).json({ error: 'Company profile not found.' });
+      return;
+    }
+    if (!resp.ok) {
+      res.status(502).json({ error: 'Unable to load company profile right now.' });
+      return;
+    }
+    const raw = (await resp.json()) as {
+      fields?: Record<string, {
+        stringValue?: string;
+        integerValue?: string;
+        doubleValue?: number;
+        timestampValue?: string;
+        arrayValue?: { values?: Array<{ stringValue?: string }> };
+      }>;
+    };
+    const f = raw.fields || {};
+    const str = (k: string) => f[k]?.stringValue || '';
+    const num = (k: string): number | null => {
+      if (f[k]?.integerValue !== undefined) return Number(f[k].integerValue);
+      if (f[k]?.doubleValue !== undefined) return Number(f[k].doubleValue);
+      return null;
+    };
+    res.json({
+      companyId,
+      companyName: str('companyName'),
+      industry: str('industry'),
+      companySize: str('companySize'),
+      tagline: str('tagline'),
+      description: str('description'),
+      missionStatement: str('missionStatement'),
+      companyType: str('companyType'),
+      foundedYear: num('foundedYear'),
+      website: str('website'),
+      country: str('country'),
+      city: str('city'),
+      headquarters: str('headquarters'),
+      officeLocations: (f.officeLocations?.arrayValue?.values || []).map((v) => v.stringValue || '').filter(Boolean),
+      logoUrl: str('logoUrl'),
+      brandColor: str('brandColor') || '#09090b',
+      linkedInUrl: str('linkedInUrl'),
+      facebookUrl: str('facebookUrl'),
+      twitterUrl: str('twitterUrl'),
+      profileCompletion: num('profileCompletion') ?? 0,
+      verificationBadgeStatus: str('verificationBadgeStatus') === 'verified' ? 'verified' : 'none',
+      verifiedAt: f.verifiedAt?.timestampValue || null,
+    });
+  } catch (err) {
+    res.status(500).json({ error: sanitizeServerError(err, 'Unable to load company profile') });
   }
 });
 
@@ -4700,6 +4803,11 @@ async function injectJobOgMeta(html: string, jobId: string): Promise<string> {
     if (!fields || fields.status?.stringValue !== 'published') return html;
     const pubState = fields.postingDetails?.mapValue?.fields?.publishingState?.stringValue;
     if (pubState && pubState !== 'active') return html;
+    const deadlineStr = fields.postingDetails?.mapValue?.fields?.applicationDeadline?.stringValue || '';
+    if (/^20\d{2}-(0[1-9]|1[0-2])-(0[1-9]|[12]\d|3[01])$/.test(deadlineStr)) {
+      const [y, m, d] = deadlineStr.split('-').map(Number);
+      if (Date.UTC(y, m - 1, d + 1) <= Date.now()) return html;
+    }
 
     const title = fields.title?.stringValue || 'Open Role';
     const companyName = fields.companyName?.stringValue || 'HireMe';

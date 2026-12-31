@@ -81,6 +81,7 @@ import {
   type UserProfile,
 } from '../types';
 import { getJobStageMeta, isJobEditable, isJobPipelineActive } from '../lib/workflow';
+import { AdminCompanyVerificationTab } from './AdminCompanyVerificationTab';
 
 interface SuperAdminPanelProps {
   user: User;
@@ -89,7 +90,7 @@ interface SuperAdminPanelProps {
   onNavigate: (path: string) => void;
 }
 
-type AdminTab = 'users' | 'roles' | 'keys' | 'agents' | 'platform';
+type AdminTab = 'users' | 'verification' | 'roles' | 'keys' | 'agents' | 'platform';
 type LlmPlatformChoice = 'groq' | 'openrouter';
 
 interface FreeModelRecommendation2026 {
@@ -2188,6 +2189,7 @@ export const SuperAdminPanel: React.FC<SuperAdminPanelProps> = ({
                 isAdminUser
                   ? ([
                       ['users', `Companies (${usersList.length})`],
+                      ['verification', 'Verification'],
                       ['roles', `Team (${roleInvites.length + legacyAdminsWithoutInvite.length + 1})`],
                       ['keys', 'API Keys & Mail'],
                       ['agents', `AI Agents (${agentStatus?.agentConfigs.length || 6})`],
@@ -2195,6 +2197,7 @@ export const SuperAdminPanel: React.FC<SuperAdminPanelProps> = ({
                     ] as const)
                   : ([
                       ['users', `Companies (${usersList.length})`],
+                      ['verification', 'Verification'],
                       ['platform', 'Jobs & Archives'],
                     ] as const)
               ).map(([tabKey, label]) => (
@@ -2212,6 +2215,16 @@ export const SuperAdminPanel: React.FC<SuperAdminPanelProps> = ({
                 </button>
               ))}
             </div>
+
+            {/* TAB 1b: COMPANY VERIFICATION REVIEW (SUPER ADMIN + MODERATOR REVIEW MODE) */}
+            {activeTab === 'verification' && isAuthorized && (
+              <AdminCompanyVerificationTab
+                adminUid={user.uid}
+                adminEmail={getEffectiveUserEmail(user)}
+                isSuperAdmin={isAdminUser}
+                isModerator={isModeratorUser}
+              />
+            )}
 
             {/* TAB 1: USERS & APPROVALS */}
             {activeTab === 'users' && (
@@ -2724,6 +2737,43 @@ export const SuperAdminPanel: React.FC<SuperAdminPanelProps> = ({
                         </div>
                       );
                     })}
+                  </div>
+                </div>
+
+                {/* Staff Role Permissions Matrix */}
+                <div className="lg:col-span-12 saas-surface rounded-2xl overflow-hidden">
+                  <div className="px-6 py-3.5 border-b border-zinc-950/[0.08]">
+                    <h3 className="font-display text-xs font-bold uppercase tracking-wider text-zinc-950">
+                      Staff Role Permissions Matrix
+                    </h3>
+                  </div>
+                  <div className="overflow-x-auto">
+                    <table className="w-full text-left text-xs">
+                      <thead className="bg-zinc-50 border-b border-zinc-200 text-[11px] text-zinc-500">
+                        <tr>
+                          <th className="px-6 py-2.5 font-medium">Capability</th>
+                          <th className="px-6 py-2.5 font-medium text-center">Moderator</th>
+                          <th className="px-6 py-2.5 font-medium text-center">Super Admin</th>
+                        </tr>
+                      </thead>
+                      <tbody className="divide-y divide-zinc-100 text-zinc-700">
+                        {[
+                          ['Approve / suspend non-admin company workspaces', 'Yes', 'Yes'],
+                          ['Review verification queue, docs & audit log', 'Yes', 'Yes'],
+                          ['Save internal review notes & request changes on pending profiles', 'Yes', 'Yes'],
+                          ['Approve, reject, suspend, or revoke public Verified badge', '—', 'Yes'],
+                          ['Publish / unpublish draft & published job postings', 'Yes', 'Yes'],
+                          ['Manage API keys, email, cron & AI agent configuration', '—', 'Yes'],
+                          ['Invite, switch, or revoke staff roles & delete records', '—', 'Yes'],
+                        ].map(([cap, mod, adm]) => (
+                          <tr key={cap}>
+                            <td className="px-6 py-2.5">{cap}</td>
+                            <td className={`px-6 py-2.5 text-center font-medium ${mod === 'Yes' ? 'text-emerald-700' : 'text-zinc-400'}`}>{mod}</td>
+                            <td className="px-6 py-2.5 text-center font-medium text-emerald-700">{adm}</td>
+                          </tr>
+                        ))}
+                      </tbody>
+                    </table>
                   </div>
                 </div>
               </div>

@@ -51,6 +51,9 @@ const SuperAdminPanel = lazy(() =>
 const CandidateStatusPage = lazy(() =>
   import('./components/CandidateStatusPage').then((m) => ({ default: m.CandidateStatusPage }))
 );
+const PublicCompanyProfilePage = lazy(() =>
+  import('./components/PublicCompanyProfilePage').then((m) => ({ default: m.PublicCompanyProfilePage }))
+);
 
 function RouteLoader() {
   return (
@@ -376,6 +379,16 @@ function AppShell() {
     return (
       <Suspense fallback={<RouteLoader />}>
         <CandidateStatusPage statusToken={statusMatch[1]} onNavigate={navigate} />
+      </Suspense>
+    );
+  }
+
+  // Public Company Career Page (/company/:companyId) — no auth required
+  const companyMatch = pathname.match(/^\/company\/([a-zA-Z0-9_-]{1,128})\/?$/);
+  if (companyMatch) {
+    return (
+      <Suspense fallback={<RouteLoader />}>
+        <PublicCompanyProfilePage companyId={companyMatch[1]} />
       </Suspense>
     );
   }

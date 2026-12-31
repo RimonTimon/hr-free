@@ -375,6 +375,149 @@
         "updatedAt": { "type": "string", "format": "date-time" }
       },
       "required": ["companyId", "name", "roleTitle", "department", "language", "createdAt", "updatedAt"]
+    },
+    "CompanyProfile": {
+      "title": "CompanyProfile",
+      "description": "Private full company profile with weighted completion and verification state (owner and staff only)",
+      "type": "object",
+      "properties": {
+        "companyId": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "ownerUid": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "companyName": { "type": "string", "maxLength": 120 },
+        "industry": { "type": "string", "maxLength": 80 },
+        "companySize": { "type": "string", "enum": ["", "1-10", "11-50", "51-200", "201-1000", "1000+"] },
+        "tagline": { "type": "string", "maxLength": 160 },
+        "description": { "type": "string", "maxLength": 2500 },
+        "missionStatement": { "type": "string", "maxLength": 800 },
+        "companyType": { "type": "string", "maxLength": 80 },
+        "foundedYear": { "type": "number" },
+        "website": { "type": "string", "maxLength": 240 },
+        "registrationNumber": { "type": "string", "maxLength": 120 },
+        "officialEmail": { "type": "string", "maxLength": 140 },
+        "officialPhone": { "type": "string", "maxLength": 40 },
+        "contactPersonName": { "type": "string", "maxLength": 120 },
+        "contactPersonRole": { "type": "string", "maxLength": 80 },
+        "country": { "type": "string", "maxLength": 80 },
+        "city": { "type": "string", "maxLength": 80 },
+        "headquarters": { "type": "string", "maxLength": 240 },
+        "officeLocations": { "type": "array" },
+        "logoUrl": { "type": "string", "maxLength": 500 },
+        "brandColor": { "type": "string", "maxLength": 20 },
+        "linkedInUrl": { "type": "string", "maxLength": 240 },
+        "facebookUrl": { "type": "string", "maxLength": 240 },
+        "twitterUrl": { "type": "string", "maxLength": 240 },
+        "profileCompletion": { "type": "number", "minimum": 0, "maximum": 100 },
+        "requiredComplete": { "type": "boolean" },
+        "sectionCompletion": { "type": "object" },
+        "missingFields": { "type": "array" },
+        "companyVerificationStatus": { "type": "string", "enum": ["incomplete", "eligible", "pending_review", "verified", "changes_requested", "rejected", "suspended"] },
+        "verificationRequestedAt": { "type": "string", "format": "date-time" },
+        "verifiedAt": { "type": "string", "format": "date-time" },
+        "verifiedByUid": { "type": "string", "maxLength": 128 },
+        "verifiedByEmail": { "type": "string", "maxLength": 140 },
+        "verificationReason": { "type": "string", "maxLength": 600 },
+        "adminNotes": { "type": "string", "maxLength": 1000 },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["companyId", "ownerUid", "companyName", "profileCompletion", "requiredComplete", "companyVerificationStatus", "createdAt", "updatedAt"]
+    },
+    "PublicCompanyProfile": {
+      "title": "PublicCompanyProfile",
+      "description": "Public-safe company profile projection without private emails, phone numbers, registration IDs, or admin notes",
+      "type": "object",
+      "properties": {
+        "companyId": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "companyName": { "type": "string", "maxLength": 120 },
+        "industry": { "type": "string", "maxLength": 80 },
+        "companySize": { "type": "string", "maxLength": 20 },
+        "tagline": { "type": "string", "maxLength": 160 },
+        "description": { "type": "string", "maxLength": 2500 },
+        "missionStatement": { "type": "string", "maxLength": 800 },
+        "companyType": { "type": "string", "maxLength": 80 },
+        "foundedYear": { "type": "number" },
+        "website": { "type": "string", "maxLength": 240 },
+        "country": { "type": "string", "maxLength": 80 },
+        "city": { "type": "string", "maxLength": 80 },
+        "headquarters": { "type": "string", "maxLength": 240 },
+        "officeLocations": { "type": "array" },
+        "logoUrl": { "type": "string", "maxLength": 500 },
+        "brandColor": { "type": "string", "maxLength": 20 },
+        "linkedInUrl": { "type": "string", "maxLength": 240 },
+        "facebookUrl": { "type": "string", "maxLength": 240 },
+        "twitterUrl": { "type": "string", "maxLength": 240 },
+        "profileCompletion": { "type": "number", "minimum": 0, "maximum": 100 },
+        "verificationBadgeStatus": { "type": "string", "enum": ["verified", "none"] },
+        "verifiedAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["companyId", "companyName", "profileCompletion", "verificationBadgeStatus", "updatedAt"]
+    },
+    "CompanyVerificationLog": {
+      "title": "CompanyVerificationLog",
+      "description": "Immutable audit log entry for company verification lifecycle events",
+      "type": "object",
+      "properties": {
+        "companyId": { "type": "string", "maxLength": 128 },
+        "action": { "type": "string", "enum": ["requested", "verified", "changes_requested", "rejected", "suspended", "revoked"] },
+        "previousStatus": { "type": "string", "enum": ["incomplete", "eligible", "pending_review", "verified", "changes_requested", "rejected", "suspended"] },
+        "nextStatus": { "type": "string", "enum": ["incomplete", "eligible", "pending_review", "verified", "changes_requested", "rejected", "suspended"] },
+        "actorUid": { "type": "string", "maxLength": 128 },
+        "actorEmail": { "type": "string", "maxLength": 140 },
+        "actorRole": { "type": "string", "enum": ["owner", "super_admin", "moderator"] },
+        "reason": { "type": "string", "maxLength": 600 },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["companyId", "action", "previousStatus", "nextStatus", "actorUid", "actorEmail", "actorRole", "reason", "createdAt"]
+    },
+    "CompanyPrivateDoc": {
+      "title": "CompanyPrivateDoc",
+      "description": "Private verification document metadata visible only to company owner and HireMe staff",
+      "type": "object",
+      "properties": {
+        "companyId": { "type": "string", "maxLength": 128 },
+        "docType": { "type": "string", "enum": ["trade_license", "incorporation_cert", "tax_id", "domain_proof", "other"] },
+        "label": { "type": "string", "maxLength": 120 },
+        "referenceNote": { "type": "string", "maxLength": 400 },
+        "documentUrl": { "type": "string", "maxLength": 500 },
+        "submittedByUid": { "type": "string", "maxLength": 128 },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["companyId", "docType", "label", "referenceNote", "submittedByUid", "createdAt"]
+    },
+    "CompanyMember": {
+      "title": "CompanyMember",
+      "description": "Multi-user company workspace role assignment foundation",
+      "type": "object",
+      "properties": {
+        "uid": { "type": "string", "maxLength": 128 },
+        "companyId": { "type": "string", "maxLength": 128 },
+        "email": { "type": "string", "maxLength": 140 },
+        "displayName": { "type": "string", "maxLength": 120 },
+        "role": { "type": "string", "enum": ["owner", "hr_manager", "hiring_manager"] },
+        "addedByUid": { "type": "string", "maxLength": 128 },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["uid", "companyId", "email", "role", "addedByUid", "createdAt", "updatedAt"]
+    },
+    "CompanyMemberInvite": {
+      "title": "CompanyMemberInvite",
+      "description": "Email-based invitation for company workspace teammates (HR Manager / Hiring Manager / Owner)",
+      "type": "object",
+      "properties": {
+        "companyId": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "email": { "type": "string", "maxLength": 140 },
+        "displayName": { "type": "string", "maxLength": 120 },
+        "role": { "type": "string", "enum": ["owner", "hr_manager", "hiring_manager"] },
+        "invitedByUid": { "type": "string", "maxLength": 128 },
+        "invitedByEmail": { "type": "string", "maxLength": 140 },
+        "status": { "type": "string", "enum": ["pending", "accepted"] },
+        "claimedUid": { "type": "string", "maxLength": 128 },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["companyId", "email", "role", "invitedByUid", "invitedByEmail", "status", "createdAt", "updatedAt"]
     }
   },
   "firestore": {
@@ -389,6 +532,30 @@
     "/role_invites/{inviteId}": {
       "schema": { "$ref": "#/entities/RoleInvite" },
       "description": "Manual email-based Admin and Moderator access invitations"
+    },
+    "/companies/{companyId}": {
+      "schema": { "$ref": "#/entities/CompanyProfile" },
+      "description": "Private full company profiles with weighted completion and verification workflow (owner and staff only)"
+    },
+    "/companies/{companyId}/verification_history/{logId}": {
+      "schema": { "$ref": "#/entities/CompanyVerificationLog" },
+      "description": "Immutable verification audit log for each company"
+    },
+    "/companies/{companyId}/private_docs/{docId}": {
+      "schema": { "$ref": "#/entities/CompanyPrivateDoc" },
+      "description": "Private verification document records visible only to owner and staff"
+    },
+    "/companies/{companyId}/members/{memberUid}": {
+      "schema": { "$ref": "#/entities/CompanyMember" },
+      "description": "Company workspace member role assignments"
+    },
+    "/companies/{companyId}/invites/{inviteId}": {
+      "schema": { "$ref": "#/entities/CompanyMemberInvite" },
+      "description": "Email-based company workspace teammate invitations"
+    },
+    "/public_companies/{companyId}": {
+      "schema": { "$ref": "#/entities/PublicCompanyProfile" },
+      "description": "Public-safe read-by-ID company profile projection and live Verified badge status"
     },
     "/jobs/{jobId}": {
       "schema": { "$ref": "#/entities/Job" },

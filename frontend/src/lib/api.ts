@@ -1121,3 +1121,23 @@ export async function apiRunAdminCronTest() {
     serviceAccount?: AdminAgentStatusResponse['serviceAccount'];
   }>(res);
 }
+
+export async function apiValidateCompanyProfile(
+  payload: import('../types').CompanyProfileFields
+) {
+  const headers = await getAuthHeaders();
+  const res = await fetch(apiUrl('/api/company/profile/validate'), {
+    method: 'POST',
+    headers,
+    body: JSON.stringify(payload),
+  });
+  return parseResponse<{
+    ok: boolean;
+    normalized: import('../types').CompanyProfileFields;
+    completion: import('../types').CompanyCompletionResult & {
+      sectionCompletion: Record<import('../types').CompanySectionKey, number>;
+    };
+    publicProjection: Record<string, unknown>;
+  }>(res);
+}
+

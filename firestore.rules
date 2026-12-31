@@ -514,6 +514,187 @@ service cloud.firestore {
         && data.updatedAt is timestamp;
     }
 
+    function isCompanyRequiredFieldsComplete(data) {
+      return isValidString(data.companyName, 2, 120)
+        && isValidString(data.industry, 2, 80)
+        && data.companySize in ['1-10', '11-50', '51-200', '201-1000', '1000+']
+        && isValidString(data.tagline, 5, 160)
+        && isValidString(data.description, 60, 2500)
+        && isValidString(data.companyType, 2, 80)
+        && data.foundedYear is number && data.foundedYear >= 1800 && data.foundedYear <= 2100
+        && isValidString(data.officialEmail, 5, 140)
+        && isValidString(data.contactPersonRole, 2, 80)
+        && isValidString(data.country, 2, 80)
+        && isValidString(data.city, 2, 80)
+        && isValidString(data.headquarters, 5, 240);
+    }
+
+    function isValidCompanyDoc(data, companyId) {
+      return data.keys().hasAll([
+          'companyId', 'ownerUid', 'companyName', 'profileCompletion',
+          'requiredComplete', 'companyVerificationStatus', 'createdAt', 'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'companyId', 'ownerUid', 'companyName', 'industry', 'companySize',
+          'tagline', 'description', 'missionStatement', 'companyType', 'foundedYear',
+          'website', 'registrationNumber', 'officialEmail', 'officialPhone',
+          'contactPersonName', 'contactPersonRole', 'country', 'city',
+          'headquarters', 'officeLocations', 'logoUrl', 'brandColor',
+          'linkedInUrl', 'facebookUrl', 'twitterUrl', 'profileCompletion',
+          'requiredComplete', 'sectionCompletion', 'missingFields',
+          'companyVerificationStatus', 'verificationRequestedAt', 'verifiedAt',
+          'verifiedByUid', 'verifiedByEmail', 'verificationReason', 'adminNotes',
+          'createdAt', 'updatedAt'
+        ])
+        && data.companyId == companyId
+        && isValidId(data.ownerUid)
+        && isValidString(data.companyName, 2, 120)
+        && (!('industry' in data) || isValidString(data.industry, 0, 80))
+        && (!('companySize' in data) || data.companySize in ['', '1-10', '11-50', '51-200', '201-1000', '1000+'])
+        && (!('tagline' in data) || isValidString(data.tagline, 0, 160))
+        && (!('description' in data) || isValidString(data.description, 0, 2500))
+        && (!('missionStatement' in data) || isValidString(data.missionStatement, 0, 800))
+        && (!('companyType' in data) || isValidString(data.companyType, 0, 80))
+        && (!('foundedYear' in data) || data.foundedYear == null || (data.foundedYear is number && data.foundedYear >= 1800 && data.foundedYear <= 2100))
+        && (!('website' in data) || isValidString(data.website, 0, 240))
+        && (!('registrationNumber' in data) || isValidString(data.registrationNumber, 0, 120))
+        && (!('officialEmail' in data) || isValidString(data.officialEmail, 0, 140))
+        && (!('officialPhone' in data) || isValidString(data.officialPhone, 0, 40))
+        && (!('contactPersonName' in data) || isValidString(data.contactPersonName, 0, 120))
+        && (!('contactPersonRole' in data) || isValidString(data.contactPersonRole, 0, 80))
+        && (!('country' in data) || isValidString(data.country, 0, 80))
+        && (!('city' in data) || isValidString(data.city, 0, 80))
+        && (!('headquarters' in data) || isValidString(data.headquarters, 0, 240))
+        && (!('officeLocations' in data) || isBoundedStringList(data.officeLocations, 10))
+        && (!('logoUrl' in data) || isValidString(data.logoUrl, 0, 500))
+        && (!('brandColor' in data) || isValidString(data.brandColor, 0, 20))
+        && (!('linkedInUrl' in data) || isValidString(data.linkedInUrl, 0, 240))
+        && (!('facebookUrl' in data) || isValidString(data.facebookUrl, 0, 240))
+        && (!('twitterUrl' in data) || isValidString(data.twitterUrl, 0, 240))
+        && data.profileCompletion is number && data.profileCompletion >= 0 && data.profileCompletion <= 100
+        && data.requiredComplete is bool
+        && (data.requiredComplete == true || data.profileCompletion <= 89)
+        && (!('sectionCompletion' in data) || (data.sectionCompletion is map && data.sectionCompletion.size() <= 6))
+        && (!('missingFields' in data) || isBoundedStringList(data.missingFields, 30))
+        && data.companyVerificationStatus in ['incomplete', 'eligible', 'pending_review', 'verified', 'changes_requested', 'rejected', 'suspended']
+        && (!('verificationRequestedAt' in data) || data.verificationRequestedAt == null || data.verificationRequestedAt is timestamp)
+        && (!('verifiedAt' in data) || data.verifiedAt == null || data.verifiedAt is timestamp)
+        && (!('verifiedByUid' in data) || isValidString(data.verifiedByUid, 0, 128))
+        && (!('verifiedByEmail' in data) || isValidString(data.verifiedByEmail, 0, 140))
+        && (!('verificationReason' in data) || isValidString(data.verificationReason, 0, 600))
+        && (!('adminNotes' in data) || isValidString(data.adminNotes, 0, 1000))
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidPublicCompanyDoc(data, companyId) {
+      return data.keys().hasAll([
+          'companyId', 'companyName', 'profileCompletion', 'verificationBadgeStatus', 'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'companyId', 'companyName', 'industry', 'companySize', 'tagline',
+          'description', 'missionStatement', 'companyType', 'foundedYear',
+          'website', 'country', 'city', 'headquarters', 'officeLocations',
+          'logoUrl', 'brandColor', 'linkedInUrl', 'facebookUrl', 'twitterUrl',
+          'profileCompletion', 'verificationBadgeStatus', 'verifiedAt', 'updatedAt'
+        ])
+        && data.companyId == companyId
+        && isValidString(data.companyName, 2, 120)
+        && (!('industry' in data) || isValidString(data.industry, 0, 80))
+        && (!('companySize' in data) || isValidString(data.companySize, 0, 20))
+        && (!('tagline' in data) || isValidString(data.tagline, 0, 160))
+        && (!('description' in data) || isValidString(data.description, 0, 2500))
+        && (!('missionStatement' in data) || isValidString(data.missionStatement, 0, 800))
+        && (!('companyType' in data) || isValidString(data.companyType, 0, 80))
+        && (!('foundedYear' in data) || data.foundedYear == null || (data.foundedYear is number && data.foundedYear >= 1800 && data.foundedYear <= 2100))
+        && (!('website' in data) || isValidString(data.website, 0, 240))
+        && (!('country' in data) || isValidString(data.country, 0, 80))
+        && (!('city' in data) || isValidString(data.city, 0, 80))
+        && (!('headquarters' in data) || isValidString(data.headquarters, 0, 240))
+        && (!('officeLocations' in data) || isBoundedStringList(data.officeLocations, 10))
+        && (!('logoUrl' in data) || isValidString(data.logoUrl, 0, 500))
+        && (!('brandColor' in data) || isValidString(data.brandColor, 0, 20))
+        && (!('linkedInUrl' in data) || isValidString(data.linkedInUrl, 0, 240))
+        && (!('facebookUrl' in data) || isValidString(data.facebookUrl, 0, 240))
+        && (!('twitterUrl' in data) || isValidString(data.twitterUrl, 0, 240))
+        && data.profileCompletion is number && data.profileCompletion >= 0 && data.profileCompletion <= 100
+        && data.verificationBadgeStatus in ['verified', 'none']
+        && (!('verifiedAt' in data) || data.verifiedAt == null || data.verifiedAt is timestamp)
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidCompanyVerificationLog(data, companyId) {
+      return data.keys().hasAll([
+          'companyId', 'action', 'previousStatus', 'nextStatus',
+          'actorUid', 'actorEmail', 'actorRole', 'reason', 'createdAt'
+        ])
+        && data.keys().hasOnly([
+          'companyId', 'action', 'previousStatus', 'nextStatus',
+          'actorUid', 'actorEmail', 'actorRole', 'reason', 'createdAt'
+        ])
+        && data.companyId == companyId
+        && data.action in ['requested', 'verified', 'changes_requested', 'rejected', 'suspended', 'revoked']
+        && data.previousStatus in ['incomplete', 'eligible', 'pending_review', 'verified', 'changes_requested', 'rejected', 'suspended']
+        && data.nextStatus in ['incomplete', 'eligible', 'pending_review', 'verified', 'changes_requested', 'rejected', 'suspended']
+        && isValidId(data.actorUid)
+        && isValidString(data.actorEmail, 3, 140)
+        && data.actorRole in ['owner', 'super_admin', 'moderator']
+        && isValidString(data.reason, 0, 600)
+        && data.createdAt is timestamp;
+    }
+
+    function isValidCompanyPrivateDoc(data, companyId) {
+      return data.keys().hasAll(['companyId', 'docType', 'label', 'referenceNote', 'submittedByUid', 'createdAt'])
+        && data.keys().hasOnly(['companyId', 'docType', 'label', 'referenceNote', 'documentUrl', 'submittedByUid', 'createdAt'])
+        && data.companyId == companyId
+        && data.docType in ['trade_license', 'incorporation_cert', 'tax_id', 'domain_proof', 'other']
+        && isValidString(data.label, 2, 120)
+        && isValidString(data.referenceNote, 0, 400)
+        && (!('documentUrl' in data) || data.documentUrl == '' || (isValidString(data.documentUrl, 8, 500) && data.documentUrl.matches('^https://.*')))
+        && isValidId(data.submittedByUid)
+        && data.createdAt is timestamp;
+    }
+
+    function isValidCompanyMember(data, companyId, memberUid) {
+      return data.keys().hasAll(['uid', 'companyId', 'email', 'role', 'addedByUid', 'createdAt', 'updatedAt'])
+        && data.keys().hasOnly(['uid', 'companyId', 'email', 'displayName', 'role', 'addedByUid', 'createdAt', 'updatedAt'])
+        && data.uid == memberUid
+        && data.companyId == companyId
+        && isValidString(data.email, 5, 140)
+        && (!('displayName' in data) || isValidString(data.displayName, 0, 120))
+        && data.role in ['owner', 'hr_manager', 'hiring_manager']
+        && isValidId(data.addedByUid)
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isCompanyRole(companyId, allowedRoles) {
+      return isVerifiedUser()
+        && exists(/databases/$(database)/documents/companies/$(companyId)/members/$(request.auth.uid))
+        && get(/databases/$(database)/documents/companies/$(companyId)/members/$(request.auth.uid)).data.role in allowedRoles;
+    }
+
+    function isValidCompanyMemberInvite(data, companyId) {
+      return data.keys().hasAll([
+          'companyId', 'email', 'role', 'invitedByUid', 'invitedByEmail', 'status', 'createdAt', 'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'companyId', 'email', 'displayName', 'role', 'invitedByUid',
+          'invitedByEmail', 'status', 'claimedUid', 'createdAt', 'updatedAt'
+        ])
+        && data.companyId == companyId
+        && isValidString(data.email, 5, 140)
+        && data.email == data.email.lower()
+        && (!('displayName' in data) || isValidString(data.displayName, 0, 120))
+        && data.role in ['owner', 'hr_manager', 'hiring_manager']
+        && isValidId(data.invitedByUid)
+        && isValidString(data.invitedByEmail, 5, 140)
+        && data.status in ['pending', 'accepted']
+        && (!('claimedUid' in data) || data.claimedUid == '' || isValidId(data.claimedUid))
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
     // -------------------------------------------------------------------------
     // Collection Rules
     // -------------------------------------------------------------------------
@@ -559,6 +740,7 @@ service cloud.firestore {
         && (
           isAdmin() ||
           (isModerator()
+            && request.auth.uid != userId
             && !isTargetAdmin(userId)
             && incoming().diff(existing()).affectedKeys().hasOnly([
               'verificationStatus', 'status', 'updatedAt'
@@ -720,7 +902,17 @@ service cloud.firestore {
             // Action 7: Terminal lock once 24h retention purge completes
             (existing().status == 'completed'
               && incoming().status == 'purged'
-              && incoming().diff(existing()).affectedKeys().hasOnly(['status', 'updatedAt']))
+              && incoming().diff(existing()).affectedKeys().hasOnly(['status', 'updatedAt'])) ||
+            // Action 8: Archive or unarchive non-purged job metadata without altering hiring stage
+            (incoming().status == existing().status
+              && incoming().diff(existing()).affectedKeys().hasOnly(['postingDetails', 'updatedAt'])
+              && 'postingDetails' in incoming()
+              && (
+                ('postingDetails' in existing()
+                  && incoming().postingDetails.diff(existing().postingDetails).affectedKeys().hasOnly(['publishingState'])) ||
+                (!('postingDetails' in existing())
+                  && incoming().postingDetails.keys().hasOnly(['publishingState']))
+              ))
           ))
         );
       allow delete: if isValidId(jobId) && isVerifiedUser() && (existing().companyId == request.auth.uid || isAdmin());
@@ -737,7 +929,7 @@ service cloud.firestore {
             && exists(/databases/$(database)/documents/jobs/$(jobId))
             && get(/databases/$(database)/documents/jobs/$(jobId)).data.companyId == request.auth.uid)
         );
-        // Public CV submissions ONLY permitted while parent job is strictly 'published'
+        // Public CV submissions ONLY permitted while parent job is strictly 'published', active, and before deadline (UTC end-of-day)
         allow create: if isValidId(jobId)
           && isValidId(appId)
           && isValidApplication(incoming(), jobId)
@@ -759,6 +951,19 @@ service cloud.firestore {
           && (!('postingDetails' in get(/databases/$(database)/documents/jobs/$(jobId)).data)
               || !('publishingState' in get(/databases/$(database)/documents/jobs/$(jobId)).data.postingDetails)
               || get(/databases/$(database)/documents/jobs/$(jobId)).data.postingDetails.publishingState == 'active')
+          && (!('postingDetails' in get(/databases/$(database)/documents/jobs/$(jobId)).data)
+              || !('applicationDeadline' in get(/databases/$(database)/documents/jobs/$(jobId)).data.postingDetails)
+              || get(/databases/$(database)/documents/jobs/$(jobId)).data.postingDetails.applicationDeadline == ''
+              || (
+                get(/databases/$(database)/documents/jobs/$(jobId)).data.postingDetails.applicationDeadline is string
+                && get(/databases/$(database)/documents/jobs/$(jobId)).data.postingDetails.applicationDeadline.size() == 10
+                && get(/databases/$(database)/documents/jobs/$(jobId)).data.postingDetails.applicationDeadline.matches('^20[2-9][0-9]-(0[1-9]|1[0-2])-(0[1-9]|[12][0-9]|3[01])$')
+                && (timestamp.date(
+                  int(get(/databases/$(database)/documents/jobs/$(jobId)).data.postingDetails.applicationDeadline[0:4]),
+                  int(get(/databases/$(database)/documents/jobs/$(jobId)).data.postingDetails.applicationDeadline[5:7]),
+                  int(get(/databases/$(database)/documents/jobs/$(jobId)).data.postingDetails.applicationDeadline[8:10])
+                ) + duration.value(24, 'h')) > request.time
+              ))
           && incoming().companyId == get(/databases/$(database)/documents/jobs/$(jobId)).data.companyId;
         allow update: if isValidId(jobId)
           && isValidId(appId)
@@ -994,6 +1199,228 @@ service cloud.firestore {
     // 10. Server-Managed Duplicate CV Prevention Locks (Client Access Strictly Denied)
     match /application_locks/{lockKey} {
       allow read, write: if false;
+    }
+
+    // 11. Private Company Profiles, Verification Audit Log, Private Docs & Members
+    match /companies/{companyId} {
+      allow get: if isValidId(companyId) && isSignedIn() && (
+        request.auth.uid == companyId ||
+        isStaff() ||
+        isCompanyRole(companyId, ['owner', 'hr_manager', 'hiring_manager'])
+      );
+      allow list: if isStaff();
+      allow create: if isValidId(companyId)
+        && isVerifiedUser()
+        && isValidCompanyDoc(incoming(), companyId)
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time
+        && (
+          isAdmin() ||
+          (request.auth.uid == companyId
+            && incoming().ownerUid == request.auth.uid
+            && incoming().companyVerificationStatus in ['incomplete', 'eligible']
+            && (incoming().companyVerificationStatus != 'eligible'
+                || (incoming().requiredComplete == true
+                    && incoming().profileCompletion == 100
+                    && isCompanyRequiredFieldsComplete(incoming())))
+            && (!('verifiedAt' in incoming()) || incoming().verifiedAt == null)
+            && (!('verifiedByUid' in incoming()) || incoming().verifiedByUid == '')
+            && (!('verifiedByEmail' in incoming()) || incoming().verifiedByEmail == '')
+            && (!('verificationReason' in incoming()) || incoming().verificationReason == '')
+            && (!('adminNotes' in incoming()) || incoming().adminNotes == ''))
+        );
+      allow update: if isValidId(companyId)
+        && isVerifiedUser()
+        && isValidCompanyDoc(incoming(), companyId)
+        && incoming().ownerUid == existing().ownerUid
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && (
+          isAdmin() ||
+          // Moderators can add internal review notes or return pending_review -> changes_requested (never verify/reject/suspend)
+          (isModerator()
+            && (
+              incoming().diff(existing()).affectedKeys().hasOnly(['adminNotes', 'updatedAt']) ||
+              (existing().companyVerificationStatus == 'pending_review'
+                && incoming().companyVerificationStatus == 'changes_requested'
+                && incoming().diff(existing()).affectedKeys().hasOnly([
+                  'companyVerificationStatus', 'verificationReason', 'adminNotes', 'updatedAt'
+                ]))
+            )) ||
+          // HR Managers may edit draft profile details without touching verification or admin fields
+          (isCompanyRole(companyId, ['hr_manager'])
+            && !incoming().diff(existing()).affectedKeys().hasAny([
+              'companyVerificationStatus', 'verificationRequestedAt',
+              'verifiedAt', 'verifiedByUid', 'verifiedByEmail', 'verificationReason', 'adminNotes'
+            ])) ||
+          (request.auth.uid == companyId
+            && !incoming().diff(existing()).affectedKeys().hasAny([
+              'verifiedAt', 'verifiedByUid', 'verifiedByEmail', 'verificationReason', 'adminNotes'
+            ])
+            && (
+              // Case A: Owner keeps existing verification status (e.g. editing profile while verified/pending/suspended)
+              (incoming().companyVerificationStatus == existing().companyVerificationStatus
+                && !incoming().diff(existing()).affectedKeys().hasAny(['verificationRequestedAt'])) ||
+              // Case B: Owner updates draft progress between incomplete <-> eligible (never self-verifies)
+              (existing().companyVerificationStatus in ['incomplete', 'eligible', 'changes_requested', 'rejected']
+                && incoming().companyVerificationStatus in ['incomplete', 'eligible']
+                && (incoming().companyVerificationStatus != 'eligible'
+                    || (incoming().requiredComplete == true
+                        && incoming().profileCompletion == 100
+                        && isCompanyRequiredFieldsComplete(incoming())))) ||
+              // Case C: Owner submits 100% complete profile for Super Admin review
+              (existing().companyVerificationStatus in ['eligible', 'incomplete', 'changes_requested', 'rejected']
+                && incoming().companyVerificationStatus == 'pending_review'
+                && incoming().requiredComplete == true
+                && incoming().profileCompletion == 100
+                && isCompanyRequiredFieldsComplete(incoming())
+                && incoming().verificationRequestedAt == request.time)
+            ))
+        );
+      allow delete: if isValidId(companyId) && isAdmin();
+
+      match /verification_history/{logId} {
+        allow get, list: if isValidId(companyId) && isSignedIn() && (
+          request.auth.uid == companyId ||
+          isStaff() ||
+          isCompanyRole(companyId, ['owner', 'hr_manager'])
+        );
+        allow create: if isValidId(companyId)
+          && isValidId(logId)
+          && isVerifiedUser()
+          && isValidCompanyVerificationLog(incoming(), companyId)
+          && incoming().actorUid == request.auth.uid
+          && incoming().createdAt == request.time
+          && (
+            (isAdmin() && incoming().actorRole == 'super_admin') ||
+            (isModerator()
+              && incoming().actorRole == 'moderator'
+              && incoming().action == 'changes_requested'
+              && incoming().nextStatus == 'changes_requested') ||
+            (request.auth.uid == companyId
+              && incoming().actorRole == 'owner'
+              && incoming().action == 'requested'
+              && incoming().nextStatus == 'pending_review')
+          );
+        allow update, delete: if false;
+      }
+
+      match /private_docs/{docId} {
+        allow get, list: if isValidId(companyId) && isSignedIn() && (
+          request.auth.uid == companyId ||
+          isStaff() ||
+          isCompanyRole(companyId, ['owner', 'hr_manager'])
+        );
+        allow create: if isValidId(companyId)
+          && isValidId(docId)
+          && isVerifiedUser()
+          && isValidCompanyPrivateDoc(incoming(), companyId)
+          && incoming().createdAt == request.time
+          && (isAdmin() || (request.auth.uid == companyId && incoming().submittedByUid == request.auth.uid));
+        allow update: if false;
+        allow delete: if isValidId(companyId) && isValidId(docId) && isVerifiedUser() && (isAdmin() || request.auth.uid == companyId);
+      }
+
+      match /members/{memberUid} {
+        allow get: if isValidId(companyId) && isValidId(memberUid) && isSignedIn() && (
+          request.auth.uid == companyId || request.auth.uid == memberUid || isStaff()
+        );
+        allow list: if isValidId(companyId) && isSignedIn() && (
+          request.auth.uid == companyId ||
+          isStaff() ||
+          isCompanyRole(companyId, ['owner', 'hr_manager'])
+        );
+        allow create: if isValidId(companyId)
+          && isValidId(memberUid)
+          && isVerifiedUser()
+          && isValidCompanyMember(incoming(), companyId, memberUid)
+          && incoming().createdAt == request.time
+          && incoming().updatedAt == request.time
+          && (isAdmin() || request.auth.uid == companyId);
+        allow update: if isValidId(companyId)
+          && isValidId(memberUid)
+          && isVerifiedUser()
+          && isValidCompanyMember(incoming(), companyId, memberUid)
+          && incoming().createdAt == existing().createdAt
+          && incoming().updatedAt == request.time
+          && (
+            isAdmin() ||
+            (request.auth.uid == companyId && (memberUid != companyId || incoming().role == 'owner'))
+          );
+        allow delete: if isValidId(companyId)
+          && isValidId(memberUid)
+          && isVerifiedUser()
+          && (isAdmin() || (request.auth.uid == companyId && memberUid != companyId));
+      }
+
+      match /invites/{inviteId} {
+        allow get: if isValidId(companyId) && isValidId(inviteId) && isVerifiedUser() && (
+          isAdmin() ||
+          request.auth.uid == companyId ||
+          (request.auth.token.email_verified == true
+            && request.auth.token.email is string
+            && existing().email == request.auth.token.email.lower())
+        );
+        allow list: if isValidId(companyId) && isSignedIn() && (request.auth.uid == companyId || isStaff());
+        allow create: if isValidId(companyId)
+          && isValidId(inviteId)
+          && isVerifiedUser()
+          && isValidCompanyMemberInvite(incoming(), companyId)
+          && incoming().status == 'pending'
+          && incoming().createdAt == request.time
+          && incoming().updatedAt == request.time
+          && (isAdmin() || (request.auth.uid == companyId && incoming().invitedByUid == request.auth.uid));
+        allow update: if isValidId(companyId)
+          && isValidId(inviteId)
+          && isVerifiedUser()
+          && isValidCompanyMemberInvite(incoming(), companyId)
+          && incoming().email == existing().email
+          && incoming().createdAt == existing().createdAt
+          && incoming().updatedAt == request.time
+          && (
+            isAdmin() ||
+            request.auth.uid == companyId ||
+            (request.auth.token.email_verified == true
+              && request.auth.token.email is string
+              && existing().email == request.auth.token.email.lower()
+              && incoming().role == existing().role
+              && incoming().invitedByUid == existing().invitedByUid
+              && incoming().invitedByEmail == existing().invitedByEmail
+              && incoming().status == 'accepted'
+              && incoming().claimedUid == request.auth.uid
+              && incoming().diff(existing()).affectedKeys().hasOnly(['status', 'claimedUid', 'updatedAt']))
+          );
+        allow delete: if isValidId(companyId) && isValidId(inviteId) && isVerifiedUser() && (isAdmin() || request.auth.uid == companyId);
+      }
+    }
+
+    // 12. Public Company Projection (Read-by-ID Only, Zero Private PII, Admin-Only Verified Badge)
+    match /public_companies/{companyId} {
+      allow get: if isValidId(companyId);
+      allow list: if false;
+      allow create: if isValidId(companyId)
+        && isVerifiedUser()
+        && isValidPublicCompanyDoc(incoming(), companyId)
+        && incoming().updatedAt == request.time
+        && (
+          isAdmin() ||
+          (request.auth.uid == companyId
+            && incoming().verificationBadgeStatus == 'none'
+            && (!('verifiedAt' in incoming()) || incoming().verifiedAt == null))
+        );
+      allow update: if isValidId(companyId)
+        && isVerifiedUser()
+        && isValidPublicCompanyDoc(incoming(), companyId)
+        && incoming().updatedAt == request.time
+        && (
+          isAdmin() ||
+          (request.auth.uid == companyId
+            && incoming().verificationBadgeStatus == existing().verificationBadgeStatus
+            && (!('verifiedAt' in incoming())
+                ? !('verifiedAt' in existing())
+                : ('verifiedAt' in existing() && incoming().verifiedAt == existing().verifiedAt)))
+        );
+      allow delete: if isValidId(companyId) && isAdmin();
     }
   }
 }

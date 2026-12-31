@@ -142,3 +142,40 @@ export function canCompleteHiring(status: JobStatus): boolean {
 export function canDeleteJob(status: JobStatus): boolean {
   return status === 'draft' || status === 'purged';
 }
+
+const ISO_DATE_RE = /^20\d{2}-(0[1-9]|1[0-2])-(0[1-9]|[12]\d|3[01])$/;
+
+/**
+ * Matches Firestore Security Rules UTC cutoff strictly:
+ * A deadline YYYY-MM-DD remains open through the entire day UTC and closes at 00:00 UTC the next day.
+ */
+export function isJobDeadlineExpired(deadline?: string | null, nowMs = Date.now()): boolean {
+  const clean = (deadline || '').trim();
+  if (!clean || !ISO_DATE_RE.test(clean)) return false;
+  const [y, m, d] = clean.split('-').map(Number);
+  return Date.UTC(y, m - 1, d + 1) <= nowMs;
+}
+
+export function getJobDeadlineInfo(
+  deadline?: string | null,
+  nowMs = Date.now()
+): { hasDeadline: boolean; expired: boolean; daysLeft: number | null; label: string } {
+  const clean = (deadline || '').trim();
+  if (!clean || !ISO_DATE_RE.test(clean)) {
+    return { hasDeadline: false, expired: false, daysLeft: null, label: '' };
+  }
+  const [y, m, d] = clean.split('-').map(Number);
+  const cutoffMs = Date.UTC(y, m - 1, d + 1);
+  const diffMs = cutoffMs - nowMs;
+  if (diffMs <= 0) {
+    return { hasDeadline: true, expired: true, daysLeft: 0, label: `Deadline passed (${clean})` };
+  }
+  const daysLeft = Math.ceil(diffMs / 86_400_000);
+  return {
+    hasDeadline: true,
+    expired: false,
+    daysLeft,
+    label: daysLeft === 1 ? `Closes today (${clean})` : `${daysLeft}d left (${clean})`,
+  };
+}
+

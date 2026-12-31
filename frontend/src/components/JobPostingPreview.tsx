@@ -1,6 +1,7 @@
 import React, { useState } from 'react';
 import { Globe, MapPin, Calendar, Clock, Users, Building2 } from 'lucide-react';
 import { DEFAULT_JOB_SECTION_ORDER } from './JobPageCustomizer';
+import { VerifiedCompanyBadge } from './VerifiedCompanyBadge';
 import type {
   EducationMode,
   JobPageSectionKey,
@@ -36,6 +37,13 @@ interface JobPostingPreviewProps {
   /** Optional CTA handler on public mobile view to jump to application form. */
   onApplyClick?: () => void;
   applyButtonLabel?: string;
+  /** Dynamic verification flag read live from /public_companies/{companyId} (never hardcoded on job docs). */
+  companyVerified?: boolean;
+  /** Optional public career page URL (/company/:companyId). */
+  companyProfileUrl?: string;
+  /** Fallback branding from company profile if job posting config does not override it. */
+  companyLogoUrl?: string;
+  companyBrandColor?: string;
 }
 
 const WORK_ARRANGEMENT_LABELS: Record<WorkArrangement, string> = {
@@ -89,17 +97,23 @@ export const JobPostingPreview: React.FC<JobPostingPreviewProps> = ({
   viewport = 'desktop',
   onApplyClick,
   applyButtonLabel = 'Apply for this role',
+  companyVerified = false,
+  companyProfileUrl,
+  companyLogoUrl,
+  companyBrandColor,
 }) => {
   const [logoFailed, setLogoFailed] = useState(false);
   const pd = job.postingDetails || {};
   const pc = pd.pageConfig || {};
   const isCompact = mode === 'studio' && viewport === 'mobile';
 
+  const rawBrandColor = pc.brandColor || companyBrandColor || '';
   const brandColor =
-    pc.brandColor && /^#[0-9a-fA-F]{6}$/.test(pc.brandColor) ? pc.brandColor : '#09090b';
+    rawBrandColor && /^#[0-9a-fA-F]{6}$/.test(rawBrandColor) ? rawBrandColor : '#09090b';
+  const rawLogoUrl = pc.companyLogoUrl || companyLogoUrl || '';
   const safeLogoUrl =
-    !logoFailed && pc.companyLogoUrl && /^https:\/\//i.test(pc.companyLogoUrl.trim())
-      ? pc.companyLogoUrl.trim()
+    !logoFailed && rawLogoUrl && /^https:\/\//i.test(rawLogoUrl.trim())
+      ? rawLogoUrl.trim()
       : '';
 
   const workArrangementLabel = pd.workArrangement
@@ -591,9 +605,19 @@ export const JobPostingPreview: React.FC<JobPostingPreviewProps> = ({
           </div>
           <div className="min-w-0">
             <div className="flex flex-wrap items-center gap-x-2 gap-y-0.5">
-              <span className="text-sm font-semibold text-zinc-950 truncate">
-                {job.companyName || 'Hiring Company'}
-              </span>
+              {companyProfileUrl ? (
+                <a
+                  href={companyProfileUrl}
+                  className="text-sm font-semibold text-zinc-950 hover:underline truncate"
+                >
+                  {job.companyName || 'Hiring Company'}
+                </a>
+              ) : (
+                <span className="text-sm font-semibold text-zinc-950 truncate">
+                  {job.companyName || 'Hiring Company'}
+                </span>
+              )}
+              {companyVerified && <VerifiedCompanyBadge size="sm" />}
               {safeWebsite && (
                 <a
                   href={safeWebsite}

@@ -514,3 +514,176 @@ export function isBootstrapAdminEmail(email?: string | null): boolean {
   if (!email) return false;
   return SUPER_ADMIN_EMAILS.includes(email.trim().toLowerCase());
 }
+
+// ---------------------------------------------------------------------------
+// Company Onboarding, Weighted Profile Completion & Admin Verification System
+// ---------------------------------------------------------------------------
+
+export type CompanyVerificationStatus =
+  | 'incomplete'
+  | 'eligible'
+  | 'pending_review'
+  | 'verified'
+  | 'changes_requested'
+  | 'rejected'
+  | 'suspended';
+
+export type CompanyWorkspaceRole = 'owner' | 'hr_manager' | 'hiring_manager';
+
+export type CompanySectionKey =
+  | 'basic'
+  | 'description'
+  | 'business'
+  | 'contact'
+  | 'location'
+  | 'branding';
+
+export interface CompanySectionCompletion {
+  key: CompanySectionKey;
+  label: string;
+  weight: number;
+  earned: number;
+  percentage: number;
+  requiredComplete: boolean;
+  missingRequired: string[];
+  missingOptional: string[];
+}
+
+export interface CompanyCompletionResult {
+  overallPercentage: number;
+  rawPercentage: number;
+  requiredComplete: boolean;
+  eligibleForVerification: boolean;
+  sections: CompanySectionCompletion[];
+  missingRequired: string[];
+  missingOptional: string[];
+  suggestedStatus: 'incomplete' | 'eligible';
+}
+
+export interface CompanyProfileFields {
+  companyName: string;
+  industry: string;
+  companySize: '1-10' | '11-50' | '51-200' | '201-1000' | '1000+' | '';
+  tagline: string;
+  description: string;
+  missionStatement?: string;
+  companyType: string;
+  foundedYear: number | null;
+  website?: string;
+  registrationNumber?: string; // Strictly private — never exposed in public_companies
+  officialEmail: string; // Strictly private unless explicitly shown
+  officialPhone?: string; // Strictly private
+  contactPersonName?: string;
+  contactPersonRole: string;
+  country: string;
+  city: string;
+  headquarters: string;
+  officeLocations?: string[];
+  logoUrl?: string;
+  brandColor?: string;
+  linkedInUrl?: string;
+  facebookUrl?: string;
+  twitterUrl?: string;
+}
+
+export interface CompanyProfileDoc extends CompanyProfileFields {
+  companyId: string;
+  ownerUid: string;
+  profileCompletion: number;
+  requiredComplete: boolean;
+  sectionCompletion: Record<CompanySectionKey, number>;
+  missingFields: string[];
+  companyVerificationStatus: CompanyVerificationStatus;
+  verificationRequestedAt?: Timestamp | null;
+  verifiedAt?: Timestamp | null;
+  verifiedByUid?: string;
+  verifiedByEmail?: string;
+  verificationReason?: string;
+  adminNotes?: string; // Strictly private Super Admin note
+  createdAt: Timestamp;
+  updatedAt: Timestamp;
+}
+
+/** Public projection read by job pages, previews & /company/:companyId. Zero private PII or docs. */
+export interface PublicCompanyProfile {
+  companyId: string;
+  companyName: string;
+  industry: string;
+  companySize?: string;
+  tagline: string;
+  description: string;
+  missionStatement?: string;
+  companyType?: string;
+  foundedYear?: number | null;
+  website?: string;
+  country: string;
+  city: string;
+  headquarters?: string;
+  officeLocations?: string[];
+  logoUrl?: string;
+  brandColor?: string;
+  linkedInUrl?: string;
+  facebookUrl?: string;
+  twitterUrl?: string;
+  profileCompletion: number;
+  verificationBadgeStatus: 'verified' | 'none';
+  verifiedAt?: Timestamp | null;
+  updatedAt: Timestamp;
+}
+
+export interface CompanyVerificationLog {
+  id: string;
+  companyId: string;
+  action:
+    | 'requested'
+    | 'verified'
+    | 'changes_requested'
+    | 'rejected'
+    | 'suspended'
+    | 'revoked';
+  previousStatus: CompanyVerificationStatus;
+  nextStatus: CompanyVerificationStatus;
+  actorUid: string;
+  actorEmail: string;
+  actorRole: 'owner' | 'super_admin' | 'moderator';
+  reason: string;
+  createdAt: Timestamp;
+}
+
+export interface CompanyPrivateDoc {
+  id: string;
+  companyId: string;
+  docType: 'trade_license' | 'incorporation_cert' | 'tax_id' | 'domain_proof' | 'other';
+  label: string;
+  referenceNote: string;
+  documentUrl?: string;
+  submittedByUid: string;
+  createdAt: Timestamp;
+}
+
+export interface CompanyMemberRecord {
+  uid: string;
+  companyId: string;
+  email: string;
+  displayName?: string;
+  role: CompanyWorkspaceRole;
+  addedByUid: string;
+  createdAt: Timestamp;
+  updatedAt: Timestamp;
+}
+
+export interface CompanyMemberInvite {
+  id: string;
+  companyId: string;
+  email: string;
+  displayName?: string;
+  role: CompanyWorkspaceRole;
+  invitedByUid: string;
+  invitedByEmail: string;
+  status: 'pending' | 'accepted';
+  claimedUid?: string;
+  createdAt: Timestamp;
+  updatedAt: Timestamp;
+}
+
+

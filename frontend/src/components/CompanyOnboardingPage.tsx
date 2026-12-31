@@ -4,6 +4,7 @@ import { doc, getDoc, serverTimestamp, setDoc, updateDoc } from 'firebase/firest
 import { Building2, CheckCircle2, Globe, Loader2, LogOut, ShieldCheck } from 'lucide-react';
 import { db, getEffectiveUserEmail } from '../lib/firebase';
 import { apiVerifyCompanyOnboarding } from '../lib/api';
+import { buildPublicCompanyProjectionFields, computeCompanyCompletion } from '../lib/companyProfile';
 import type { UserProfile } from '../types';
 
 interface CompanyOnboardingPageProps {
@@ -221,6 +222,52 @@ export const CompanyOnboardingPage: React.FC<CompanyOnboardingPageProps> = ({
           createdAt: serverTimestamp(),
           updatedAt: serverTimestamp(),
         });
+      }
+
+      // Seed initial manual company profile (/companies & /public_companies) without auto-verifying
+      const companyRef = doc(db, 'companies', user.uid);
+      const pubCompanyRef = doc(db, 'public_companies', user.uid);
+      const existingCompanySnap = await getDoc(companyRef).catch(() => null);
+      if (!existingCompanySnap || !existingCompanySnap.exists()) {
+        const seedFields = {
+          companyName: result.normalized.companyName,
+          industry: result.normalized.industry,
+          companySize: result.normalized.companySize,
+          tagline: '',
+          description: '',
+          companyType: '',
+          foundedYear: null,
+          website: result.normalized.companyWebsite || '',
+          officialEmail: resolvedAccountEmail,
+          contactPersonName: displayName,
+          contactPersonRole: result.normalized.recruiterRole,
+          country: result.normalized.country,
+          city: '',
+          headquarters: '',
+          linkedInUrl: result.normalized.linkedInUrl || '',
+        };
+        const comp = computeCompanyCompletion(seedFields);
+        await setDoc(companyRef, {
+          companyId: user.uid,
+          ownerUid: user.uid,
+          ...seedFields,
+          profileCompletion: comp.overallPercentage,
+          requiredComplete: comp.requiredComplete,
+          sectionCompletion: Object.fromEntries(
+            comp.sections.map((s) => [s.key, s.percentage])
+          ),
+          missingFields: [...comp.missingRequired, ...comp.missingOptional].slice(0, 30),
+          companyVerificationStatus: 'incomplete',
+          createdAt: serverTimestamp(),
+          updatedAt: serverTimestamp(),
+        }).catch(() => undefined);
+
+        await setDoc(pubCompanyRef, {
+          ...buildPublicCompanyProjectionFields(user.uid, seedFields, comp.overallPercentage),
+          verificationBadgeStatus: 'none',
+          verifiedAt: null,
+          updatedAt: serverTimestamp(),
+        }).catch(() => undefined);
       }
 
       const freshSnap = await getDoc(userRef);

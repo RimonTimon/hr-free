@@ -3,8 +3,9 @@ import { doc, onSnapshot, serverTimestamp, setDoc } from 'firebase/firestore';
 import { Upload, CheckCircle2, FileText, ArrowLeft, Loader2, ChevronDown, X, Copy, Check, ExternalLink } from 'lucide-react';
 import { db, generateSafeId, handleFirestoreError, OperationType } from '../lib/firebase';
 import { apiExtractCv, apiPrepareApplication, apiRollbackPrepareApplication, ApiError } from '../lib/api';
+import { isJobDeadlineExpired } from '../lib/workflow';
 import { JobPostingPreview } from './JobPostingPreview';
-import type { CandidateStructuredProfile, CustomApplicationField, CustomFieldResponse, JobPost } from '../types';
+import type { CandidateStructuredProfile, CustomApplicationField, CustomFieldResponse, JobPost, PublicCompanyProfile } from '../types';
 
 interface PublicJobApplyPageProps {
   jobId: string;
@@ -96,6 +97,7 @@ const applyCopy = {
 
 export const PublicJobApplyPage: React.FC<PublicJobApplyPageProps> = ({ jobId, onNavigate }) => {
   const [job, setJob] = useState<JobPost | null>(null);
+  const [publicCompany, setPublicCompany] = useState<PublicCompanyProfile | null>(null);
   const [loading, setLoading] = useState(true);
   const [loadError, setLoadError] = useState('');
   const fileInputRef = useRef<HTMLInputElement | null>(null);
@@ -197,6 +199,22 @@ export const PublicJobApplyPage: React.FC<PublicJobApplyPageProps> = ({ jobId, o
   }, [turnstileSiteKey, loading, loadError, job, submittedRef]);
 
   useEffect(() => {
+    const cid = job?.companyId;
+    if (!cid || !/^[a-zA-Z0-9_-]{1,128}$/.test(cid)) {
+      setPublicCompany(null);
+      return;
+    }
+    const unsubPub = onSnapshot(
+      doc(db, 'public_companies', cid),
+      (snap) => {
+        setPublicCompany(snap.exists() ? (snap.data() as PublicCompanyProfile) : null);
+      },
+      () => setPublicCompany(null)
+    );
+    return () => unsubPub();
+  }, [job?.companyId]);
+
+  useEffect(() => {
     setLoading(true);
     setLoadError('');
     const unsubscribe = onSnapshot(
@@ -208,14 +226,20 @@ export const PublicJobApplyPage: React.FC<PublicJobApplyPageProps> = ({ jobId, o
         } else {
           const data = { id: snap.id, ...(snap.data() as Omit<JobPost, 'id'>) };
           const pubState = data.postingDetails?.publishingState;
-          if (data.status !== 'published' || (pubState && pubState !== 'active')) {
+          const deadline = data.postingDetails?.applicationDeadline;
+          const deadlineExpired = isJobDeadlineExpired(deadline);
+          if (data.status !== 'published' || (pubState && pubState !== 'active') || deadlineExpired) {
             setJob((prev) => (prev && submittedRef ? prev : null));
             setLoadError(
-              pubState === 'paused'
-                ? 'Applications are temporarily paused for this role. Please check back later.'
-                : data.status === 'screening' || data.status === 'mock_interview' || data.status === 'final_interview'
-                  ? 'Applications are now closed — the hiring team has moved to screening and interviews.'
-                  : 'This position is no longer accepting new applications.'
+              pubState === 'archived'
+                ? 'This job posting has been archived and is no longer accepting applications.'
+                : pubState === 'paused'
+                  ? 'Applications are temporarily paused for this role. Please check back later.'
+                  : deadlineExpired
+                    ? `The application deadline (${deadline}) has passed. This role is no longer accepting new applications.`
+                    : data.status === 'screening' || data.status === 'mock_interview' || data.status === 'final_interview'
+                      ? 'Applications are now closed — the hiring team has moved to screening and interviews.'
+                      : 'This position is no longer accepting new applications.'
             );
           } else {
             setLoadError('');
@@ -359,6 +383,12 @@ export const PublicJobApplyPage: React.FC<PublicJobApplyPageProps> = ({ jobId, o
   const handleSubmitApplication = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!job || submitting || submittedRef) return;
+    if (isJobDeadlineExpired(job.postingDetails?.applicationDeadline)) {
+      setSubmitError(
+        `The application deadline (${job.postingDetails?.applicationDeadline}) has passed. New applications are closed.`
+      );
+      return;
+    }
     setSubmitError('');
 
     const cleanName = fullName.trim().slice(0, 120);
@@ -715,6 +745,10 @@ export const PublicJobApplyPage: React.FC<PublicJobApplyPageProps> = ({ jobId, o
               mode="public"
               onApplyClick={scrollToForm}
               applyButtonLabel={applyCopy.applyJump}
+              companyVerified={publicCompany?.verificationBadgeStatus === 'verified'}
+              companyProfileUrl={job.companyId ? `/company/${encodeURIComponent(job.companyId)}` : undefined}
+              companyLogoUrl={publicCompany?.logoUrl}
+              companyBrandColor={publicCompany?.brandColor}
             />
 
             {/* Right: Sticky CV Upload & Application Form */}

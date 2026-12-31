@@ -23,6 +23,7 @@ import {
   Mail,
   Clock,
   LayoutDashboard,
+  Building2,
   Plus,
   Copy,
   Check,
@@ -49,6 +50,8 @@ import {
   Printer,
   Monitor,
   Smartphone,
+  Archive,
+  ArchiveRestore,
 } from 'lucide-react';
 import { db, generateSafeId, getEffectiveUserEmail, isUserEmailEffectivelyVerified } from '../lib/firebase';
 import {
@@ -71,6 +74,8 @@ import { JobQualityReviewPanel } from './JobQualityReviewPanel';
 import { DEFAULT_JOB_SECTION_ORDER, JobPageCustomizer } from './JobPageCustomizer';
 import { ApplicationFormBuilder } from './ApplicationFormBuilder';
 import { JobTemplatesPanel } from './JobTemplatesPanel';
+import { CompanyProfileStudio } from './CompanyProfileStudio';
+import { VerifiedCompanyBadge } from './VerifiedCompanyBadge';
 import { t } from '../lib/i18n';
 import {
   HIRING_WORKFLOW_STEPS,
@@ -81,9 +86,11 @@ import {
   canReopenCvIntake,
   canRunScreening,
   canSendFinalInterviewEmails,
+  getJobDeadlineInfo,
   getJobStageMeta,
   getJobStageOrder,
   isJobAcceptingCvs,
+  isJobDeadlineExpired,
   isJobEditable,
   isJobPipelineActive,
 } from '../lib/workflow';
@@ -111,6 +118,7 @@ import {
   type StaffRole,
   type UserProfile,
   type WorkArrangement,
+  type CompanyProfileDoc,
 } from '../types';
 
 interface CompanyDashboardProps {
@@ -122,7 +130,7 @@ interface CompanyDashboardProps {
   onNavigate: (path: string) => void;
 }
 
-type TabKey = 'overview' | 'jobs' | 'candidates' | 'interviews' | 'mailer' | 'retention';
+type TabKey = 'overview' | 'profile' | 'jobs' | 'candidates' | 'interviews' | 'mailer' | 'retention';
 
 function formatCountdown(targetMs: number, nowMs: number): string {
   const diff = Math.max(0, Math.floor((targetMs - nowMs) / 1000));
@@ -275,6 +283,19 @@ export const CompanyDashboard: React.FC<CompanyDashboardProps> = ({
   const [interviews, setInterviews] = useState<MockInterviewSession[]>([]);
   const [histories, setHistories] = useState<HiringHistoryRecord[]>([]);
   const [dispatches, setDispatches] = useState<EmailDispatchRecord[]>([]);
+  const [companyDoc, setCompanyDoc] = useState<CompanyProfileDoc | null>(null);
+
+  useEffect(() => {
+    if (!user?.uid) return;
+    const unsub = onSnapshot(
+      doc(db, 'companies', user.uid),
+      (snap) => {
+        setCompanyDoc(snap.exists() ? (snap.data() as CompanyProfileDoc) : null);
+      },
+      () => setCompanyDoc(null)
+    );
+    return () => unsub();
+  }, [user?.uid]);
 
   const [loadingData, setLoadingData] = useState(true);
   const [loadingApps, setLoadingApps] = useState(false);
@@ -403,6 +424,7 @@ export const CompanyDashboard: React.FC<CompanyDashboardProps> = ({
   const [editingJobId, setEditingJobId] = useState<string | null>(null);
   const [confirmDeleteJobId, setConfirmDeleteJobId] = useState('');
   const [busyJobId, setBusyJobId] = useState('');
+  const [jobListFilter, setJobListFilter] = useState<'active' | 'archived'>('active');
 
   // Candidate filtering, independent AI screening controls, multi-select & inspector drawer
   const [searchQuery, setSearchQuery] = useState('');
@@ -1678,12 +1700,16 @@ export const CompanyDashboard: React.FC<CompanyDashboardProps> = ({
     const salMinN = salaryMin.trim() !== '' ? Number(salaryMin) : null;
     const salMaxN = salaryMax.trim() !== '' ? Number(salaryMax) : null;
     return {
-      companyName: companyNameInput.trim() || 'Hiring Company',
-      companyOverview: companyOverviewInput.trim() || buildFactualProfileOverview(),
-      companyIndustry: profile?.industry || '',
-      companySize: profile?.companySize || '',
-      companyCountry: profile?.country || '',
-      companyWebsite: profile?.companyWebsite || '',
+      companyName: companyNameInput.trim() || companyDoc?.companyName || 'Hiring Company',
+      companyOverview:
+        companyOverviewInput.trim() ||
+        companyDoc?.description ||
+        companyDoc?.tagline ||
+        buildFactualProfileOverview(),
+      companyIndustry: companyDoc?.industry || profile?.industry || '',
+      companySize: companyDoc?.companySize || profile?.companySize || '',
+      companyCountry: companyDoc?.country || profile?.country || '',
+      companyWebsite: companyDoc?.website || profile?.companyWebsite || '',
       roleTitle: roleTitle.trim(),
       department: department.trim() || 'General',
       jobCategory: jobCategory.trim(),
@@ -2509,6 +2535,14 @@ export const CompanyDashboard: React.FC<CompanyDashboardProps> = ({
     if (!isJobEditable(job.status)) return;
     const nextStatus = job.status === 'published' ? 'draft' : 'published';
     const nextState: JobPublishingState = nextStatus === 'published' ? 'active' : 'paused';
+    const deadlineExpired = isJobDeadlineExpired(job.postingDetails?.applicationDeadline);
+    if (nextStatus === 'published' && deadlineExpired) {
+      showBanner(
+        `Cannot open applications: the deadline (${job.postingDetails?.applicationDeadline}) has already passed. Click Edit to extend or clear the deadline first.`,
+        'error'
+      );
+      return;
+    }
     setBusyJobId(job.id);
     try {
       await updateDoc(doc(db, 'jobs', job.id), {
@@ -2524,6 +2558,143 @@ export const CompanyDashboard: React.FC<CompanyDashboardProps> = ({
       );
     } catch (err) {
       showBanner(err instanceof Error ? err.message : 'Unable to change job visibility.', 'error');
+    } finally {
+      setBusyJobId('');
+    }
+  };
+
+  const handleDuplicateJob = async (source: JobPost) => {
+    if (isPendingReview) {
+      showBanner('Your workspace is pending review. Job actions unlock once verified.', 'error');
+      return;
+    }
+    setBusyJobId(source.id);
+    try {
+      const newJobId = generateSafeId('job');
+      const applyUrl = getApplyUrl(newJobId);
+      const srcPd = source.postingDetails || {};
+      const clonedPd: JobPostingDetails = {
+        ...srcPd,
+        salaryDisclosed: false,
+        salaryNegotiable: false,
+        vacancies: 1,
+        reviewStatus: 'draft',
+        publishingState: 'paused',
+      };
+      delete clonedPd.applicationDeadline;
+      delete clonedPd.postingDate;
+      delete clonedPd.salaryMin;
+      delete clonedPd.salaryMax;
+      if (clonedPd.linkedinPost) {
+        clonedPd.linkedinPost = clonedPd.linkedinPost
+          .replace(/\/apply\/[a-zA-Z0-9_-]+/g, `/apply/${newJobId}`)
+          .replace(/\{\{JOB_ID\}\}/g, newJobId)
+          .replace(/\{\{APPLY_LINK\}\}/g, applyUrl)
+          .slice(0, 3000);
+      }
+
+      const clonedTitle = `${source.title.replace(/\s*\(Copy\)$/i, '').slice(0, 130)} (Copy)`;
+      const clonedFbPost = (source.facebookPost || `We're Hiring: ${clonedTitle}\n\n${applyUrl}`)
+        .replace(/\/apply\/[a-zA-Z0-9_-]+/g, `/apply/${newJobId}`)
+        .replace(/\{\{JOB_ID\}\}/g, newJobId)
+        .replace(/\{\{APPLY_LINK\}\}/g, applyUrl)
+        .slice(0, 3000);
+
+      const newDoc: Record<string, unknown> = {
+        companyId: user.uid,
+        companyName: source.companyName,
+        title: clonedTitle,
+        department: source.department,
+        location: source.location,
+        employmentType: source.employmentType,
+        experienceLevel: source.experienceLevel,
+        salaryRange: 'Not disclosed',
+        summary: source.summary,
+        responsibilities: source.responsibilities.slice(0, 12),
+        requiredSkills: source.requiredSkills.slice(0, 15),
+        qualifications: source.qualifications.slice(0, 10),
+        facebookPost: clonedFbPost,
+        language: source.language || 'en',
+        status: 'draft',
+        postingDetails: clonedPd,
+        completedAt: null,
+        purgeAfterAt: null,
+        createdAt: serverTimestamp(),
+        updatedAt: serverTimestamp(),
+      };
+      if (source.semanticAliases?.length) {
+        newDoc.semanticAliases = source.semanticAliases.slice(0, 25);
+      }
+
+      await setDoc(doc(db, 'jobs', newJobId), newDoc);
+      await loadWorkspaceData();
+      setJobListFilter('active');
+      handleStartEditJob({
+        ...source,
+        id: newJobId,
+        title: clonedTitle,
+        salaryRange: 'Not disclosed',
+        facebookPost: clonedFbPost,
+        status: 'draft',
+        postingDetails: clonedPd,
+        completedAt: null,
+        purgeAfterAt: null,
+      });
+      setAppliedTemplateNotice(
+        `Cloned from "${source.title}". Salary, deadline, and vacancies were cleared — verify details before publishing.`
+      );
+      showBanner(`Duplicated "${source.title}" as a new draft. Verify salary, deadline, and vacancies before publishing.`);
+    } catch (err) {
+      showBanner(err instanceof Error ? err.message : 'Unable to duplicate job post.', 'error');
+    } finally {
+      setBusyJobId('');
+    }
+  };
+
+  const handleArchiveJob = async (job: JobPost) => {
+    if (job.status === 'purged') return;
+    setBusyJobId(job.id);
+    try {
+      const updates: Record<string, unknown> = {
+        updatedAt: serverTimestamp(),
+      };
+      if (job.postingDetails) {
+        updates['postingDetails.publishingState'] = 'archived';
+      } else {
+        updates.postingDetails = { publishingState: 'archived' };
+      }
+      if (job.status === 'published') {
+        updates.status = 'draft';
+      }
+      await updateDoc(doc(db, 'jobs', job.id), updates);
+      await loadWorkspaceData();
+      showBanner(
+        job.status === 'published'
+          ? `"${job.title}" archived and removed from public applications.`
+          : `"${job.title}" moved to Archived roles.`
+      );
+    } catch (err) {
+      showBanner(err instanceof Error ? err.message : 'Unable to archive job.', 'error');
+    } finally {
+      setBusyJobId('');
+    }
+  };
+
+  const handleRestoreJob = async (job: JobPost) => {
+    if (job.status === 'purged') return;
+    setBusyJobId(job.id);
+    try {
+      await updateDoc(doc(db, 'jobs', job.id), {
+        'postingDetails.publishingState': 'paused',
+        updatedAt: serverTimestamp(),
+      });
+      await loadWorkspaceData();
+      setJobListFilter('active');
+      showBanner(
+        `"${job.title}" restored to Active roles${job.status === 'draft' ? ' as a draft — click Edit or Publish when ready.' : '.'}`
+      );
+    } catch (err) {
+      showBanner(err instanceof Error ? err.message : 'Unable to restore job.', 'error');
     } finally {
       setBusyJobId('');
     }
@@ -4241,6 +4412,11 @@ export const CompanyDashboard: React.FC<CompanyDashboardProps> = ({
 
   const navItems: Array<{ key: TabKey; label: string; icon: React.ComponentType<{ className?: string }> }> = [
     { key: 'overview', label: t('overview'), icon: LayoutDashboard },
+    {
+      key: 'profile',
+      label: companyDoc ? `Profile (${companyDoc.profileCompletion}%)` : 'Company Profile',
+      icon: Building2,
+    },
     { key: 'jobs', label: t('jobStudio'), icon: Briefcase },
     { key: 'candidates', label: t('applicants'), icon: Users },
     { key: 'interviews', label: t('interviews'), icon: ShieldCheck },
@@ -4796,6 +4972,16 @@ export const CompanyDashboard: React.FC<CompanyDashboardProps> = ({
                                 ? 'Pending Review'
                                 : 'Verified Workspace'}
                         </span>
+                        {companyDoc?.companyVerificationStatus === 'verified' && (
+                          <VerifiedCompanyBadge size="sm" />
+                        )}
+                        <button
+                          type="button"
+                          onClick={() => setActiveTab('profile')}
+                          className="text-[11px] font-medium text-zinc-600 hover:text-zinc-950 underline cursor-pointer"
+                        >
+                          {companyDoc ? `Profile ${companyDoc.profileCompletion}%` : 'Complete Company Profile'}
+                        </button>
                         {profile?.country && (
                           <>
                             <span aria-hidden="true">·</span>
@@ -4833,11 +5019,42 @@ export const CompanyDashboard: React.FC<CompanyDashboardProps> = ({
                   </div>
 
                   {/* Jobs Ledger Table */}
+                  {(() => {
+                    const archivedJobs = jobs.filter((j) => j.postingDetails?.publishingState === 'archived');
+                    const activeJobsList = jobs.filter((j) => j.postingDetails?.publishingState !== 'archived');
+                    const visibleJobs = jobListFilter === 'archived' ? archivedJobs : activeJobsList;
+                    return (
                   <div className="saas-surface rounded-2xl overflow-hidden">
-                    <div className="px-5 py-3.5 border-b border-zinc-950/[0.08] flex items-center justify-between gap-4">
-                      <h2 className="font-display text-sm font-bold text-zinc-950">
-                        {t('hiringPipelines')}
-                      </h2>
+                    <div className="px-5 py-3.5 border-b border-zinc-950/[0.08] flex flex-wrap items-center justify-between gap-3">
+                      <div className="flex items-center gap-3">
+                        <h2 className="font-display text-sm font-bold text-zinc-950">
+                          {t('hiringPipelines')}
+                        </h2>
+                        <div className="inline-flex items-center p-0.5 bg-zinc-100 rounded-lg text-[11px]">
+                          <button
+                            type="button"
+                            onClick={() => setJobListFilter('active')}
+                            className={`px-2.5 py-1 rounded-md font-medium transition-colors whitespace-nowrap ${
+                              jobListFilter === 'active'
+                                ? 'bg-white text-zinc-950 shadow-2xs'
+                                : 'text-zinc-500 hover:text-zinc-900'
+                            }`}
+                          >
+                            Active ({activeJobsList.length})
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => setJobListFilter('archived')}
+                            className={`px-2.5 py-1 rounded-md font-medium transition-colors whitespace-nowrap ${
+                              jobListFilter === 'archived'
+                                ? 'bg-white text-zinc-950 shadow-2xs'
+                                : 'text-zinc-500 hover:text-zinc-900'
+                            }`}
+                          >
+                            Archived ({archivedJobs.length})
+                          </button>
+                        </div>
+                      </div>
                       <span className="text-xs text-zinc-400 font-mono tabular-nums">
                         {jobs.length} total
                       </span>
@@ -4857,6 +5074,14 @@ export const CompanyDashboard: React.FC<CompanyDashboardProps> = ({
                           {t('createJob')}
                         </button>
                       </div>
+                    ) : visibleJobs.length === 0 ? (
+                      <div className="p-10 text-center">
+                        <p className="text-sm font-medium text-zinc-700">
+                          {jobListFilter === 'archived'
+                            ? 'No archived roles yet.'
+                            : 'No active roles — check Archived or create a new job.'}
+                        </p>
+                      </div>
                     ) : (
                       <div className="overflow-x-auto">
                         <table className="w-full text-left border-collapse">
@@ -4869,8 +5094,12 @@ export const CompanyDashboard: React.FC<CompanyDashboardProps> = ({
                             </tr>
                           </thead>
                           <tbody className="divide-y divide-zinc-950/[0.06] text-sm">
-                            {jobs.map((job) => {
+                            {visibleJobs.map((job) => {
                               const jobIntCount = interviews.filter((i) => i.jobId === job.id).length;
+                              const isArchived = job.postingDetails?.publishingState === 'archived';
+                              const deadlineInfo = getJobDeadlineInfo(job.postingDetails?.applicationDeadline);
+                              const isPortalEffectivelyOpen =
+                                job.status === 'published' && !isArchived && !deadlineInfo.expired;
                               const nextTargetTab: TabKey =
                                 job.status === 'mock_interview'
                                   ? 'interviews'
@@ -4890,7 +5119,7 @@ export const CompanyDashboard: React.FC<CompanyDashboardProps> = ({
                                     <p className="text-xs text-zinc-500 mt-0.5">
                                       {job.department} · {job.location} · {job.salaryRange}
                                     </p>
-                                    {job.status === 'published' && (
+                                    {isPortalEffectivelyOpen && (
                                       <p className="text-[11px] font-mono text-zinc-400 mt-0.5 truncate max-w-[260px]">
                                         /apply/{job.id}
                                       </p>
@@ -4900,14 +5129,31 @@ export const CompanyDashboard: React.FC<CompanyDashboardProps> = ({
                                     {(() => {
                                       const meta = getJobStageMeta(job.status);
                                       return (
-                                        <span className={`text-xs font-medium ${meta.toneClass}`}>
-                                          {meta.shortLabel}
-                                        </span>
+                                        <div className="space-y-0.5">
+                                          <span className={`block text-xs font-medium ${isArchived ? 'text-zinc-500' : meta.toneClass}`}>
+                                            {isArchived
+                                              ? 'Archived'
+                                              : job.status === 'published' && deadlineInfo.expired
+                                                ? 'Deadline Closed'
+                                                : job.status === 'draft' && job.postingDetails?.publishingState === 'paused'
+                                                  ? 'Paused'
+                                                  : meta.shortLabel}
+                                          </span>
+                                          {!isArchived && deadlineInfo.hasDeadline && (
+                                            <span
+                                              className={`block text-[11px] font-mono tabular-nums ${
+                                                deadlineInfo.expired ? 'text-amber-700 font-medium' : 'text-zinc-400'
+                                              }`}
+                                            >
+                                              {deadlineInfo.label}
+                                            </span>
+                                          )}
+                                        </div>
                                       );
                                     })()}
                                   </td>
                                   <td className="py-3 px-4">
-                                    {job.status === 'published' ? (
+                                    {isPortalEffectivelyOpen ? (
                                       <div className="flex flex-wrap items-center gap-3 text-xs text-zinc-500">
                                         <a
                                           href={getFacebookShareHref(job)}
@@ -4973,12 +5219,18 @@ export const CompanyDashboard: React.FC<CompanyDashboardProps> = ({
                                         </button>
                                       </div>
                                     ) : (
-                                      <span className="text-xs text-zinc-400">Portal closed</span>
+                                      <span className="text-xs text-zinc-400">
+                                        {isArchived
+                                          ? 'Archived'
+                                          : job.status === 'published' && deadlineInfo.expired
+                                            ? 'Closed (deadline passed)'
+                                            : 'Portal closed'}
+                                      </span>
                                     )}
                                   </td>
                                   <td className="py-3 px-5 text-right whitespace-nowrap">
                                     <div className="inline-flex items-center justify-end gap-2.5 text-xs text-zinc-500">
-                                      {isJobEditable(job.status) && (
+                                      {!isArchived && isJobEditable(job.status) && (
                                         <>
                                           <button
                                             type="button"
@@ -4999,6 +5251,39 @@ export const CompanyDashboard: React.FC<CompanyDashboardProps> = ({
                                           </button>
                                         </>
                                       )}
+                                      {job.status !== 'purged' && (
+                                        <button
+                                          type="button"
+                                          disabled={busyJobId === job.id || isPendingReview}
+                                          onClick={() => void handleDuplicateJob(job)}
+                                          className="inline-flex items-center gap-1 hover:text-zinc-950 transition-colors"
+                                        >
+                                          <Copy className="w-3 h-3" />
+                                          <span>Duplicate</span>
+                                        </button>
+                                      )}
+                                      {job.status !== 'purged' &&
+                                        (isArchived ? (
+                                          <button
+                                            type="button"
+                                            disabled={busyJobId === job.id}
+                                            onClick={() => void handleRestoreJob(job)}
+                                            className="inline-flex items-center gap-1 text-zinc-700 hover:text-zinc-950 transition-colors"
+                                          >
+                                            <ArchiveRestore className="w-3 h-3" />
+                                            <span>Restore</span>
+                                          </button>
+                                        ) : (
+                                          <button
+                                            type="button"
+                                            disabled={busyJobId === job.id}
+                                            onClick={() => void handleArchiveJob(job)}
+                                            className="inline-flex items-center gap-1 hover:text-zinc-950 transition-colors"
+                                          >
+                                            <Archive className="w-3 h-3" />
+                                            <span>Archive</span>
+                                          </button>
+                                        ))}
                                       {canDeleteJob(job.status) &&
                                         (confirmDeleteJobId === job.id ? (
                                           <span className="inline-flex items-center gap-1.5">
@@ -5047,6 +5332,8 @@ export const CompanyDashboard: React.FC<CompanyDashboardProps> = ({
                       </div>
                     )}
                   </div>
+                    );
+                  })()}
                 </div>
               )}
 
@@ -6089,6 +6376,26 @@ export const CompanyDashboard: React.FC<CompanyDashboardProps> = ({
                                       <Pencil className="w-3.5 h-3.5" />
                                       <span>{isPublished ? 'Edit Post' : 'Resume Editing'}</span>
                                     </button>
+                                    <button
+                                      type="button"
+                                      disabled={busyJobId === studioJob.id || isPendingReview}
+                                      onClick={() => void handleDuplicateJob(studioJob)}
+                                      className="saas-btn-secondary px-3 py-1.5"
+                                    >
+                                      <Copy className="w-3.5 h-3.5" />
+                                      <span>Duplicate</span>
+                                    </button>
+                                    {studioJob.postingDetails?.publishingState !== 'archived' && (
+                                      <button
+                                        type="button"
+                                        disabled={busyJobId === studioJob.id}
+                                        onClick={() => void handleArchiveJob(studioJob)}
+                                        className="saas-btn-secondary px-3 py-1.5"
+                                      >
+                                        <Archive className="w-3.5 h-3.5" />
+                                        <span>Archive</span>
+                                      </button>
+                                    )}
                                   </div>
                                   <button
                                     type="button"
@@ -6347,11 +6654,15 @@ export const CompanyDashboard: React.FC<CompanyDashboardProps> = ({
                               <JobPostingPreview
                                 mode="studio"
                                 viewport={previewViewport}
+                                companyVerified={companyDoc?.companyVerificationStatus === 'verified'}
+                                companyProfileUrl={`/company/${encodeURIComponent(user.uid)}`}
+                                companyLogoUrl={companyDoc?.logoUrl}
+                                companyBrandColor={companyDoc?.brandColor}
                                 job={{
-                                  companyName: companyNameInput.trim() || 'Hiring Company',
-                                  companyWebsite: profile?.companyWebsite,
-                                  companyIndustry: profile?.industry,
-                                  companySize: profile?.companySize,
+                                  companyName: companyNameInput.trim() || companyDoc?.companyName || 'Hiring Company',
+                                  companyWebsite: companyDoc?.website || profile?.companyWebsite,
+                                  companyIndustry: companyDoc?.industry || profile?.industry,
+                                  companySize: companyDoc?.companySize || profile?.companySize,
                                   title: roleTitle || 'Untitled Role',
                                   department: department.trim() || 'General',
                                   location: location.trim() || 'Unspecified',
@@ -8489,6 +8800,15 @@ export const CompanyDashboard: React.FC<CompanyDashboardProps> = ({
                     )}
                   </div>
                 </div>
+              )}
+
+              {activeTab === 'profile' && (
+                <CompanyProfileStudio
+                  userUid={user.uid}
+                  userEmail={user.email || profile?.email || ''}
+                  userProfile={profile}
+                  companyDoc={companyDoc}
+                />
               )}
             </>
           )}
