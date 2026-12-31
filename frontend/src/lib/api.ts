@@ -699,7 +699,17 @@ export interface AdminAgentStatusResponse {
     lastCronPurgedJobs: number;
     lastCronError: string | null;
   };
+  cronConfig?: CronConfigPublicStatus;
   cronConfigured?: boolean;
+}
+
+export interface CronConfigPublicStatus {
+  source: 'env' | 'admin' | 'none';
+  configured: boolean;
+  secretHint: string;
+  hasEnvFallback: boolean;
+  endpointPath: string;
+  updatedAt: string | null;
 }
 
 export async function apiGetAdminAgentStatus() {
@@ -954,5 +964,57 @@ export async function apiTestAdminEmail(toEmail?: string) {
     providerLabel: string;
     toEmail: string;
     emailConfig: EmailConfigPublicStatus;
+  }>(res);
+}
+
+export async function apiSaveAdminCronConfig(payload: { secret?: string; generate?: boolean }) {
+  const headers = await getAuthHeaders();
+  const res = await fetch(apiUrl('/api/admin/cron-config'), {
+    method: 'POST',
+    headers,
+    body: JSON.stringify(payload),
+  });
+  return parseResponse<{
+    ok: boolean;
+    cronConfig: CronConfigPublicStatus;
+    cronConfigured: boolean;
+    revealedSecret: string;
+    firestoreSync?: FirestoreSyncStatus;
+  }>(res);
+}
+
+export async function apiClearAdminCronConfig() {
+  const headers = await getAuthHeaders();
+  const res = await fetch(apiUrl('/api/admin/cron-config'), {
+    method: 'DELETE',
+    headers,
+  });
+  return parseResponse<{
+    ok: boolean;
+    cronConfig: CronConfigPublicStatus;
+    cronConfigured: boolean;
+    firestoreSync?: FirestoreSyncStatus;
+  }>(res);
+}
+
+export async function apiRunAdminCronTest() {
+  const headers = await getAuthHeaders();
+  const res = await fetch(apiUrl('/api/admin/cron-test'), {
+    method: 'POST',
+    headers,
+  });
+  return parseResponse<{
+    ok: boolean;
+    skipped?: boolean;
+    reason?: string;
+    checkedJobs: number;
+    purgedJobs: number;
+    deletedApplications: number;
+    deletedInterviews: number;
+    deletedStatuses: number;
+    purgedJobIds: string[];
+    cronConfig: CronConfigPublicStatus;
+    cronConfigured: boolean;
+    serviceAccount?: AdminAgentStatusResponse['serviceAccount'];
   }>(res);
 }

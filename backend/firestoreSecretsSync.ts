@@ -2,6 +2,7 @@ import fs from 'fs';
 import path from 'path';
 import type { AIRouterPersistentSnapshot, AIProvider, RotationScope, RotationStrategy } from './geminiRotator.ts';
 import type { EmailRuntimeConfigStored } from './emailConfig.ts';
+import type { CronConfigStored } from './cronConfig.ts';
 import {
   getServiceAccountAccessToken,
   isServiceAccountConfigured,
@@ -12,6 +13,7 @@ export interface AdminSecretsDocument {
   version: number;
   aiPool: AIRouterPersistentSnapshot;
   emailConfig?: EmailRuntimeConfigStored | null;
+  cronConfig?: CronConfigStored | null;
   updatedAt?: string;
 }
 
@@ -225,6 +227,15 @@ export async function loadAdminSecretsFromFirestore(
 
     const rawEmail = decoded.emailConfig as EmailRuntimeConfigStored | null | undefined;
     const validEmail = rawEmail && rawEmail.provider === 'smtp' ? rawEmail : null;
+    const rawCron = decoded.cronConfig as CronConfigStored | null | undefined;
+    const validCron =
+      rawCron && typeof rawCron.secret === 'string' && rawCron.secret.trim().length >= 24
+        ? {
+            secret: rawCron.secret.trim().slice(0, 256),
+            updatedAt:
+              typeof rawCron.updatedAt === 'string' ? rawCron.updatedAt.slice(0, 64) : '',
+          }
+        : null;
 
     return {
       ok: true,
@@ -233,6 +244,7 @@ export async function loadAdminSecretsFromFirestore(
         version: Number(decoded.version || 1),
         aiPool: decoded.aiPool as AIRouterPersistentSnapshot,
         emailConfig: validEmail,
+        cronConfig: validCron,
         updatedAt: typeof decoded.updatedAt === 'string' ? decoded.updatedAt : undefined,
       },
     };
@@ -250,6 +262,7 @@ export async function saveAdminSecretsToFirestore(
   payload: {
     aiPool: AIRouterPersistentSnapshot;
     emailConfig: EmailRuntimeConfigStored | null;
+    cronConfig?: CronConfigStored | null;
   }
 ): Promise<FirestoreSyncStatus> {
   if (!bearerToken) {
@@ -279,6 +292,17 @@ export async function saveAdminSecretsToFirestore(
         payload.emailConfig && payload.emailConfig.provider === 'smtp'
           ? toFirestoreValue(payload.emailConfig)
           : { nullValue: null },
+      ...(payload.cronConfig !== undefined
+        ? {
+            cronConfig:
+              payload.cronConfig && payload.cronConfig.secret
+                ? toFirestoreValue({
+                    secret: payload.cronConfig.secret,
+                    updatedAt: payload.cronConfig.updatedAt || new Date().toISOString(),
+                  })
+                : { nullValue: null },
+          }
+        : {}),
     };
 
     const docName = `projects/${fb.projectId}/databases/${fb.databaseId}/documents/admin_secrets/runtime`;
@@ -359,6 +383,10 @@ export async function hydrateAdminSecretsOnBoot(
   emailMgr: {
     hasAdminConfig: () => boolean;
     importPersistentSnapshot: (cfg: EmailRuntimeConfigStored) => boolean;
+  },
+  cronMgr?: {
+    hasAdminConfig: () => boolean;
+    importPersistentSnapshot: (cfg: CronConfigStored) => boolean;
   }
 ): Promise<{ hydrated: boolean; source: 'service_account' | 'skipped'; error?: string }> {
   if (!isServiceAccountConfigured()) {
@@ -398,6 +426,11 @@ export async function hydrateAdminSecretsOnBoot(
       }
       if (!emailMgr.hasAdminConfig() && loaded.data.emailConfig) {
         if (emailMgr.importPersistentSnapshot(loaded.data.emailConfig)) {
+          applied = true;
+        }
+      }
+      if (cronMgr && !cronMgr.hasAdminConfig() && loaded.data.cronConfig) {
+        if (cronMgr.importPersistentSnapshot(loaded.data.cronConfig)) {
           applied = true;
         }
       }

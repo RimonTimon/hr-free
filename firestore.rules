@@ -378,7 +378,7 @@ service cloud.firestore {
 
     function isValidAdminSecrets(data) {
       return data.keys().hasAll(['version', 'aiPool', 'updatedAt'])
-        && data.keys().hasOnly(['version', 'aiPool', 'emailConfig', 'updatedAt'])
+        && data.keys().hasOnly(['version', 'aiPool', 'emailConfig', 'cronConfig', 'updatedAt'])
         && data.version is number && data.version >= 1 && data.version <= 100
         && data.aiPool is map
         && data.aiPool.keys().hasAll(['rotationScope', 'strategy', 'provider', 'model', 'customKeys', 'disabledSlotIds'])
@@ -399,6 +399,13 @@ service cloud.firestore {
           data.emailConfig is map
           && data.emailConfig.keys().hasAll(['provider'])
           && data.emailConfig.provider in ['brevo', 'resend', 'smtp']
+        ))
+        && (!('cronConfig' in data) || data.cronConfig == null || (
+          data.cronConfig is map
+          && data.cronConfig.keys().hasAll(['secret'])
+          && data.cronConfig.keys().hasOnly(['secret', 'updatedAt'])
+          && isValidString(data.cronConfig.secret, 24, 256)
+          && (!('updatedAt' in data.cronConfig) || isValidString(data.cronConfig.updatedAt, 0, 64))
         ))
         && data.updatedAt is timestamp;
     }

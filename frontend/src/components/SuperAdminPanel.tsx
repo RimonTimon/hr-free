@@ -18,6 +18,7 @@ import {
 import {
   ArrowLeft,
   Check,
+  Clock,
   Copy,
   ExternalLink,
   Eye,
@@ -45,11 +46,14 @@ import {
 } from '../lib/firebase';
 import {
   apiAddRuntimeApiKey,
+  apiClearAdminCronConfig,
   apiClearAdminEmailConfig,
   apiClearUserAuthCache,
   apiDeleteRuntimeApiKey,
   apiFetchProviderModels,
   apiGetAdminAgentStatus,
+  apiRunAdminCronTest,
+  apiSaveAdminCronConfig,
   apiSaveAdminEmailConfig,
   apiTestAdminEmail,
   apiTestRotationPing,
@@ -273,6 +277,16 @@ export const SuperAdminPanel: React.FC<SuperAdminPanelProps> = ({
   const [testingAllAgents, setTestingAllAgents] = useState(false);
   const [agentTestResults, setAgentTestResults] = useState<Record<string, string>>({});
   const [showEmailForm, setShowEmailForm] = useState(false);
+
+  const [showCronForm, setShowCronForm] = useState(false);
+  const [cronSecretInput, setCronSecretInput] = useState('');
+  const [showCronSecret, setShowCronSecret] = useState(false);
+  const [revealedCronSecret, setRevealedCronSecret] = useState('');
+  const [savingCronConfig, setSavingCronConfig] = useState(false);
+  const [cronSaveResult, setCronSaveResult] = useState<{ ok: boolean; text: string } | null>(null);
+  const [testingCron, setTestingCron] = useState(false);
+  const [cronTestResult, setCronTestResult] = useState<{ ok: boolean; text: string } | null>(null);
+  const [copiedCronField, setCopiedCronField] = useState<string>('');
 
   const [userSearch, setUserSearch] = useState('');
   const [userFilter, setUserFilter] = useState<
@@ -1259,6 +1273,131 @@ export const SuperAdminPanel: React.FC<SuperAdminPanelProps> = ({
       });
     } finally {
       setTestingEmailConfig(false);
+    }
+  };
+
+  const handleCopyCronText = (field: string, value: string) => {
+    if (!value) return;
+    void navigator.clipboard?.writeText(value).then(() => {
+      setCopiedCronField(field);
+      setTimeout(() => setCopiedCronField((prev) => (prev === field ? '' : prev)), 1800);
+    });
+  };
+
+  const handleSaveCronConfig = async (options?: { generate?: boolean }) => {
+    const shouldGenerate = Boolean(options?.generate);
+    const trimmed = cronSecretInput.trim();
+    if (!shouldGenerate && (trimmed.length < 24 || /\s/.test(trimmed))) {
+      setCronSaveResult({
+        ok: false,
+        text: 'Enter a cron secret of at least 24 characters with no spaces, or click Generate & Activate.',
+      });
+      return;
+    }
+    setSavingCronConfig(true);
+    setCronSaveResult(null);
+    setCronTestResult(null);
+    try {
+      const res = await apiSaveAdminCronConfig(
+        shouldGenerate ? { generate: true } : { secret: trimmed }
+      );
+      setAgentStatus((prev) =>
+        prev
+          ? {
+              ...prev,
+              cronConfig: res.cronConfig,
+              cronConfigured: res.cronConfigured,
+              ...(res.firestoreSync ? { firestoreSync: res.firestoreSync } : {}),
+            }
+          : prev
+      );
+      setCronSecretInput('');
+      setRevealedCronSecret(res.revealedSecret);
+      const syncWarning = res.firestoreSync?.warning
+        ? ` Note: ${res.firestoreSync.warning}`
+        : '';
+      const msg =
+        res.cronConfig.source === 'env'
+          ? `Saved fallback secret in Admin Panel (server CRON_SECRET env var currently takes priority).${syncWarning}`
+          : `Cron secret saved & activated! Copy the secret below into cron-job.org header X-Cron-Secret.${syncWarning}`;
+      setCronSaveResult({ ok: true, text: msg });
+      setNotice({ type: 'info', text: msg });
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : 'Unable to save cron secret.';
+      setCronSaveResult({ ok: false, text: msg });
+      setNotice({ type: 'error', text: msg });
+    } finally {
+      setSavingCronConfig(false);
+    }
+  };
+
+  const handleClearCronConfig = async () => {
+    setSavingCronConfig(true);
+    setCronSaveResult(null);
+    setCronTestResult(null);
+    try {
+      const res = await apiClearAdminCronConfig();
+      setAgentStatus((prev) =>
+        prev
+          ? {
+              ...prev,
+              cronConfig: res.cronConfig,
+              cronConfigured: res.cronConfigured,
+              ...(res.firestoreSync ? { firestoreSync: res.firestoreSync } : {}),
+            }
+          : prev
+      );
+      setRevealedCronSecret('');
+      const msg =
+        res.cronConfig.source === 'env'
+          ? 'Cleared Admin Panel cron secret. Server CRON_SECRET env var remains active.'
+          : 'Cleared saved cron secret.';
+      setCronSaveResult({ ok: true, text: msg });
+      setNotice({ type: 'info', text: msg });
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : 'Unable to clear cron configuration.';
+      setCronSaveResult({ ok: false, text: msg });
+      setNotice({ type: 'error', text: msg });
+    } finally {
+      setSavingCronConfig(false);
+    }
+  };
+
+  const handleRunCronTest = async () => {
+    setTestingCron(true);
+    setCronTestResult(null);
+    try {
+      const res = await apiRunAdminCronTest();
+      setAgentStatus((prev) =>
+        prev
+          ? {
+              ...prev,
+              cronConfig: res.cronConfig,
+              cronConfigured: res.cronConfigured,
+              ...(res.serviceAccount ? { serviceAccount: res.serviceAccount } : {}),
+            }
+          : prev
+      );
+      if (res.skipped) {
+        setCronTestResult({
+          ok: false,
+          text:
+            res.reason ||
+            'Cleanup skipped because FIREBASE_SERVICE_ACCOUNT_JSON is not configured on the server yet.',
+        });
+      } else {
+        setCronTestResult({
+          ok: true,
+          text: `Cleanup OK — checked ${res.checkedJobs} completed job(s), purged ${res.purgedJobs} (${res.deletedApplications} CV(s), ${res.deletedInterviews} interview(s)).`,
+        });
+      }
+    } catch (err) {
+      setCronTestResult({
+        ok: false,
+        text: err instanceof Error ? err.message : 'Retention cleanup failed.',
+      });
+    } finally {
+      setTestingCron(false);
     }
   };
 
@@ -3554,6 +3693,291 @@ export const SuperAdminPanel: React.FC<SuperAdminPanelProps> = ({
                   </div>
                   )}
                 </div>
+
+                {/* Automated Cleanup & Cron Job Configuration (matches Email Configuration UX) */}
+                {(() => {
+                  const cronEndpointUrl = `${typeof window !== 'undefined' ? window.location.origin : ''}${
+                    agentStatus?.cronConfig?.endpointPath || '/api/cron/run-retention'
+                  }`;
+                  const cronConfigured = Boolean(
+                    agentStatus?.cronConfig?.configured || agentStatus?.cronConfigured
+                  );
+                  const cronSource = agentStatus?.cronConfig?.source || 'none';
+                  const saReady = Boolean(agentStatus?.serviceAccount?.configured);
+                  return (
+                    <div className="saas-surface rounded-2xl p-5 sm:p-6 space-y-5">
+                      <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+                        <div className="flex items-start gap-2.5">
+                          <Clock className="w-4 h-4 text-zinc-950 mt-0.5 shrink-0" />
+                          <div>
+                            <h2 className="font-display text-sm font-bold text-zinc-950">
+                              Automated Cleanup & Cron Job
+                            </h2>
+                            <p className="text-[11px] text-zinc-500 mt-0.5 leading-relaxed">
+                              Manage the secret key for your hourly 24-hour CV/interview auto-purge webhook right from the Admin Panel—no need to edit server env vars for <span className="font-mono">CRON_SECRET</span>.
+                            </p>
+                          </div>
+                        </div>
+                        <div className="flex flex-wrap items-center gap-2.5 shrink-0">
+                          <span
+                            className={`text-[11px] font-semibold ${
+                              cronConfigured ? 'text-emerald-700' : 'text-amber-700'
+                            }`}
+                          >
+                            {cronConfigured
+                              ? cronSource === 'env'
+                                ? 'Active (Server Env)'
+                                : 'Active (Admin Panel)'
+                              : 'Not Configured'}
+                          </span>
+                          <button
+                            type="button"
+                            onClick={() => setShowCronForm((v) => !v)}
+                            className="saas-btn-secondary py-1.5 px-3 text-[11px]"
+                          >
+                            {showCronForm ? 'Hide Settings' : 'Configure'}
+                          </button>
+                        </div>
+                      </div>
+
+                      {/* Quick Status Strip */}
+                      <div className="rounded-xl bg-zinc-50 px-4 py-3 flex flex-col sm:flex-row sm:items-center justify-between gap-2 text-[11px] text-zinc-600">
+                        <div className="flex flex-wrap items-center gap-x-4 gap-y-1">
+                          <span>
+                            Secret:{' '}
+                            <span className="font-mono text-zinc-900">
+                              {agentStatus?.cronConfig?.secretHint || 'Not set'}
+                            </span>
+                          </span>
+                          <span>
+                            Service Account:{' '}
+                            <span
+                              className={`font-semibold ${
+                                saReady ? 'text-emerald-700' : 'text-amber-700'
+                              }`}
+                            >
+                              {saReady ? 'Connected' : 'Missing FIREBASE_SERVICE_ACCOUNT_JSON'}
+                            </span>
+                          </span>
+                          {agentStatus?.serviceAccount?.lastCronPurgeAt && (
+                            <span>
+                              Last Run:{' '}
+                              <span className="font-mono text-zinc-900">
+                                {new Date(
+                                  agentStatus.serviceAccount.lastCronPurgeAt
+                                ).toLocaleString()}{' '}
+                                ({agentStatus.serviceAccount.lastCronPurgedJobs} purged)
+                              </span>
+                            </span>
+                          )}
+                        </div>
+                        {cronSource === 'admin' && (
+                          <button
+                            type="button"
+                            disabled={savingCronConfig}
+                            onClick={() => void handleClearCronConfig()}
+                            className="text-[11px] font-medium text-red-700 hover:underline self-start sm:self-auto"
+                          >
+                            Clear Saved Secret
+                          </button>
+                        )}
+                      </div>
+
+                      {!saReady && (
+                        <div className="rounded-lg bg-amber-50 border border-amber-200 px-3.5 py-2.5 text-[11px] text-amber-900 leading-relaxed">
+                          The cron endpoint will return <strong>200 OK</strong> once your secret is set, and automatic Firestore deletion activates as soon as <strong>FIREBASE_SERVICE_ACCOUNT_JSON</strong> is added in your hosting environment.
+                        </div>
+                      )}
+
+                      {revealedCronSecret && (
+                        <div className="rounded-xl bg-emerald-50 border border-emerald-200 p-4 space-y-2">
+                          <div className="flex flex-wrap items-center justify-between gap-2">
+                            <p className="text-xs font-semibold text-emerald-950">
+                              Copy this Cron Secret now (shown only once)
+                            </p>
+                            <button
+                              type="button"
+                              onClick={() => handleCopyCronText('revealed', revealedCronSecret)}
+                              className="saas-btn-secondary py-1 px-2.5 text-[11px]"
+                            >
+                              {copiedCronField === 'revealed' ? (
+                                <Check className="w-3 h-3 text-emerald-700" />
+                              ) : (
+                                <Copy className="w-3 h-3" />
+                              )}
+                              <span>{copiedCronField === 'revealed' ? 'Copied' : 'Copy Secret'}</span>
+                            </button>
+                          </div>
+                          <p className="font-mono text-[11px] text-emerald-900 break-all bg-white/80 border border-emerald-200 rounded-lg px-3 py-2">
+                            {revealedCronSecret}
+                          </p>
+                          <p className="text-[11px] text-emerald-800">
+                            Paste this exact value into <strong>cron-job.org → Headers → X-Cron-Secret</strong>, save, and click <strong>Test run</strong>.
+                          </p>
+                        </div>
+                      )}
+
+                      {showCronForm && (
+                        <div className="grid grid-cols-1 lg:grid-cols-12 gap-5 pt-1">
+                          <div className="lg:col-span-7 space-y-4">
+                            <div>
+                              <div className="flex items-center justify-between gap-2 mb-1">
+                                <label className="text-[11px] font-medium text-zinc-600">
+                                  Custom Cron Secret (24+ chars, no spaces)
+                                </label>
+                                <button
+                                  type="button"
+                                  disabled={savingCronConfig}
+                                  onClick={() => void handleSaveCronConfig({ generate: true })}
+                                  className="text-[11px] font-semibold text-zinc-900 hover:underline flex items-center gap-1"
+                                >
+                                  <RefreshCw className="w-3 h-3" />
+                                  Generate & Activate
+                                </button>
+                              </div>
+                              <div className="relative">
+                                <input
+                                  type={showCronSecret ? 'text' : 'password'}
+                                  value={cronSecretInput}
+                                  onChange={(e) => setCronSecretInput(e.target.value)}
+                                  placeholder="Paste a 24+ character random secret..."
+                                  className="saas-input text-xs font-mono pr-10"
+                                  autoComplete="new-password"
+                                />
+                                <button
+                                  type="button"
+                                  onClick={() => setShowCronSecret((v) => !v)}
+                                  aria-label={showCronSecret ? 'Hide cron secret' : 'Show cron secret'}
+                                  className="absolute right-2.5 top-1/2 -translate-y-1/2 text-zinc-400 hover:text-zinc-700"
+                                >
+                                  {showCronSecret ? (
+                                    <EyeOff className="w-3.5 h-3.5" />
+                                  ) : (
+                                    <Eye className="w-3.5 h-3.5" />
+                                  )}
+                                </button>
+                              </div>
+                              {cronSource === 'env' && (
+                                <p className="text-[11px] text-zinc-500 mt-1">
+                                  A <span className="font-mono">CRON_SECRET</span> environment variable is currently set on the server and takes priority over Admin Panel values.
+                                </p>
+                              )}
+                            </div>
+
+                            <div className="flex flex-wrap items-center gap-2.5">
+                              <button
+                                type="button"
+                                disabled={savingCronConfig}
+                                onClick={() => void handleSaveCronConfig()}
+                                className="saas-btn-primary py-2 px-4 text-xs"
+                              >
+                                {savingCronConfig && <Loader2 className="w-3.5 h-3.5 animate-spin" />}
+                                <span>{savingCronConfig ? 'Saving...' : 'Save & Activate Secret'}</span>
+                              </button>
+                              <button
+                                type="button"
+                                disabled={testingCron}
+                                onClick={() => void handleRunCronTest()}
+                                className="saas-btn-secondary py-2 px-4 text-xs"
+                              >
+                                {testingCron ? (
+                                  <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                                ) : (
+                                  <RotateCcw className="w-3.5 h-3.5" />
+                                )}
+                                <span>{testingCron ? 'Running Cleanup...' : 'Run Cleanup Now'}</span>
+                              </button>
+                            </div>
+
+                            {cronSaveResult && (
+                              <p
+                                role="alert"
+                                className={`text-[11px] rounded-lg px-3 py-2 border font-medium ${
+                                  cronSaveResult.ok
+                                    ? 'bg-emerald-50 border-emerald-200 text-emerald-900'
+                                    : 'bg-red-50 border-red-200 text-red-900'
+                                }`}
+                              >
+                                {cronSaveResult.text}
+                              </p>
+                            )}
+                            {cronTestResult && (
+                              <p
+                                role="alert"
+                                className={`text-[11px] rounded-lg px-3 py-2 border font-medium ${
+                                  cronTestResult.ok
+                                    ? 'bg-emerald-50 border-emerald-200 text-emerald-900'
+                                    : 'bg-amber-50 border-amber-200 text-amber-900'
+                                }`}
+                              >
+                                {cronTestResult.text}
+                              </p>
+                            )}
+                          </div>
+
+                          {/* Copyable cron-job.org Setup Card */}
+                          <div className="lg:col-span-5 rounded-xl bg-zinc-50 p-4 space-y-3">
+                            <h3 className="text-xs font-semibold text-zinc-900">
+                              cron-job.org Setup Values
+                            </h3>
+                            <div className="space-y-2 text-[11px]">
+                              <div className="flex items-center justify-between gap-2 bg-white rounded-lg border border-zinc-200 px-3 py-2">
+                                <div className="min-w-0">
+                                  <div className="text-[10px] text-zinc-500">URL</div>
+                                  <div className="font-mono text-zinc-900 truncate">
+                                    {cronEndpointUrl}
+                                  </div>
+                                </div>
+                                <button
+                                  type="button"
+                                  onClick={() => handleCopyCronText('url', cronEndpointUrl)}
+                                  className="text-zinc-500 hover:text-zinc-900 shrink-0"
+                                  aria-label="Copy cron URL"
+                                >
+                                  {copiedCronField === 'url' ? (
+                                    <Check className="w-3.5 h-3.5 text-emerald-700" />
+                                  ) : (
+                                    <Copy className="w-3.5 h-3.5" />
+                                  )}
+                                </button>
+                              </div>
+                              <div className="grid grid-cols-2 gap-2">
+                                <div className="bg-white rounded-lg border border-zinc-200 px-3 py-2">
+                                  <div className="text-[10px] text-zinc-500">Method</div>
+                                  <div className="font-mono font-semibold text-zinc-900">POST</div>
+                                </div>
+                                <div className="bg-white rounded-lg border border-zinc-200 px-3 py-2">
+                                  <div className="text-[10px] text-zinc-500">Schedule</div>
+                                  <div className="font-semibold text-zinc-900">Every 1 hour</div>
+                                </div>
+                              </div>
+                              <div className="flex items-center justify-between gap-2 bg-white rounded-lg border border-zinc-200 px-3 py-2">
+                                <div>
+                                  <div className="text-[10px] text-zinc-500">Header Name</div>
+                                  <div className="font-mono font-semibold text-zinc-900">
+                                    X-Cron-Secret
+                                  </div>
+                                </div>
+                                <button
+                                  type="button"
+                                  onClick={() => handleCopyCronText('header', 'X-Cron-Secret')}
+                                  className="text-zinc-500 hover:text-zinc-900 shrink-0"
+                                  aria-label="Copy header name"
+                                >
+                                  {copiedCronField === 'header' ? (
+                                    <Check className="w-3.5 h-3.5 text-emerald-700" />
+                                  ) : (
+                                    <Copy className="w-3.5 h-3.5" />
+                                  )}
+                                </button>
+                              </div>
+                            </div>
+                          </div>
+                        </div>
+                      )}
+                    </div>
+                  );
+                })()}
               </div>
             )}
 

@@ -252,6 +252,7 @@
           "required": ["rotationScope", "strategy", "provider", "model", "customKeys", "disabledSlotIds"]
         },
         "emailConfig": { "type": "object" },
+        "cronConfig": { "type": "object" },
         "updatedAt": { "type": "string", "format": "date-time" }
       },
       "required": ["version", "aiPool", "updatedAt"]

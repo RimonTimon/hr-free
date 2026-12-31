@@ -35,6 +35,7 @@ import {
   type EmailDeliveryMethod,
   type EmailProviderChoice,
 } from './emailConfig.ts';
+import { cronConfigManager } from './cronConfig.ts';
 import {
   getFirestoreSyncStatus,
   hydrateAdminSecretsOnBoot,
@@ -671,7 +672,7 @@ app.get('/api/health', (_req, res) => {
     aiConfigured: aiStatus.activeSlots > 0,
     smtpConfigured: emailStatus.configured,
     turnstileEnabled: Boolean((process.env.TURNSTILE_SECRET_KEY || '').trim()),
-    cronProtected: Boolean((process.env.CRON_SECRET || '').trim()),
+    cronProtected: Boolean(cronConfigManager.getEffectiveSecret()),
     serviceAccountConfigured: saStatus.configured,
     hydratedFromFirestore: saStatus.hydratedFromFirestore,
   });
@@ -3941,7 +3942,7 @@ async function runAutomatedRetentionPurge() {
 }
 
 function isValidCronSecret(req: express.Request): { ok: boolean; status?: number; error?: string } {
-  const expected = (process.env.CRON_SECRET || '').trim();
+  const expected = cronConfigManager.getEffectiveSecret();
   if (!expected) {
     return { ok: false, status: 503, error: 'CRON_SECRET is not configured on the server.' };
   }
@@ -3993,6 +3994,7 @@ async function persistSecretsToFirestore(req: express.Request): Promise<Firestor
   return saveAdminSecretsToFirestore(token, {
     aiPool: geminiRotator.exportPersistentSnapshot(),
     emailConfig: emailConfigManager.exportPersistentSnapshot(),
+    cronConfig: cronConfigManager.exportPersistentSnapshot(),
   });
 }
 
@@ -4010,22 +4012,33 @@ async function hydrateSecretsFromFirestore(req: express.Request): Promise<Firest
     if (loaded.ok && loaded.found && loaded.data) {
       const needAi = !geminiRotator.hasAdminKeysLoaded() && (loaded.data.aiPool.customKeys?.length || 0) > 0;
       const needEmail = !emailConfigManager.hasAdminConfig() && Boolean(loaded.data.emailConfig);
+      const needCron = !cronConfigManager.hasAdminConfig() && Boolean(loaded.data.cronConfig);
 
       let aiHealed = false;
       let emailHealed = false;
+      let cronHealed = false;
       if (needAi) {
         aiHealed = geminiRotator.importPersistentSnapshot(loaded.data.aiPool);
       }
       if (needEmail && loaded.data.emailConfig) {
         emailHealed = emailConfigManager.importPersistentSnapshot(loaded.data.emailConfig);
       }
-      if (aiHealed || emailHealed) {
+      if (needCron && loaded.data.cronConfig) {
+        cronHealed = cronConfigManager.importPersistentSnapshot(loaded.data.cronConfig);
+      }
+      if (aiHealed || emailHealed || cronHealed) {
         return persistSecretsToFirestore(req);
       }
       return getFirestoreSyncStatus();
     }
 
-    if (loaded.ok && !loaded.found && (geminiRotator.hasAdminKeysLoaded() || emailConfigManager.hasAdminConfig())) {
+    if (
+      loaded.ok &&
+      !loaded.found &&
+      (geminiRotator.hasAdminKeysLoaded() ||
+        emailConfigManager.hasAdminConfig() ||
+        cronConfigManager.hasAdminConfig())
+    ) {
       return persistSecretsToFirestore(req);
     }
 
@@ -4039,7 +4052,11 @@ async function hydrateSecretsFromFirestore(req: express.Request): Promise<Firest
 
 const requireHydratedSuperAdmin: express.RequestHandler = (req, res, next) => {
   void requireSuperAdmin(req, res, () => {
-    if (!geminiRotator.hasAdminKeysLoaded() || !emailConfigManager.hasAdminConfig()) {
+    if (
+      !geminiRotator.hasAdminKeysLoaded() ||
+      !emailConfigManager.hasAdminConfig() ||
+      !cronConfigManager.hasAdminConfig()
+    ) {
       void hydrateSecretsFromFirestore(req)
         .catch(() => undefined)
         .finally(next);
@@ -4053,6 +4070,7 @@ app.get('/api/admin/agent-status', requireSuperAdmin, async (req, res) => {
   try {
     const firestoreSync = await hydrateSecretsFromFirestore(req);
     const emailPublic = emailConfigManager.getPublicStatus();
+    const cronPublic = cronConfigManager.getPublicStatus();
     const [pythonHealth, emailHealth] = await Promise.all([
       runPythonAgent<{ ok: boolean; runtime: string; agents: string[] }>('health'),
       runPythonAgent<{
@@ -4079,9 +4097,10 @@ app.get('/api/admin/agent-status', requireSuperAdmin, async (req, res) => {
       emailProviderLabel: emailHealth.emailProviderLabel,
       smtpHost: emailHealth.smtpHost,
       emailConfig: emailPublic,
+      cronConfig: cronPublic,
       firestoreSync,
       serviceAccount: getServiceAccountStatus(),
-      cronConfigured: Boolean((process.env.CRON_SECRET || '').trim()),
+      cronConfigured: cronPublic.configured,
     });
   } catch (err) {
     res.status(500).json({ error: sanitizeServerError(err, 'Failed to read agent status') });
@@ -4511,6 +4530,56 @@ app.post('/api/admin/email-test', requireHydratedSuperAdmin, async (req, res) =>
   }
 });
 
+app.post('/api/admin/cron-config', requireHydratedSuperAdmin, async (req, res) => {
+  try {
+    const body = req.body || {};
+    const shouldGenerate = body.generate === true;
+    const rawSecret = typeof body.secret === 'string' ? body.secret : '';
+    const { status, secretForOnce } = cronConfigManager.setRuntimeSecret(rawSecret, shouldGenerate);
+    const firestoreSync = await persistSecretsToFirestore(req);
+    res.json({
+      ok: true,
+      cronConfig: status,
+      cronConfigured: status.configured,
+      revealedSecret: secretForOnce,
+      firestoreSync,
+    });
+  } catch (err) {
+    res.status(400).json({ error: sanitizeServerError(err, 'Failed to save cron configuration') });
+  }
+});
+
+app.delete('/api/admin/cron-config', requireHydratedSuperAdmin, async (req, res) => {
+  try {
+    const status = cronConfigManager.clearRuntimeConfig();
+    const firestoreSync = await persistSecretsToFirestore(req);
+    res.json({
+      ok: true,
+      cronConfig: status,
+      cronConfigured: status.configured,
+      firestoreSync,
+    });
+  } catch (err) {
+    res.status(500).json({ error: sanitizeServerError(err, 'Failed to clear cron configuration') });
+  }
+});
+
+app.post('/api/admin/cron-test', requireHydratedSuperAdmin, async (_req, res) => {
+  try {
+    const result = await runAutomatedRetentionPurge();
+    const cronConfig = cronConfigManager.getPublicStatus();
+    res.json({
+      ok: true,
+      ...result,
+      cronConfig,
+      cronConfigured: cronConfig.configured,
+      serviceAccount: getServiceAccountStatus(),
+    });
+  } catch (err) {
+    res.status(500).json({ error: sanitizeServerError(err, 'Failed to run retention cleanup') });
+  }
+});
+
 // Global error handler for Multer / JSON errors
 app.use((err: unknown, _req: express.Request, res: express.Response, next: express.NextFunction) => {
   if (err instanceof Error) {
@@ -4595,12 +4664,16 @@ function resolveDistDir(): string | null {
 }
 
 async function startServer() {
-  const bootHydration = await hydrateAdminSecretsOnBoot(geminiRotator, emailConfigManager).catch(() => ({
+  const bootHydration = await hydrateAdminSecretsOnBoot(
+    geminiRotator,
+    emailConfigManager,
+    cronConfigManager
+  ).catch(() => ({
     hydrated: false,
     source: 'skipped' as const,
   }));
   if (bootHydration.hydrated) {
-    console.log('[boot] Hydrated admin AI pool & email config from Firestore via Service Account.');
+    console.log('[boot] Hydrated admin AI pool, email & cron config from Firestore via Service Account.');
   }
 
   let warmupVite: (() => void) | null = null;
