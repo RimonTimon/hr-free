@@ -1132,8 +1132,8 @@ class MultiProviderAIRouter {
     }
     if (typeof opts.customBaseUrl === 'string' && opts.customBaseUrl.trim()) {
       const clean = opts.customBaseUrl.trim().slice(0, 240).replace(/\/+$/, '');
-      if (/^https?:\/\//i.test(clean)) {
-        this.customBaseUrl = clean;
+      if (/^https:\/\/openrouter\.ai\/api\/v1$/i.test(clean)) {
+        this.customBaseUrl = 'https://openrouter.ai/api/v1';
       }
     }
     this.reloadFromEnv();

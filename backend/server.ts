@@ -111,6 +111,14 @@ app.use((req, res, next) => {
   res.setHeader('X-Content-Type-Options', 'nosniff');
   res.setHeader('Referrer-Policy', 'strict-origin-when-cross-origin');
   res.setHeader('Permissions-Policy', 'camera=(), microphone=(), geolocation=()');
+  res.setHeader('Cross-Origin-Resource-Policy', 'same-site');
+  if (
+    process.env.NODE_ENV === 'production' ||
+    req.secure ||
+    req.headers['x-forwarded-proto'] === 'https'
+  ) {
+    res.setHeader('Strict-Transport-Security', 'max-age=31536000; includeSubDomains');
+  }
 
   const origin = req.headers.origin;
   if (origin && ALLOWED_ORIGINS.includes(origin)) {
@@ -135,12 +143,20 @@ function getClientIp(req: express.Request): string {
   }
   const xff = req.headers['x-forwarded-for'];
   if (typeof xff === 'string' && xff.trim()) {
-    const first = xff.split(',')[0].trim();
-    if (net.isIP(first) !== 0) {
-      return first;
+    const hops = xff
+      .split(',')
+      .map((s) => s.trim().replace(/^::ffff:/, ''))
+      .filter((ip) => net.isIP(ip) !== 0);
+    // Prefer the rightmost public hop to avoid client-spoofed leading XFF entries
+    for (let i = hops.length - 1; i >= 0; i -= 1) {
+      if (!isPrivateOrReservedIp(hops[i])) {
+        return hops[i];
+      }
     }
+    if (hops.length > 0) return hops[hops.length - 1];
   }
-  return req.ip || 'unknown';
+  const sockIp = (req.socket?.remoteAddress || req.ip || '').replace(/^::ffff:/, '').trim();
+  return sockIp && net.isIP(sockIp) !== 0 ? sockIp : 'unknown';
 }
 
 // Lightweight in-memory rate limiter for public & AI endpoints
@@ -655,7 +671,9 @@ app.get('/api/health', (_req, res) => {
     aiConfigured: aiStatus.activeSlots > 0,
     smtpConfigured: emailStatus.configured,
     turnstileEnabled: Boolean((process.env.TURNSTILE_SECRET_KEY || '').trim()),
-    serviceAccount: saStatus,
+    cronProtected: Boolean((process.env.CRON_SECRET || '').trim()),
+    serviceAccountConfigured: saStatus.configured,
+    hydratedFromFirestore: saStatus.hydratedFromFirestore,
   });
 });
 
@@ -1504,6 +1522,16 @@ app.post('/api/agents/screen-candidates', requireActiveCompanyAuth, async (req, 
     if (!job || !Array.isArray(candidates) || candidates.length === 0) {
       res.status(400).json({ error: 'Job details and at least one candidate are required.' });
       return;
+    }
+    const screenJobId = typeof (job as Record<string, unknown>).id === 'string'
+      ? String((job as Record<string, unknown>).id).trim()
+      : '';
+    if (screenJobId) {
+      const owned = await verifyCompanyOwnsJob(screenJobId, req);
+      if (owned.ok === false) {
+        res.status(owned.httpStatus).json({ error: owned.error });
+        return;
+      }
     }
 
     const allCandidates = candidates.slice(0, 500) as Array<Record<string, unknown>>;
@@ -2572,12 +2600,15 @@ app.post('/api/agents/evaluate-interview', requireActiveCompanyAuth, async (req,
       responsibilities = [],
     } = req.body || {};
 
-    if (String(jobId || '').trim()) {
-      const owned = await verifyCompanyOwnsJob(String(jobId), req);
-      if (owned.ok === false) {
-        res.status(owned.httpStatus).json({ error: owned.error });
-        return;
-      }
+    const cleanJobId = String(jobId || '').trim();
+    if (!cleanJobId) {
+      res.status(400).json({ error: 'A valid jobId is required to evaluate this mock interview.' });
+      return;
+    }
+    const owned = await verifyCompanyOwnsJob(cleanJobId, req);
+    if (owned.ok === false) {
+      res.status(owned.httpStatus).json({ error: owned.error });
+      return;
     }
 
     const hasQuestions = Array.isArray(questions) && questions.length > 0;
@@ -3157,20 +3188,42 @@ async function callAppsScriptRelay(
       error: 'Enter a valid Google Apps Script Web App URL (https://script.google.com/macros/s/.../exec).',
     };
   }
+  const allowedRedirectHosts = new Set(['script.google.com', 'script.googleusercontent.com']);
   const controller = new AbortController();
   const timer = setTimeout(() => controller.abort(), timeoutMs);
   try {
-    const res = await fetch(safeUrl, {
-      method: 'POST',
-      redirect: 'follow',
-      headers: {
-        'Content-Type': 'application/json; charset=utf-8',
-        Accept: 'application/json',
-      },
-      body: JSON.stringify({ ...payload, secret }),
-      signal: controller.signal,
-    });
-    const finalUrl = res.url || '';
+    let targetUrl = safeUrl;
+    let res: Response | null = null;
+    for (let hop = 0; hop < 3; hop += 1) {
+      res = await fetch(targetUrl, {
+        method: hop === 0 ? 'POST' : 'GET',
+        redirect: 'manual',
+        headers:
+          hop === 0
+            ? {
+                'Content-Type': 'application/json; charset=utf-8',
+                Accept: 'application/json',
+              }
+            : { Accept: 'application/json' },
+        ...(hop === 0 ? { body: JSON.stringify({ ...payload, secret }) } : {}),
+        signal: controller.signal,
+      });
+      if (res.status >= 300 && res.status < 400) {
+        const location = res.headers.get('location') || '';
+        if (!location) break;
+        const nextUrl = new URL(location, targetUrl);
+        if (nextUrl.protocol !== 'https:' || !allowedRedirectHosts.has(nextUrl.hostname.toLowerCase())) {
+          return { ok: false, error: 'Google Apps Script attempted to redirect to an untrusted host.' };
+        }
+        targetUrl = nextUrl.toString();
+        continue;
+      }
+      break;
+    }
+    if (!res) {
+      return { ok: false, error: 'Unable to reach Google Apps Script Web App.' };
+    }
+    const finalUrl = res.url || targetUrl;
     const rawText = (await res.text()).trim();
     if (finalUrl.includes('accounts.google.com') || rawText.startsWith('<')) {
       return {

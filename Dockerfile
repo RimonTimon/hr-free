@@ -14,7 +14,11 @@ RUN npm install --include=dev --no-audit --no-fund
 # Copy project source and build frontend bundle into /app/dist
 COPY . .
 ARG VITE_SUPER_ADMIN_EMAIL=mdrimon01889@gmail.com
+ARG VITE_TURNSTILE_SITE_KEY=""
+ARG VITE_API_BASE_URL=""
 ENV VITE_SUPER_ADMIN_EMAIL=$VITE_SUPER_ADMIN_EMAIL
+ENV VITE_TURNSTILE_SITE_KEY=$VITE_TURNSTILE_SITE_KEY
+ENV VITE_API_BASE_URL=$VITE_API_BASE_URL
 RUN npm run build
 
 ENV NODE_ENV=production

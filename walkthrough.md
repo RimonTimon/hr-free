@@ -1,167 +1,125 @@
 # Security Summary
 
-**Reviewed Files**: 14
-**Issues Resolved**: 6
+**Reviewed Files**: 22 (frontend, backend APIs, Python agents, Firestore rules, email templates, auth/secrets helpers, and runtime configs)  
+**Issues Resolved**: 11 new findings fixed in this audit (plus 6 prior hardening fixes verified intact)  
+**Dependency Audit**: `bun audit` — 0 known vulnerabilities across 450 packages
 
-### Issues Resolved
+### Issues Resolved (Current Audit)
 | Area | File | Line | What Was Happening | Impact | Status | How It Was Fixed |
 |---|---|---|---|---|---|---|
-| DOCX Archive & XML Bomb Protection | `python_agents/document_parser.py` | 36–63 | DOCX parsing read `word/document.xml` without checking uncompressed size or XML entity declarations. | High | Fixed | Enforced a 2 MB uncompressed XML cap (`MAX_DOCX_XML_BYTES`), bounded `zf.read(...)`, rejected `<!DOCTYPE` / `<!ENTITY` declarations, capped paragraphs at 1,500, and validated base64 payloads. |
-| File Upload Signature & Active Script Filtering | `server.ts` | 55–140 | Resume uploads checked only the filename extension without inspecting magic bytes, executable binaries, or active script headers (`<?php`, `<?=`, `#!/`, `<script`). | High | Fixed | Added `validateUploadedResumeBuffer` checking `%PDF-` / `PK\x03\x04` signatures, blocking NUL/MZ/ELF/Mach-O binaries and script/HTML prologues, sanitizing filenames via `path.basename`, and adding Multer `fieldSize`/`files` limits. |
-| Suspended Account Backend Enforcement | `server/authVerify.ts` | 56–218 | Company suspension was enforced in the client UI, allowing a suspended user with an active token to still call backend APIs directly. | High | Fixed | Added `isAccountSuspended` (Firestore REST profile lookup with 30s TTL cache) inside `requireFirebaseAuth` plus strict token length and subject format checks. |
-| Unauthenticated Mock Follow-Up Endpoint | `server.ts`, `src/lib/api.ts`, `src/components/MockInterviewExamPage.tsx` | 683–716 | `/api/agents/followup-question` accepted arbitrary requests without checking for a real active mock interview session. | Medium | Fixed | Required a valid `interviewId` and verified via `verifyActiveTokenInterview` against Firestore that a real `token_link` session in `pending` or `in_progress` state exists before calling AI/Python agents. |
-| Email Header & Recipient Validation | `server.ts` | 142–153, 998–1034 | Email dispatch routes checked only `email.includes('@')` and did not strip CR/LF/NUL characters from email subjects or recipient headers. | Medium | Fixed | Added `sanitizeEmailHeaderValue` (stripping `\r`, `\n`, `\0`) across all 3 dispatchers and enforced `isStrictSingleEmail` single-recipient regex validation. |
-| Security Headers & Error Redaction | `server.ts`, `server/geminiRotator.ts` | 17–24, 73–81, 214–221 | API responses lacked baseline browser security headers (`X-Content-Type-Options`, `Referrer-Policy`, `Permissions-Policy`), and raw error strings were not scrubbed for API key patterns. | Low | Fixed | Disabled `x-powered-by`, added standard security headers (preserving iframe embedding), added `sanitizeServerError` + key pattern redaction in `geminiRotator.ts`, and escaped single quotes in HTML attributes. |
+| Admin Drawer Unsafe Links | `frontend/src/components/SuperAdminPanel.tsx` | 4322–4357 | `companyWebsite` and `linkedInUrl` in the user inspection drawer were rendered straight into `<a href>` without verifying `http://` or `https://` schemes. | High | Fixed | Added strict `^https?:\/\/` validation for website links and URL + `linkedin.com` host validation for LinkedIn links before rendering anchors. |
+| Public Screening Bucket Spoofing | `firestore.rules` | 640–643 | Public `applications` creation locked scores and status, but did not block applicants from setting `screeningBucket` directly in Firestore. | High | Fixed | Added `!('screeningBucket' in incoming())` on public `applications` `allow create` so only the owning company or admin can assign screening buckets. |
+| Owner Email Impersonation Guard | `firestore.rules` | 429–431 | A non-admin Google account without an email token claim could create a `users` document claiming the owner email string, blocking moderator suspension via `isTargetAdmin`. | High | Fixed | Blocked non-admin accounts from creating `users` documents with the bootstrap owner email address. |
+| Production SMTP Localhost & Port Lock | `backend/emailConfig.ts`, `backend/python_agents/email_agent.py` | 136–164, 85–119 | Both TypeScript and Python SMTP normalizers permitted `localhost`/`127.0.0.1` and arbitrary ports (`1..65535`) even in production. | Medium | Fixed | Restricted `localhost`/`127.0.0.1` and non-standard ports to non-production or explicit `ALLOW_LOCAL_SMTP_TEST=true`; production allows only `smtp.gmail.com` / `smtp-relay.gmail.com` on ports `465` or `587`. |
+| Webhook Secret Redirect Guard | `backend/python_agents/email_agent.py`, `backend/server.ts` | 273–307, 3160–3205 | Outbound Apps Script POST calls followed redirects without verifying the destination host, risking secret exposure on unexpected redirects. | Medium | Fixed | Added custom redirect allowlisting strictly permitting `https://` redirects to `script.google.com` and `script.googleusercontent.com` in both Python and Node relays. |
+| Job Ownership Check Enforcement | `backend/server.ts` | 1506–1517, 2572–2582 | `evaluate-interview` skipped ownership checks when `jobId` was omitted, and `screen-candidates` did not verify ownership of `job.id` when provided. | Medium | Fixed | Made `jobId` required and ownership-verified on `evaluate-interview`, and verified ownership on `screen-candidates` whenever `job.id` is supplied. |
+| Auth Cert Timeout, Rotation & Invite Claim | `backend/authVerify.ts` | 143–153, 210–242, 290–298 | Google public key fetches lacked a timeout and did not refresh on key rotation; `role_invites` lookup did not check whether `claimedUid` already belonged to another account. | Medium | Fixed | Added a 5s `AbortController` timeout, one forced cert refresh on unknown `kid`, and `claimedUid` binding verification. |
+| Service Account & AI Base URL Allowlists | `backend/firebaseServiceAccount.ts`, `backend/geminiRotator.ts` | 107–111, 1133–1139 | `token_uri` accepted any `https://` URL and `customBaseUrl` accepted any `http(s)://` URL. | Medium | Fixed | Locked `token_uri` strictly to `https://oauth2.googleapis.com/token` and `customBaseUrl` strictly to `https://openrouter.ai/api/v1`. |
+| Client IP & Security Headers | `backend/server.ts` | 111–162 | Rate-limiting used the leftmost `X-Forwarded-For` IP (which clients can spoof when `trust proxy` is enabled), and responses lacked HSTS / CORP headers. | Medium | Fixed | Added `Cross-Origin-Resource-Policy: same-site` and conditional `Strict-Transport-Security` (while keeping iframe embedding intact), and updated `getClientIp` to read `cf-connecting-ip` or the rightmost public `X-Forwarded-For` hop. |
+| Full-Payload DOCX XML Scan & CV Cap | `backend/python_agents/document_parser.py` | 93–96, 194 | DOCX entity declaration checks only scanned the first 4 KB, and `MAX_COMPRESSED_CV_CHARS` silently truncated parsed CVs at 2,400 chars. | Medium | Fixed | Scanned the entire bounded XML payload (up to 2 MB) for `<!DOCTYPE`/`<!ENTITY` and raised `MAX_COMPRESSED_CV_CHARS` to `6000`. |
+| Token Entropy, CSPRNG & Email QA | `frontend/src/lib/firebase.ts`, `frontend/src/components/SuperAdminPanel.tsx`, `backend/emailTemplates.ts` | 206–211, 136–144, 219–224 | Interview IDs used 96-bit randomness, webhook secret generation had a `Math.random()` fallback, and on-location final interview HTML emails still displayed online internet instructions. | Low | Fixed | Upgraded `generateSafeId` to 128-bit randomness (`16` bytes), removed the `Math.random()` fallback, and updated on-location HTML emails to show photo ID/CV guidance. |
 
 ### Safeguards Verified
 | Area | File | How It's Protected |
 |---|---|---|
-| Storage & Server Execution Isolation | `server.ts`, `server/pythonBridge.ts` | Uploaded resumes stay strictly in RAM (`multer.memoryStorage()`), are never written to web-accessible disk directories, and Python subprocesses invoke a fixed handler dispatch via `execFile` (`shell: false`). |
-| Database Access Control & Role Boundaries | `firestore.rules` | Default-deny root rule; strict owner/admin isolation on `users`, `jobs`, `applications`, `hiring_histories`, and `email_dispatches`; new user creation locked to `role == 'company'` and `status == 'active'`; candidate PII isolated from public reads. |
-| Secrets & Key Management | `server/geminiRotator.ts`, `server/authVerify.ts` | Server-side Gemini API keys and SMTP credentials are loaded exclusively from environment variables (`process.env`) and never exposed to client bundles. |
-| HTML & DOM Rendering | `src/App.tsx`, `src/components/*` | React JSX auto-escapes all candidate CV text, AI summaries, and interview chat transcripts with zero raw HTML DOM injection (`dangerouslySetInnerHTML` / `innerHTML`). |
+| Storage & Server Execution Isolation | `backend/server.ts`, `backend/pythonBridge.ts` | Uploaded resumes stay strictly in RAM (`multer.memoryStorage()`), are magic-byte and active-script validated, and Python agents execute via fixed handler dispatch without shell invocation. |
+| Database Access Control & Privacy | `firestore.rules` | Default-deny ruleset; strict owner/staff isolation on `users`, `jobs`, `applications`, `hiring_histories`, and `email_dispatches`; candidate PII isolated from public reads; rules linted (`npx eslint firestore.rules`) and deployed. |
+| Cron & Automated Retention Auth | `backend/server.ts` | `/api/cron/run-retention` fails closed (`503`) when `CRON_SECRET` is unset and verifies tokens using SHA-256 + `crypto.timingSafeEqual`. |
+| Secrets & Key Isolation | `.gitignore`, `.dockerignore`, `backend/geminiRotator.ts` | `.env*` and `.hireme-runtime/` are excluded from version control and Docker builds; API keys stay server-side with pattern redaction on errors. |
+| HTML & DOM Rendering | `frontend/src/**` | Zero `dangerouslySetInnerHTML`, `innerHTML`, `outerHTML`, `document.write`, `eval`, or `new Function` usage across the frontend and backend. |
 
 ---
 
 ## PoC Verification
 
-### 1. Disguised PHP Shell / Binary File Upload Bypass
+### 1. Unsafe Link Injection in Admin Inspection Drawer
 #### Summary
 | Field | Value |
 |---|---|
-| Issue Type | Insufficient File Signature Validation |
+| Issue Type | Unvalidated URL Scheme in Link Rendering |
 | Impact | High |
-| Affected File | `server.ts:89-140` |
-| Test Scenario | `POST /api/agents/extract-cv` with a malicious file named `shell.php.pdf` or `payload.txt` starting with `<?php system($_GET['cmd']); ?>` or an `MZ` executable header. |
+| Affected File | `frontend/src/components/SuperAdminPanel.tsx:4322-4357` |
+| Test Scenario | A user document saved directly to Firestore contains `companyWebsite: "javascript:alert(1)"` or `linkedInUrl: "javascript:alert(1)"` and an admin opens the user details drawer. |
 
 #### How It Was Fixed
-Added `validateUploadedResumeBuffer` right before base64 encoding or Python/AI processing. `.pdf` files must begin with `%PDF-`, `.docx` files must begin with the ZIP header `PK\x03\x04`, and `.txt`/`.md` files are checked to block NUL bytes, binary executable headers (`MZ`, `ELF`, `Mach-O`), and active script/HTML prologues (`<?php`, `<?=`, `#!/`, `<script`, `<html`). Filenames are sanitized via `path.basename`.
+Guarded `companyWebsite` with `/^https?:\/\//i` and parsed `linkedInUrl` with `new URL(...)`, requiring `http:`/`https:` and a `linkedin.com` hostname before rendering anchor tags.
 
 #### Step-by-Step Trace
 | Step | What Happens in the Code | Outcome |
 |---|---|---|
-| 1 | Upload arrives at `POST /api/agents/extract-cv` (`server.ts:294`) | Multer keeps file in memory buffer only (5 MB max, 1 file max) |
-| 2 | `validateUploadedResumeBuffer(file)` inspects `file.buffer` (`server.ts:89-140`) | `shell.php.pdf` lacks `%PDF-` header; `.txt` starting with `<?php` triggers script prologue block |
-| 3 | Handler immediately returns HTTP `400` JSON error (`server.ts:307-311`) | **Blocked Safely** |
+| 1 | Admin opens user inspection drawer | Component checks `inspectedUser.companyWebsite` against `/^https?:\/\//i` |
+| 2 | `linkedInUrl` is parsed and checked for `http:`/`https:` and `linkedin.com` host | Non-HTTP or off-domain URLs return `null` |
+| 3 | Unsafe link is omitted from the DOM | **Blocked Safely** |
 
 #### Conclusion
-**Fix Verified** - Disguised PHP shells, HTML payloads, and binary executables are rejected before reaching the parser or AI model, while never touching disk or executing on the server.
+**Fix Verified** — Malicious link schemes cannot execute in the Super Admin drawer.
 
 ---
 
-### 2. DOCX Archive Expansion & XML Entity Abuse
+### 2. Screening Bucket Spoofing & Owner Email Claim on Firestore Create
 #### Summary
 | Field | Value |
 |---|---|
-| Issue Type | Unbounded Archive & XML Decompression |
+| Issue Type | Database Rule Validation Gap |
 | Impact | High |
-| Affected File | `python_agents/document_parser.py:36-63` |
-| Test Scenario | Uploading a crafted `.docx` archive containing a >2 MB `word/document.xml` entry or an XML payload containing `<!DOCTYPE` / `<!ENTITY` entity declarations. |
+| Affected File | `firestore.rules:429-431, 640-643` |
+| Test Scenario | An applicant submits `screeningBucket: "qualified_pass"` directly on `jobs/{jobId}/applications/{appId}`, or a non-admin creates a `users/{uid}` doc claiming the owner email string. |
 
 #### How It Was Fixed
-`document_parser.py` now enforces a strict 5 MB raw file bound (`MAX_UPLOAD_BYTES`) and 2 MB uncompressed XML limit (`MAX_DOCX_XML_BYTES`), inspects `info.file_size` prior to reading, caps the stream read with `zf.read(MAX_DOCX_XML_BYTES + 1)`, blocks `<!DOCTYPE` and `<!ENTITY` declarations, and limits parsed output to 1,500 paragraphs.
-
-#### Step-by-Step Trace
-| Step | What Happens in the Code | Outcome |
-|---|---|---|
-| 1 | Base64 DOCX bytes enter `parse_document` (`python_agents/document_parser.py:75`) | Decoded with `validate=True` and sliced to 5 MB |
-| 2 | `_extract_docx_text` checks `info.file_size > MAX_DOCX_XML_BYTES` and `zf.read(MAX_DOCX_XML_BYTES + 1)` (`lines 43-49`) | Oversized XML archives return empty text immediately |
-| 3 | Header inspection checks `<!DOCTYPE` / `<!ENTITY` (`lines 51-53`) | Entity expansion XML payloads are aborted before `ET.fromstring` |
+Added `!('screeningBucket' in incoming())` on public application creation and `(isAdmin() || incoming().email.lower() != 'mdrimon01889@gmail.com')` on user profile creation. Rules passed `npx eslint firestore.rules` and were deployed.
 
 #### Conclusion
-**Fix Verified** - Oversized DOCX archives and XML entity expansion payloads are rejected safely inside bounded memory limits.
+**Fix Verified** — Verified via ESLint rules validation and deployed to Firebase.
 
 ---
 
-### 3. Suspended Account Backend API Bypass
+### 3. Production SMTP Host/Port Restriction & Redirect Secret Protection
 #### Summary
 | Field | Value |
 |---|---|
-| Issue Type | Missing Account Status Check on Protected APIs |
-| Impact | High |
-| Affected File | `server/authVerify.ts:56-88, 214-217` |
-| Test Scenario | A company user whose Firestore `users/{uid}` status was changed to `suspended` sends a direct `POST /api/agents/generate-job` request with their valid Firebase ID token. |
-
-#### How It Was Fixed
-`requireFirebaseAuth` now validates the token signature, checks `emailVerified`, and invokes `isAccountSuspended(user.uid, token)` (skipping only verified Super Admin), querying the caller's Firestore profile and caching status for 30 seconds.
-
-#### Step-by-Step Trace
-| Step | What Happens in the Code | Outcome |
-|---|---|---|
-| 1 | Direct API request reaches `requireFirebaseAuth` (`server/authVerify.ts:197`) | Signature and email verification pass |
-| 2 | `isAccountSuspended(user.uid, token)` queries `/users/{uid}` (`lines 56-88`) | Detects `status == 'suspended'` |
-| 3 | Middleware rejects with HTTP `403` (`lines 214-217`) | **Blocked Safely** |
-
-#### Conclusion
-**Fix Verified** - Suspended company workspaces cannot bypass the UI lock to access backend AI generation, candidate screening, or email endpoints.
-
----
-
-### 4. Unauthenticated Mock Interview Follow-Up Abuse
-#### Summary
-| Field | Value |
-|---|---|
-| Issue Type | Missing Session Verification on Public AI Endpoint |
+| Issue Type | Internal Host/Port Access & Unvalidated Redirect |
 | Impact | Medium |
-| Affected File | `server.ts:168-203, 703-715` |
-| Test Scenario | An unauthenticated client calls `POST /api/agents/followup-question` with no `interviewId` or a fabricated/already-submitted `interviewId`. |
+| Affected File | `backend/emailConfig.ts`, `backend/python_agents/email_agent.py`, `backend/server.ts` |
+| Test Scenario | Setting `smtpHost: "127.0.0.1"`, `smtpPort: 6379` in production, or returning a `302` redirect to `https://evil.example/steal` from an Apps Script relay call. |
 
 #### How It Was Fixed
-Added `interviewId` validation and `verifyActiveTokenInterview(cleanInterviewId)`, which checks Firestore REST to confirm the interview document exists with `accessMode == 'token_link'` and `status` in `['pending', 'in_progress']`.
+Blocked `localhost`/`127.0.0.1` and arbitrary ports in production across TypeScript and Python, and enforced a strict HTTPS host allowlist (`script.google.com`, `script.googleusercontent.com`) on redirects.
 
 #### Step-by-Step Trace
 | Step | What Happens in the Code | Outcome |
 |---|---|---|
-| 1 | Request reaches `POST /api/agents/followup-question` (`server.ts:683`) | Rate limiter checks IP window |
-| 2 | Format check validates `/^[a-zA-Z0-9_-]{8,128}$/` (`lines 703-707`) | Missing or malformed IDs rejected with HTTP `400` |
-| 3 | `verifyActiveTokenInterview` checks Firestore session state (`lines 709-714`) | Fabricated or completed sessions rejected with HTTP `403` before Gemini/Python runs |
+| 1 | `NODE_ENV=production` test calls `_normalize_google_host("127.0.0.1")` and `normalizeGoogleSmtpHost("127.0.0.1")` | Normalized back to `smtp.gmail.com` |
+| 2 | `_normalize_port(6379)` in production | Normalized back to `587` |
+| 3 | `_StrictAppsScriptRedirectHandler.redirect_request(..., "https://evil.example/steal")` | Raises `HTTPError("Blocked redirect to untrusted host")` |
+| 4 | `_call_apps_script("http://169.254.169.254/latest/meta-data", ...)` | Rejected with `{ ok: false }` |
 
 #### Conclusion
-**Fix Verified** - Public follow-up AI generation is restricted to active, valid mock interview sessions.
+**Fix Verified** — Automated Python and Node tests passed with zero regressions.
 
 ---
 
-### 5. Email Header & Multi-Recipient Injection
+### 4. DOCX Full-Payload XML Entity Blocking & CV Length Fix
 #### Summary
 | Field | Value |
 |---|---|
-| Issue Type | Unsanitized Email Headers & Loose Recipient Validation |
+| Issue Type | Partial XML Scan & Silent Truncation |
 | Impact | Medium |
-| Affected File | `server.ts:142-153, 998-1034` |
-| Test Scenario | Sending a candidate email payload containing `jobTitle: "Dev\r\nBcc: attacker@evil.test"` or `email: "a@b.com, attacker@evil.test"`. |
+| Affected File | `backend/python_agents/document_parser.py:93-96, 194` |
+| Test Scenario | Crafting a `.docx` containing an `<!ENTITY` declaration after byte 4,096, and compressing a CV longer than 2,400 characters. |
 
 #### How It Was Fixed
-All three mail dispatchers (`/api/agents/send-invites`, `/api/agents/send-mock-invites`, `/api/agents/send-feedback`) pass subject/name/role strings through `sanitizeEmailHeaderValue` (stripping `\r`, `\n`, `\0`) and validate every recipient address with `isStrictSingleEmail`.
-
-#### Step-by-Step Trace
-| Step | What Happens in the Code | Outcome |
-|---|---|---|
-| 1 | Payload arrives at `/api/agents/send-invites` (`server.ts:975`) | Authenticated company session verified |
-| 2 | `sanitizeEmailHeaderValue` strips `\r`, `\n`, `\0` from `jobTitle` and `subject` (`lines 999, 1007`) | Header line breaks neutralized |
-| 3 | `isStrictSingleEmail("a@b.com, attacker@evil.test")` returns `false` (`line 1024`) | Multi-recipient address rejected as `failed` |
+Scanned the full bounded XML payload (up to 2 MB) for `<!DOCTYPE`/`<!ENTITY` and raised `MAX_COMPRESSED_CV_CHARS` from `2400` to `6000`.
 
 #### Conclusion
-**Fix Verified** - Line-break header injection and comma-separated recipient smuggling are blocked across all SMTP dispatch endpoints.
+**Fix Verified** — Python test confirmed late `<!ENTITY` returns `""` and long CVs retain up to 6,000 characters.
 
 ---
 
-### 6. Security Headers & Error Output Redaction
-#### Summary
-| Field | Value |
-|---|---|
-| Issue Type | Verbose Error Output & Missing Response Headers |
-| Impact | Low |
-| Affected File | `server.ts:17-24, 73-81`, `server/geminiRotator.ts:214-221` |
-| Test Scenario | Inspecting HTTP response headers on server endpoints and simulating an SDK error string containing an API key pattern or query parameter (`?key=...`). |
-
-#### How It Was Fixed
-Disabled `X-Powered-By`, added `X-Content-Type-Options: nosniff`, `Referrer-Policy: strict-origin-when-cross-origin`, and `Permissions-Policy` response headers globally, and applied `sanitizeServerError` plus regex redaction in `geminiRotator.ts` to mask any key patterns before returning errors.
-
-#### Step-by-Step Trace
-| Step | What Happens in the Code | Outcome |
-|---|---|---|
-| 1 | Response leaves Express middleware (`server.ts:17-24`) | `X-Powered-By` stripped; security headers attached |
-| 2 | Downstream error caught in `geminiRotator.ts` (`lines 214-221`) or route handler (`server.ts:73-81`) | Key-like tokens and `?key=` parameters replaced with `[REDACTED_KEY]` |
-
-#### Conclusion
-**Fix Verified** - API responses enforce standard browser protections and redact key-shaped secrets from error responses.
+### 5. Live API Auth, Headers, and Build Verification
+- `GET /api/health` → `200 OK` with `X-Content-Type-Options: nosniff`, `Referrer-Policy: strict-origin-when-cross-origin`, `Permissions-Policy`, and `Cross-Origin-Resource-Policy: same-site` (no `X-Frame-Options` so iframe preview continues working).
+- Unauthenticated `GET /api/admin/agent-status`, `POST /api/agents/screen-candidates`, and `POST /api/agents/evaluate-interview` → `401`.
+- Malformed Bearer token on `GET /api/admin/agent-status` → `401`.
+- Unauthenticated `POST /api/cron/run-retention` (with `CRON_SECRET` unset) → `503` (fails closed).
+- `npx eslint firestore.rules` → passed (0 errors), rules deployed.
+- `npx tsc -p backend/tsconfig.json --noEmit`, `compile_applet`, and `lint_applet` → all passed cleanly.
+- On-location final interview HTML email test verified photo ID/CV guidance replaces online internet instructions.

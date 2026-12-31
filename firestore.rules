@@ -427,6 +427,7 @@ service cloud.firestore {
               && request.auth.token.firebase.sign_in_provider == 'google.com'
               && isValidString(incoming().email, 5, 140))
         )
+        && (isAdmin() || incoming().email.lower() != 'mdrimon01889@gmail.com')
         && (isAdmin() || incoming().verificationStatus == 'pending_review')
         && (!('companyWebsite' in incoming()) || isValidString(incoming().companyWebsite, 0, 200))
         && isValidString(incoming().country, 2, 80)
@@ -639,6 +640,7 @@ service cloud.firestore {
           && incoming().interviewId == ''
           && (!('reviewerNote' in incoming()) || incoming().reviewerNote == '')
           && (!('manualOverride' in incoming()) || incoming().manualOverride == 'none')
+          && !('screeningBucket' in incoming())
           && incoming().createdAt == request.time
           && incoming().updatedAt == request.time
           && exists(/databases/$(database)/documents/jobs/$(jobId))

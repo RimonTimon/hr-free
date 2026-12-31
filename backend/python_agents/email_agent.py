@@ -86,7 +86,13 @@ def _normalize_google_host(explicit_host: str) -> str:
     raw = explicit_host.strip().lower()
     if not raw:
         return DEFAULT_GMAIL_HOST
-    if raw in ("smtp.gmail.com", "smtp-relay.gmail.com", "localhost", "127.0.0.1"):
+    if raw in ("smtp.gmail.com", "smtp-relay.gmail.com"):
+        return raw
+    allow_local = (
+        os.environ.get("NODE_ENV", "").strip().lower() != "production"
+        or os.environ.get("ALLOW_LOCAL_SMTP_TEST", "").strip().lower() == "true"
+    )
+    if allow_local and raw in ("localhost", "127.0.0.1"):
         return raw
     return DEFAULT_GMAIL_HOST
 
@@ -105,9 +111,15 @@ def _normalize_port(explicit_port: str | int) -> int:
         port = int(str(explicit_port).strip() or "587")
     except ValueError:
         port = 587
-    if port <= 0 or port > 65535:
-        return 587
-    return port
+    if port in (465, 587):
+        return port
+    allow_local = (
+        os.environ.get("NODE_ENV", "").strip().lower() != "production"
+        or os.environ.get("ALLOW_LOCAL_SMTP_TEST", "").strip().lower() == "true"
+    )
+    if allow_local and 1 <= port <= 65535:
+        return port
+    return 587
 
 
 def _normalize_apps_script_url(raw_url: str) -> str:
@@ -270,12 +282,29 @@ def _open_python_smtp(
     return conn
 
 
+_ALLOWED_APPS_SCRIPT_HOSTS = ("script.google.com", "script.googleusercontent.com")
+
+
+class _StrictAppsScriptRedirectHandler(urllib.request.HTTPRedirectHandler):
+    def redirect_request(self, req, fp, code, msg, headers, newurl):
+        parsed = urllib.parse.urlparse(str(newurl or ""))
+        host = (parsed.hostname or "").lower()
+        if parsed.scheme != "https" or host not in _ALLOWED_APPS_SCRIPT_HOSTS:
+            raise urllib.error.HTTPError(
+                newurl, code, "Blocked redirect to untrusted host", headers, fp
+            )
+        return super().redirect_request(req, fp, code, msg, headers, newurl)
+
+
 def _call_apps_script(
     url: str, secret: str, body: dict[str, Any], timeout: int = 12
 ) -> dict[str, Any]:
+    safe_url = _normalize_apps_script_url(url)
+    if not safe_url:
+        return {"ok": False, "error": "Invalid Google Apps Script Web App URL."}
     req_body = json.dumps({**body, "secret": secret}).encode("utf-8")
     req = urllib.request.Request(
-        url,
+        safe_url,
         data=req_body,
         headers={
             "Content-Type": "application/json; charset=utf-8",
@@ -283,8 +312,9 @@ def _call_apps_script(
         },
         method="POST",
     )
+    opener = urllib.request.build_opener(_StrictAppsScriptRedirectHandler())
     try:
-        with urllib.request.urlopen(req, timeout=timeout) as resp:
+        with opener.open(req, timeout=timeout) as resp:
             final_url = resp.geturl() or ""
             raw_text = resp.read().decode("utf-8", errors="replace").strip()
     except urllib.error.HTTPError as http_err:

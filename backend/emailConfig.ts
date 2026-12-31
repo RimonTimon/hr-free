@@ -137,7 +137,9 @@ export function normalizeGoogleSmtpHost(explicitHost: string): string {
   const raw = explicitHost.trim().toLowerCase();
   if (!raw) return DEFAULT_GMAIL_SMTP_HOST;
   if (raw === 'smtp.gmail.com' || raw === 'smtp-relay.gmail.com') return raw;
-  if (raw === 'localhost' || raw === '127.0.0.1') return raw;
+  const allowLocalTest =
+    process.env.NODE_ENV !== 'production' || process.env.ALLOW_LOCAL_SMTP_TEST === 'true';
+  if (allowLocalTest && (raw === 'localhost' || raw === '127.0.0.1')) return raw;
   return DEFAULT_GMAIL_SMTP_HOST;
 }
 
@@ -155,7 +157,9 @@ export function normalizeGoogleSmtpPass(rawPass: unknown, host: string): string 
 
 function normalizeSmtpPort(explicitPort: number): number {
   if (explicitPort === 465 || explicitPort === 587) return explicitPort;
-  if (Number.isInteger(explicitPort) && explicitPort > 0 && explicitPort <= 65535) {
+  const allowLocalTest =
+    process.env.NODE_ENV !== 'production' || process.env.ALLOW_LOCAL_SMTP_TEST === 'true';
+  if (allowLocalTest && Number.isInteger(explicitPort) && explicitPort > 0 && explicitPort <= 65535) {
     return explicitPort;
   }
   return 587;

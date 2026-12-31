@@ -136,13 +136,10 @@ const LLM_PLATFORMS_2026: Array<{
 function generateAppsScriptSecret(): string {
   const chars = 'ABCDEFGHJKLMNPQRSTUVWXYZabcdefghijkmnopqrstuvwxyz23456789';
   const bytes = new Uint8Array(24);
-  if (typeof window !== 'undefined' && window.crypto?.getRandomValues) {
-    window.crypto.getRandomValues(bytes);
-  } else {
-    for (let i = 0; i < bytes.length; i += 1) {
-      bytes[i] = Math.floor(Math.random() * 256);
-    }
+  if (typeof window === 'undefined' || !window.crypto?.getRandomValues) {
+    throw new Error('Secure random generator is unavailable in this browser.');
   }
+  window.crypto.getRandomValues(bytes);
   return Array.from(bytes, (b) => chars[b % chars.length]).join('');
 }
 
@@ -4319,7 +4316,7 @@ export const SuperAdminPanel: React.FC<SuperAdminPanelProps> = ({
                     {inspectedUser.industry || '—'} · {inspectedUser.companySize || '—'}
                   </span>
                 </div>
-                {inspectedUser.companyWebsite && (
+                {inspectedUser.companyWebsite && /^https?:\/\//i.test(inspectedUser.companyWebsite) && (
                   <div className="flex justify-between gap-4">
                     <span className="text-zinc-400">Website</span>
                     <a
@@ -4332,19 +4329,31 @@ export const SuperAdminPanel: React.FC<SuperAdminPanelProps> = ({
                     </a>
                   </div>
                 )}
-                {inspectedUser.linkedInUrl && (
-                  <div className="flex justify-between gap-4">
-                    <span className="text-zinc-400">LinkedIn</span>
-                    <a
-                      href={inspectedUser.linkedInUrl}
-                      target="_blank"
-                      rel="noopener noreferrer"
-                      className="text-zinc-900 underline truncate"
-                    >
-                      Open Profile
-                    </a>
-                  </div>
-                )}
+                {inspectedUser.linkedInUrl && (() => {
+                  try {
+                    const parsed = new URL(inspectedUser.linkedInUrl);
+                    const safeLi =
+                      (parsed.protocol === 'https:' || parsed.protocol === 'http:') &&
+                      (parsed.hostname.toLowerCase() === 'linkedin.com' ||
+                        parsed.hostname.toLowerCase().endsWith('.linkedin.com'));
+                    if (!safeLi) return null;
+                    return (
+                      <div className="flex justify-between gap-4">
+                        <span className="text-zinc-400">LinkedIn</span>
+                        <a
+                          href={parsed.toString()}
+                          target="_blank"
+                          rel="noopener noreferrer"
+                          className="text-zinc-900 underline truncate"
+                        >
+                          Open Profile
+                        </a>
+                      </div>
+                    );
+                  } catch {
+                    return null;
+                  }
+                })()}
                 <div className="flex justify-between gap-4">
                   <span className="text-zinc-400">UID</span>
                   <span className="font-mono text-[11px] text-zinc-500">{inspectedUser.uid}</span>

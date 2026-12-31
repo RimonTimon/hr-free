@@ -90,9 +90,9 @@ def _extract_docx_text(raw_bytes: bytes) -> str:
             xml_content = zf.read(MAX_DOCX_XML_BYTES + 1)
         if len(xml_content) > MAX_DOCX_XML_BYTES:
             return ""
-    # Block DOCTYPE / ENTITY declarations to prevent XML entity expansion attacks
-    head_sample = xml_content[:4096].upper()
-    if b"<!DOCTYPE" in head_sample or b"<!ENTITY" in head_sample:
+    # Block DOCTYPE / ENTITY declarations across the full bounded XML payload
+    upper_xml = xml_content.upper()
+    if b"<!DOCTYPE" in upper_xml or b"<!ENTITY" in upper_xml:
         return ""
     root = ET.fromstring(xml_content)
     ns = {"w": "http://schemas.openxmlformats.org/wordprocessingml/2006/main"}
@@ -191,7 +191,7 @@ def _clean_text(text: str) -> str:
     return text.strip()[:12000]
 
 
-MAX_COMPRESSED_CV_CHARS = 2400
+MAX_COMPRESSED_CV_CHARS = 6000
 
 _BOILERPLATE_LINE_RE = re.compile(
     r"^(?:"

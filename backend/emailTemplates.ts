@@ -217,7 +217,11 @@ export function renderFinalInterviewTemplate(
       <ul style="margin:0;padding-left:18px;color:#374151;">
         <li style="margin-bottom:6px;">Please reply to this email to confirm your attendance.</li>
         <li style="margin-bottom:6px;">Join or arrive at least 10 minutes before the scheduled time.</li>
-        <li style="margin-bottom:6px;">For online interviews, please ensure a stable internet connection and a quiet setting.</li>
+        <li style="margin-bottom:6px;">${
+          isOnLocation
+            ? 'Please bring a valid photo ID and a copy of your CV.'
+            : 'For online interviews, please ensure a stable internet connection and a quiet setting.'
+        }</li>
         <li>Kindly let us know in advance if you need to request a reschedule.</li>
       </ul>
     </div>

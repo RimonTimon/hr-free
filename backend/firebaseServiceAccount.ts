@@ -105,7 +105,8 @@ function parseServiceAccountCredentials(): ServiceAccountCredentials | null {
         client_email: parsed.client_email.trim(),
         private_key: parsed.private_key.replace(/\\n/g, '\n'),
         token_uri:
-          typeof parsed.token_uri === 'string' && parsed.token_uri.startsWith('https://')
+          typeof parsed.token_uri === 'string' &&
+          parsed.token_uri.trim() === 'https://oauth2.googleapis.com/token'
             ? parsed.token_uri.trim()
             : 'https://oauth2.googleapis.com/token',
       };

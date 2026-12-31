@@ -143,7 +143,12 @@ async function getDelegatedStaffRole(
         const invData = (await invResp.json()) as { fields?: Record<string, { stringValue?: string }> };
         const invEmail = (invData.fields?.email?.stringValue || '').trim().toLowerCase();
         const invRole = invData.fields?.role?.stringValue;
-        if (invEmail === email.trim().toLowerCase() && (invRole === 'admin' || invRole === 'moderator')) {
+        const claimedUid = (invData.fields?.claimedUid?.stringValue || '').trim();
+        if (
+          invEmail === email.trim().toLowerCase() &&
+          (invRole === 'admin' || invRole === 'moderator') &&
+          (!claimedUid || claimedUid === uid)
+        ) {
           staffRoleCache.set(uid, { role: invRole, expiresAt: now + 30_000 });
           return invRole;
         }
@@ -208,28 +213,35 @@ export function clearAccountStateCache(uid: string): void {
   staffRoleCache.delete(uid);
 }
 
-async function getGoogleCerts(): Promise<Record<string, string>> {
-  if (certCache && Date.now() < certCache.expiresAt) {
+async function getGoogleCerts(forceRefresh = false): Promise<Record<string, string>> {
+  if (!forceRefresh && certCache && Date.now() < certCache.expiresAt) {
     return certCache.certs;
   }
 
-  const res = await fetch(
-    'https://www.googleapis.com/robot/v1/metadata/x509/securetoken@system.gserviceaccount.com'
-  );
-  if (!res.ok) {
-    throw new Error(`Unable to fetch Firebase public keys (${res.status})`);
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), 5000);
+  try {
+    const res = await fetch(
+      'https://www.googleapis.com/robot/v1/metadata/x509/securetoken@system.gserviceaccount.com',
+      { signal: controller.signal }
+    );
+    if (!res.ok) {
+      throw new Error(`Unable to fetch Firebase public keys (${res.status})`);
+    }
+
+    const cacheControl = res.headers.get('cache-control') || '';
+    const maxAgeMatch = cacheControl.match(/max-age=(\d+)/);
+    const maxAgeSec = maxAgeMatch ? Math.min(86400, Math.max(60, Number(maxAgeMatch[1]))) : 3600;
+    const certs = (await res.json()) as Record<string, string>;
+
+    certCache = {
+      certs,
+      expiresAt: Date.now() + maxAgeSec * 1000,
+    };
+    return certs;
+  } finally {
+    clearTimeout(timer);
   }
-
-  const cacheControl = res.headers.get('cache-control') || '';
-  const maxAgeMatch = cacheControl.match(/max-age=(\d+)/);
-  const maxAgeSec = maxAgeMatch ? Number(maxAgeMatch[1]) : 3600;
-  const certs = (await res.json()) as Record<string, string>;
-
-  certCache = {
-    certs,
-    expiresAt: Date.now() + maxAgeSec * 1000,
-  };
-  return certs;
 }
 
 function decodeBase64UrlJson<T>(segment: string): T {
@@ -288,8 +300,12 @@ export async function verifyFirebaseIdToken(idToken: string): Promise<VerifiedFi
     throw new Error('Token issued-at invalid');
   }
 
-  const certs = await getGoogleCerts();
-  const certPem = certs[header.kid];
+  let certs = await getGoogleCerts();
+  let certPem = certs[header.kid];
+  if (!certPem) {
+    certs = await getGoogleCerts(true);
+    certPem = certs[header.kid];
+  }
   if (!certPem) {
     throw new Error('Unknown signing key ID');
   }
