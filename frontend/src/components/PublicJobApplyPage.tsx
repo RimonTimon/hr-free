@@ -3,6 +3,7 @@ import { doc, onSnapshot, serverTimestamp, setDoc } from 'firebase/firestore';
 import { Upload, CheckCircle2, FileText, ArrowLeft, Loader2, ChevronDown, X, Copy, Check, ExternalLink } from 'lucide-react';
 import { db, generateSafeId, handleFirestoreError, OperationType } from '../lib/firebase';
 import { apiExtractCv, apiPrepareApplication, apiRollbackPrepareApplication, ApiError } from '../lib/api';
+import { JobPostingPreview } from './JobPostingPreview';
 import type { JobPost } from '../types';
 
 interface PublicJobApplyPageProps {
@@ -479,16 +480,6 @@ export const PublicJobApplyPage: React.FC<PublicJobApplyPageProps> = ({ jobId, o
     }
   };
 
-  const roleFacts = job
-    ? [
-        { label: 'Location', value: job.location, mono: false },
-        { label: 'Department', value: job.department, mono: false },
-        { label: 'Employment', value: job.employmentType, mono: false },
-        ...(job.experienceLevel ? [{ label: 'Experience', value: job.experienceLevel, mono: false }] : []),
-        ...(job.salaryRange ? [{ label: 'Compensation', value: job.salaryRange, mono: true }] : []),
-      ]
-    : [];
-
   return (
     <div className="min-h-screen bg-[#FAFAFA] text-zinc-900 overflow-x-clip">
       <header className="sticky top-0 z-20 bg-white/95 backdrop-blur-md border-b border-zinc-950/[0.08]">
@@ -638,112 +629,13 @@ export const PublicJobApplyPage: React.FC<PublicJobApplyPageProps> = ({ jobId, o
           </div>
         ) : (
           <div className="grid grid-cols-1 lg:grid-cols-[minmax(0,1.08fr)_minmax(0,1fr)] gap-10 lg:gap-14 xl:gap-16 items-start">
-            {/* Left: Editorial Job Post Brief */}
-            <article className="min-w-0 space-y-8 sm:space-y-9">
-              <header className="space-y-5">
-                <div>
-                  <p className="text-xs sm:text-[13px] font-medium text-zinc-600">
-                    {job.companyName}
-                  </p>
-                  <h1 className="mt-2 font-display text-[28px] sm:text-4xl font-bold tracking-tight text-zinc-950 leading-[1.15]">
-                    {job.title}
-                  </h1>
-                </div>
-
-                {roleFacts.length > 0 && (
-                  <dl className="grid grid-cols-2 sm:grid-cols-3 gap-x-6 gap-y-4 py-5 border-y border-zinc-950/[0.08]">
-                    {roleFacts.map((fact) => (
-                      <div key={fact.label} className="min-w-0">
-                        <dt className="text-[11px] font-medium text-zinc-500">
-                          {fact.label}
-                        </dt>
-                        <dd
-                          className={`mt-1 text-[13px] sm:text-sm font-semibold text-zinc-950 leading-snug break-words ${
-                            fact.mono ? 'font-mono tabular-nums' : ''
-                          }`}
-                        >
-                          {fact.value}
-                        </dd>
-                      </div>
-                    ))}
-                  </dl>
-                )}
-
-                <div className="lg:hidden">
-                  <button
-                    type="button"
-                    onClick={scrollToForm}
-                    className="saas-btn-primary w-full min-h-[46px] px-5 py-3 text-sm whitespace-nowrap"
-                  >
-                    {applyCopy.applyJump}
-                  </button>
-                </div>
-              </header>
-
-              {job.summary && (
-                <section className="space-y-3">
-                  <h2 className="font-display text-sm sm:text-[15px] font-semibold text-zinc-950">
-                    {applyCopy.aboutRole}
-                  </h2>
-                  <p className="text-[15px] text-zinc-700 leading-[1.7] max-w-[66ch] whitespace-pre-line">
-                    {job.summary}
-                  </p>
-                </section>
-              )}
-
-              {job.responsibilities.length > 0 && (
-                <section className="pt-7 border-t border-zinc-950/[0.08] space-y-3.5">
-                  <h2 className="font-display text-sm sm:text-[15px] font-semibold text-zinc-950">
-                    {applyCopy.responsibilities}
-                  </h2>
-                  <ul className="space-y-3 max-w-[66ch]">
-                    {job.responsibilities.map((item, idx) => (
-                      <li key={idx} className="flex items-start gap-3 text-[14.5px] sm:text-[15px] text-zinc-700 leading-[1.65]">
-                        <span
-                          aria-hidden="true"
-                          className="mt-[0.62em] h-1.5 w-1.5 rounded-full bg-zinc-400 shrink-0"
-                        />
-                        <span>{item}</span>
-                      </li>
-                    ))}
-                  </ul>
-                </section>
-              )}
-
-              {job.requiredSkills.length > 0 && (
-                <section className="pt-7 border-t border-zinc-950/[0.08] space-y-3">
-                  <h2 className="font-display text-sm sm:text-[15px] font-semibold text-zinc-950">
-                    {applyCopy.keySkills}
-                  </h2>
-                  <p className="text-[14.5px] sm:text-[15px] text-zinc-800 leading-[1.75] max-w-[66ch]">
-                    {job.requiredSkills.join('  ·  ')}
-                  </p>
-                </section>
-              )}
-
-              {job.qualifications.length > 0 && (
-                <section className="pt-7 border-t border-zinc-950/[0.08] space-y-3.5">
-                  <h2 className="font-display text-sm sm:text-[15px] font-semibold text-zinc-950">
-                    {applyCopy.qualifications}
-                  </h2>
-                  <ul className="space-y-3 max-w-[66ch]">
-                    {job.qualifications.map((q, idx) => (
-                      <li key={idx} className="flex items-start gap-3 text-[14.5px] sm:text-[15px] text-zinc-700 leading-[1.65]">
-                        <span
-                          aria-hidden="true"
-                          className="mt-[0.62em] h-1.5 w-1.5 rounded-full bg-zinc-400 shrink-0"
-                        />
-                        <span>{q}</span>
-                      </li>
-                    ))}
-                  </ul>
-                </section>
-              )}
-
-              <footer className="pt-7 border-t border-zinc-950/[0.08] text-xs sm:text-[13px] text-zinc-500 leading-relaxed max-w-[66ch]">
-                No candidate account is needed. After applying, you will receive a private live status link to follow your application progress.
-              </footer>
-            </article>
+            {/* Left: Professional Career-Page Job Posting */}
+            <JobPostingPreview
+              job={job}
+              mode="public"
+              onApplyClick={scrollToForm}
+              applyButtonLabel={applyCopy.applyJump}
+            />
 
             {/* Right: Sticky CV Upload & Application Form */}
             <section

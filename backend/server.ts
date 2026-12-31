@@ -926,7 +926,11 @@ app.post('/api/agents/generate-job', requireActiveCompanyAuth, async (req, res) 
       return;
     }
 
-    const prepared = await runPythonAgent<{ prompt: string; normalizedSkills: string[] }>(
+    const targetSection = typeof body.targetSection === 'string' ? body.targetSection.trim() : 'all';
+    const existingDraft =
+      body.existingDraft && typeof body.existingDraft === 'object' ? body.existingDraft : undefined;
+
+    const prepared = await runPythonAgent<{ prompt: string; normalizedSkills: string[]; targetSection?: string }>(
       'build_job_prompt',
       body
     );
@@ -944,10 +948,17 @@ app.post('/api/agents/generate-job', requireActiveCompanyAuth, async (req, res) 
           responseSchema: {
             type: Type.OBJECT,
             properties: {
+              companyOverview: { type: Type.STRING },
               summary: { type: Type.STRING },
+              aboutTheRole: { type: Type.STRING },
               responsibilities: { type: Type.ARRAY, items: { type: Type.STRING } },
               requiredSkills: { type: Type.ARRAY, items: { type: Type.STRING } },
+              preferredSkills: { type: Type.ARRAY, items: { type: Type.STRING } },
+              softSkills: { type: Type.ARRAY, items: { type: Type.STRING } },
               qualifications: { type: Type.ARRAY, items: { type: Type.STRING } },
+              preferredQualifications: { type: Type.ARRAY, items: { type: Type.STRING } },
+              workingEnvironment: { type: Type.STRING },
+              applicationInstructions: { type: Type.STRING },
               semanticAliases: { type: Type.ARRAY, items: { type: Type.STRING } },
               facebookPost: { type: Type.STRING },
             },
@@ -978,6 +989,8 @@ app.post('/api/agents/generate-job', requireActiveCompanyAuth, async (req, res) 
 
     const finalized = await runPythonAgent<Record<string, unknown>>('finalize_job_post', {
       generated: parsed,
+      existingDraft,
+      targetSection,
       roleTitle: String(body.roleTitle || ''),
       applyUrl: typeof body.applyUrl === 'string' ? body.applyUrl : '',
     });
@@ -992,6 +1005,26 @@ app.post('/api/agents/generate-job', requireActiveCompanyAuth, async (req, res) 
     });
   } catch (err) {
     res.status(500).json({ error: sanitizeServerError(err, 'Failed to generate job post') });
+  }
+});
+
+// Pre-publish deterministic quality review (never silently alters recruiter hiring criteria)
+app.post('/api/agents/review-job', requireActiveCompanyAuth, async (req, res) => {
+  try {
+    const uid = req.firebaseUser!.uid;
+    if (!checkPublicRateLimit(`reviewjob:${uid}`, 60, 60 * 60_000)) {
+      res.status(429).json({ error: 'Hourly job review limit reached. Please wait a bit before running more checks.' });
+      return;
+    }
+    const body = req.body || {};
+    if (!body || typeof body !== 'object') {
+      res.status(400).json({ error: 'Invalid job review payload.' });
+      return;
+    }
+    const report = await runPythonAgent<Record<string, unknown>>('review_job_post', body);
+    res.json(report);
+  } catch (err) {
+    res.status(500).json({ error: sanitizeServerError(err, 'Failed to review job post') });
   }
 });
 

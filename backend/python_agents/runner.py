@@ -11,7 +11,7 @@ import sys
 from typing import Any, Callable
 
 from document_parser import parse_document
-from job_post_agent import build_fallback_job_post, build_job_prompt, finalize_job_post
+from job_post_agent import build_fallback_job_post, build_job_prompt, finalize_job_post, review_job_post
 from cv_screening_agent import compute_baseline_match, merge_and_rank
 from mock_interview_agent import (
     classify_candidate_intent,
@@ -43,6 +43,7 @@ ACTIONS: dict[str, Callable[[dict[str, Any]], dict[str, Any]]] = {
     "build_job_prompt": build_job_prompt,
     "build_fallback_job_post": build_fallback_job_post,
     "finalize_job_post": finalize_job_post,
+    "review_job_post": review_job_post,
     "compute_baseline_match": compute_baseline_match,
     "merge_and_rank": merge_and_rank,
     "evaluate_security": evaluate_security,

@@ -47,6 +47,8 @@ import {
   ChevronDown,
   ChevronUp,
   Printer,
+  Monitor,
+  Smartphone,
 } from 'lucide-react';
 import { db, generateSafeId, getEffectiveUserEmail, isUserEmailEffectivelyVerified } from '../lib/firebase';
 import {
@@ -55,6 +57,7 @@ import {
   apiGenerateJobPost,
   apiGetEmailTemplates,
   apiPlanRetention,
+  apiReviewJobPost,
   apiScreenCandidates,
   apiSendCandidateFeedback,
   apiSendMockInvites,
@@ -63,6 +66,8 @@ import {
   type EmailTemplateId,
   type EmailTemplatePreview,
 } from '../lib/api';
+import { JobPostingPreview } from './JobPostingPreview';
+import { JobQualityReviewPanel } from './JobQualityReviewPanel';
 import { t } from '../lib/i18n';
 import {
   HIRING_WORKFLOW_STEPS,
@@ -88,9 +93,16 @@ import {
   type InterviewQuestion,
   type JobInterviewBlueprint,
   type JobPost,
+  type JobPostingDetails,
+  type JobQualityReview,
+  type JobReviewStatus,
+  type LanguageCode,
   type MockInterviewSession,
+  type SalaryPeriod,
+  type SeniorityLevel,
   type StaffRole,
   type UserProfile,
+  type WorkArrangement,
 } from '../types';
 
 interface CompanyDashboardProps {
@@ -281,20 +293,56 @@ export const CompanyDashboard: React.FC<CompanyDashboardProps> = ({
   const [location, setLocation] = useState('');
   const [employmentType, setEmploymentType] = useState('Full-time');
   const [experienceLevel, setExperienceLevel] = useState('Mid-Level (2-4 years)');
+  const [workArrangement, setWorkArrangement] = useState<WorkArrangement | ''>('hybrid');
+  const [seniorityLevel, setSeniorityLevel] = useState<SeniorityLevel | ''>('mid');
+  const [vacancies, setVacancies] = useState<string>('1');
+  const [applicationDeadline, setApplicationDeadline] = useState('');
+  const [reportingTo, setReportingTo] = useState('');
+  const [workSchedule, setWorkSchedule] = useState('');
+  const [experienceYearsMin, setExperienceYearsMin] = useState<string>('2');
+  const [experienceYearsMax, setExperienceYearsMax] = useState<string>('4');
+  const [salaryDisclosed, setSalaryDisclosed] = useState(false);
+  const [salaryCurrency, setSalaryCurrency] = useState('BDT');
+  const [salaryPeriod, setSalaryPeriod] = useState<SalaryPeriod>('monthly');
   const [salaryRange, setSalaryRange] = useState('');
+  const [benefitsInput, setBenefitsInput] = useState('');
+  const [educationRequired, setEducationRequired] = useState('');
+  const [educationPreferred, setEducationPreferred] = useState('');
   const [skillsInput, setSkillsInput] = useState('');
+  const [preferredSkillsInput, setPreferredSkillsInput] = useState('');
+  const [softSkillsInput, setSoftSkillsInput] = useState('');
+  const [companyOverviewInput, setCompanyOverviewInput] = useState('');
   const [jobNotes, setJobNotes] = useState('');
+  const [jobLanguage, setJobLanguage] = useState<LanguageCode>('en');
   const [jobTone, setJobTone] = useState<'professional' | 'startup' | 'executive'>('professional');
+  const [reviewStatus, setReviewStatus] = useState<JobReviewStatus>('draft');
+  const [openStudioSections, setOpenStudioSections] = useState<{
+    basics: boolean;
+    requirements: boolean;
+    compensation: boolean;
+    company: boolean;
+  }>({ basics: true, requirements: true, compensation: false, company: false });
   const [refineInstruction, setRefineInstruction] = useState('');
   const [refiningJob, setRefiningJob] = useState(false);
-  const [jobPreviewMode, setJobPreviewMode] = useState<'edit' | 'candidate'>('edit');
+  const [refiningSection, setRefiningSection] = useState('');
+  const [jobPreviewMode, setJobPreviewMode] = useState<'edit' | 'review' | 'candidate'>('edit');
+  const [previewViewport, setPreviewViewport] = useState<'desktop' | 'mobile'>('desktop');
+  const [qualityReview, setQualityReview] = useState<JobQualityReview | null>(null);
+  const [reviewLoading, setReviewLoading] = useState(false);
   const [showAliasesEditor, setShowAliasesEditor] = useState(false);
   const [lastStudioJobId, setLastStudioJobId] = useState('');
   const [generatedDraft, setGeneratedDraft] = useState<{
+    companyOverview?: string;
     summary: string;
+    aboutTheRole?: string;
     responsibilities: string[];
     requiredSkills: string[];
+    preferredSkills?: string[];
+    softSkills?: string[];
     qualifications: string[];
+    preferredQualifications?: string[];
+    workingEnvironment?: string;
+    applicationInstructions?: string;
     semanticAliases?: string[];
     facebookPost: string;
     rotatedSlot?: string;
@@ -1305,60 +1353,187 @@ export const CompanyDashboard: React.FC<CompanyDashboardProps> = ({
     }
   };
 
+  const parseCommaList = (raw: string, maxItems = 15): string[] => {
+    const seen = new Set<string>();
+    const out: string[] = [];
+    for (const part of raw.split(',')) {
+      const clean = part.trim();
+      if (clean && !seen.has(clean.toLowerCase())) {
+        seen.add(clean.toLowerCase());
+        out.push(clean);
+      }
+      if (out.length >= maxItems) break;
+    }
+    return out;
+  };
+
+  const buildExperienceLabel = (): string => {
+    const seniorityNames: Record<string, string> = {
+      intern: 'Intern / Trainee',
+      entry: 'Entry-Level',
+      junior: 'Junior',
+      mid: 'Mid-Level',
+      senior: 'Senior',
+      lead: 'Lead / Staff',
+      manager: 'Manager',
+      director: 'Director / Head',
+    };
+    const minN = experienceYearsMin.trim() !== '' ? Number(experienceYearsMin) : NaN;
+    const maxN = experienceYearsMax.trim() !== '' ? Number(experienceYearsMax) : NaN;
+    const sLabel = seniorityLevel ? seniorityNames[seniorityLevel] || '' : '';
+    if (Number.isFinite(minN) && minN >= 0 && Number.isFinite(maxN) && maxN >= minN) {
+      const range = minN === maxN ? `${minN}+ years` : `${minN}-${maxN} years`;
+      return (sLabel ? `${sLabel} (${range})` : range).slice(0, 60);
+    }
+    if (Number.isFinite(minN) && minN >= 0) {
+      return (sLabel ? `${sLabel} (${minN}+ years)` : `${minN}+ years`).slice(0, 60);
+    }
+    return (experienceLevel.trim() || sLabel || 'Mid-Level').slice(0, 60);
+  };
+
+  const buildEffectiveSalaryLabel = (): string => {
+    const raw = salaryRange.trim();
+    if (!salaryDisclosed || !raw || raw.toLowerCase() === 'not disclosed') return 'Not disclosed';
+    let label = raw;
+    const curr = salaryCurrency.trim();
+    if (curr && !label.toLowerCase().includes(curr.toLowerCase())) {
+      label = `${curr} ${label}`;
+    }
+    if (salaryPeriod && !label.toLowerCase().includes(salaryPeriod)) {
+      const suffix: Record<SalaryPeriod, string> = {
+        monthly: '/ month',
+        annual: '/ year',
+        hourly: '/ hour',
+        project: '/ project',
+      };
+      label = `${label} ${suffix[salaryPeriod]}`;
+    }
+    return label.slice(0, 80);
+  };
+
+  const buildFactualProfileOverview = (): string => {
+    if (!profile) return '';
+    const bits: string[] = [];
+    if (profile.industry) bits.push(`operating in ${profile.industry}`);
+    if (profile.companySize) bits.push(`with a team of ${profile.companySize} employees`);
+    if (profile.country) bits.push(`based in ${profile.country}`);
+    if (bits.length === 0) return '';
+    return `${companyNameInput.trim() || profile.companyName} is an organization ${bits.join(', ')}.`;
+  };
+
   const applyRoleTemplate = (preset: 'tech' | 'marketing' | 'sales' | 'finance' | 'hr' | 'clear') => {
     if (preset === 'clear') {
       setRoleTitle('');
       setDepartment('');
       setLocation('');
+      setWorkArrangement('');
+      setSeniorityLevel('mid');
       setEmploymentType('Full-time');
       setExperienceLevel('Mid-Level (2-4 years)');
+      setExperienceYearsMin('2');
+      setExperienceYearsMax('4');
+      setVacancies('1');
+      setApplicationDeadline('');
+      setReportingTo('');
+      setWorkSchedule('');
+      setSalaryDisclosed(false);
       setSalaryRange('');
+      setBenefitsInput('');
+      setEducationRequired('');
+      setEducationPreferred('');
       setSkillsInput('');
+      setPreferredSkillsInput('');
+      setSoftSkillsInput('');
+      setCompanyOverviewInput('');
       setJobNotes('');
+      setQualityReview(null);
       return;
     }
     const templates: Record<
       Exclude<typeof preset, 'clear'>,
-      { title: string; dept: string; loc: string; exp: string; skills: string; notes: string }
+      {
+        title: string;
+        dept: string;
+        loc: string;
+        arr: WorkArrangement;
+        sen: SeniorityLevel;
+        minY: string;
+        maxY: string;
+        exp: string;
+        skills: string;
+        prefSkills: string;
+        soft: string;
+        notes: string;
+      }
     > = {
       tech: {
         title: 'Full-Stack Software Engineer',
         dept: 'Engineering',
-        loc: 'Dhaka / Hybrid',
+        loc: 'Dhaka',
+        arr: 'hybrid',
+        sen: 'mid',
+        minY: '2',
+        maxY: '4',
         exp: 'Mid-Level (2-4 years)',
         skills: 'TypeScript, React, Node.js, REST API, SQL',
+        prefSkills: 'Docker, Redis, Automated Testing',
+        soft: 'Problem Solving, Clear Documentation, Ownership',
         notes: 'Own feature delivery end-to-end with clean tests and reliable production deployments.',
       },
       marketing: {
         title: 'Digital Marketing Executive',
         dept: 'Marketing & Growth',
-        loc: 'Dhaka / Hybrid',
+        loc: 'Dhaka',
+        arr: 'hybrid',
+        sen: 'mid',
+        minY: '1',
+        maxY: '3',
         exp: 'Mid-Level (1-3 years)',
         skills: 'Meta Ads, Google Ads, SEO, Content Strategy, Analytics',
+        prefSkills: 'Email Marketing, GA4, Copywriting',
+        soft: 'Analytical Thinking, Creativity, Collaboration',
         notes: 'Drive qualified customer leads, manage monthly ad budgets, and optimize landing conversions.',
       },
       sales: {
         title: 'Business Development Executive',
         dept: 'Sales & Partnerships',
-        loc: 'Dhaka / On-site',
+        loc: 'Dhaka',
+        arr: 'on_site',
+        sen: 'mid',
+        minY: '2',
+        maxY: '4',
         exp: 'Mid-Level (2-4 years)',
         skills: 'B2B Sales, Client Negotiation, CRM, Lead Generation, Pipeline Management',
+        prefSkills: 'Enterprise Proposals, LinkedIn Sales Navigator',
+        soft: 'Persuasive Communication, Relationship Building, Goal Orientation',
         notes: 'Close new corporate accounts, run discovery meetings, and achieve quarterly revenue targets.',
       },
       finance: {
         title: 'Accounts & Finance Executive',
         dept: 'Finance & Compliance',
-        loc: 'Dhaka / On-site',
+        loc: 'Dhaka',
+        arr: 'on_site',
+        sen: 'mid',
+        minY: '2',
+        maxY: '5',
         exp: 'Mid-Level (2-5 years)',
         skills: 'Financial Reporting, Reconciliation, Excel, Tax & VAT, Budgeting',
+        prefSkills: 'ERP Software, Cash-Flow Modeling',
+        soft: 'Attention to Detail, Integrity, Time Management',
         notes: 'Handle monthly closing, vendor payments, statutory compliance, and cash-flow reporting.',
       },
       hr: {
         title: 'HR & Talent Coordinator',
         dept: 'People & Operations',
-        loc: 'Dhaka / Hybrid',
-        exp: 'Junior to Mid-Level (1-3 years)',
+        loc: 'Dhaka',
+        arr: 'hybrid',
+        sen: 'junior',
+        minY: '1',
+        maxY: '3',
+        exp: 'Junior (1-3 years)',
         skills: 'Talent Acquisition, Candidate Screening, Onboarding, Employee Relations, HR Policies',
+        prefSkills: 'ATS Tools, Employer Branding',
+        soft: 'Empathy, Confidentiality, Structured Communication',
         notes: 'Coordinate hiring pipelines, manage employee onboarding, and support workplace operations.',
       },
     };
@@ -1366,34 +1541,116 @@ export const CompanyDashboard: React.FC<CompanyDashboardProps> = ({
     setRoleTitle(tpl.title);
     setDepartment(tpl.dept);
     setLocation(tpl.loc);
+    setWorkArrangement(tpl.arr);
+    setSeniorityLevel(tpl.sen);
+    setExperienceYearsMin(tpl.minY);
+    setExperienceYearsMax(tpl.maxY);
     setExperienceLevel(tpl.exp);
     setSkillsInput(tpl.skills);
+    setPreferredSkillsInput(tpl.prefSkills);
+    setSoftSkillsInput(tpl.soft);
     setJobNotes(tpl.notes);
+    if (!companyOverviewInput.trim()) {
+      setCompanyOverviewInput(buildFactualProfileOverview());
+    }
+    setQualityReview(null);
+  };
+
+  const buildStudioRequestPayload = () => {
+    const expLabel = buildExperienceLabel();
+    const minN = experienceYearsMin.trim() !== '' ? Number(experienceYearsMin) : null;
+    const maxN = experienceYearsMax.trim() !== '' ? Number(experienceYearsMax) : null;
+    const vacN = vacancies.trim() !== '' ? Math.max(1, Math.min(500, Number(vacancies) || 1)) : null;
+    return {
+      companyName: companyNameInput.trim() || 'Hiring Company',
+      companyOverview: companyOverviewInput.trim() || buildFactualProfileOverview(),
+      companyIndustry: profile?.industry || '',
+      companySize: profile?.companySize || '',
+      companyCountry: profile?.country || '',
+      companyWebsite: profile?.companyWebsite || '',
+      roleTitle: roleTitle.trim(),
+      department: department.trim() || 'General',
+      location: location.trim() || 'Unspecified',
+      workArrangement,
+      seniorityLevel,
+      employmentType,
+      experienceLevel: expLabel,
+      experienceYearsMin: minN !== null && Number.isFinite(minN) ? minN : null,
+      experienceYearsMax: maxN !== null && Number.isFinite(maxN) ? maxN : null,
+      vacancies: vacN,
+      applicationDeadline: applicationDeadline.trim(),
+      reportingTo: reportingTo.trim(),
+      workSchedule: workSchedule.trim(),
+      salaryDisclosed,
+      salaryRange: buildEffectiveSalaryLabel(),
+      salaryCurrency: salaryCurrency.trim(),
+      salaryPeriod,
+      benefits: parseCommaList(benefitsInput, 15),
+      educationRequired: educationRequired.trim(),
+      educationPreferred: educationPreferred.trim(),
+      keySkills: parseCommaList(skillsInput, 15),
+      preferredSkills: parseCommaList(preferredSkillsInput, 15),
+      softSkills: parseCommaList(softSkillsInput, 10),
+      notes: jobNotes.trim(),
+      language: jobLanguage,
+      tone: jobTone,
+    };
   };
 
   const handleStartManualDraft = () => {
     setLastStudioJobId('');
     const cleanTitle = roleTitle.trim() || 'Open Position';
     if (!roleTitle.trim()) setRoleTitle(cleanTitle);
-    const parsedSkills = skillsInput
-      .split(',')
-      .map((s) => s.trim())
-      .filter(Boolean);
+    const parsedSkills = parseCommaList(skillsInput, 15);
+    const parsedPrefSkills = parseCommaList(preferredSkillsInput, 15);
+    const parsedSoftSkills = parseCommaList(softSkillsInput, 10);
+    const expLabel = buildExperienceLabel();
+    const salaryLabel = buildEffectiveSalaryLabel();
+    const reqQuals = [`Relevant experience in ${cleanTitle} (${expLabel}).`];
+    if (educationRequired.trim()) reqQuals.push(`Mandatory education: ${educationRequired.trim()}.`);
+    const prefQuals: string[] = [];
+    if (educationPreferred.trim()) prefQuals.push(`Preferred education: ${educationPreferred.trim()}.`);
     setGeneratedDraft({
-      summary: `${companyNameInput.trim() || 'Our Company'} is looking for a ${cleanTitle} (${experienceLevel}) in ${location.trim() || 'Flexible / Remote'}.`,
+      companyOverview: companyOverviewInput.trim() || buildFactualProfileOverview(),
+      summary: `${companyNameInput.trim() || 'Our Company'} is hiring a ${cleanTitle} (${expLabel}) in ${location.trim() || 'Unspecified'}.`,
+      aboutTheRole: jobNotes.trim() || '',
       responsibilities: [
-        `Deliver core ${department.trim() || cleanTitle} responsibilities reliably with clear ownership.`,
-        'Collaborate closely with cross-functional team members to hit monthly goals.',
-        'Maintain clear documentation and report progress transparently.',
+        `Take ownership of core ${department.trim() || cleanTitle} workflows with clear, measurable outcomes.`,
+        'Collaborate closely with cross-functional team members to deliver quarterly priorities on schedule.',
+        'Maintain clear documentation and share concise progress updates with stakeholders.',
       ],
       requiredSkills: parsedSkills.length > 0 ? parsedSkills : [cleanTitle],
-      qualifications: [
-        `Relevant experience in ${cleanTitle} (${experienceLevel}).`,
-        'Strong communication and problem-solving skills.',
-      ],
+      preferredSkills: parsedPrefSkills,
+      softSkills: parsedSoftSkills,
+      qualifications: reqQuals,
+      preferredQualifications: prefQuals,
+      workingEnvironment: [
+        workArrangement ? `Work arrangement: ${workArrangement.replace('_', '-')}.` : '',
+        workSchedule.trim() ? `Schedule: ${workSchedule.trim()}.` : '',
+        reportingTo.trim() ? `Reports to: ${reportingTo.trim()}.` : '',
+      ]
+        .filter(Boolean)
+        .join(' '),
+      applicationInstructions:
+        'Upload your latest resume using the application form on this page — no account required.' +
+        (applicationDeadline.trim() ? ` Application deadline: ${applicationDeadline.trim()}.` : ''),
       semanticAliases: [],
-      facebookPost: `We're Hiring: ${cleanTitle} at ${companyNameInput.trim() || 'Our Company'}\n\nLocation: ${location.trim() || 'Flexible / Remote'} · Compensation: ${salaryRange.trim() || 'Competitive'}\n\nApply directly with your CV:\n{{APPLY_LINK}}\n\n#Hiring #Careers #HireMe`,
+      facebookPost: [
+        `We're Hiring: ${cleanTitle} at ${companyNameInput.trim() || 'Our Company'}`,
+        '',
+        `Location: ${location.trim() || 'Unspecified'} · Experience: ${expLabel}`,
+        salaryDisclosed && salaryLabel !== 'Not disclosed' ? `Compensation: ${salaryLabel}` : '',
+        applicationDeadline.trim() ? `Deadline: ${applicationDeadline.trim()}` : '',
+        '',
+        'Apply directly with your CV:',
+        '{{APPLY_LINK}}',
+        '',
+        '#Hiring #Careers #HireMe',
+      ]
+        .filter((line, i, arr) => !(line === '' && arr[i - 1] === ''))
+        .join('\n'),
     });
+    setQualityReview(null);
     setJobPreviewMode('edit');
   };
 
@@ -1411,40 +1668,36 @@ export const CompanyDashboard: React.FC<CompanyDashboardProps> = ({
     setGeneratingJob(true);
     setBannerMsg(null);
     setLastStudioJobId('');
+    setQualityReview(null);
     try {
-      const skills = skillsInput
-        .split(',')
-        .map((s) => s.trim())
-        .filter(Boolean);
+      const reqPayload = buildStudioRequestPayload();
       const data = await apiGenerateJobPost({
-        companyName: companyNameInput.trim() || 'HireMe Partner',
-        roleTitle: roleTitle.trim(),
-        department: department.trim() || 'General',
-        location: location.trim() || 'Flexible / Remote',
-        employmentType,
-        experienceLevel,
-        salaryRange: salaryRange.trim() || 'Competitive / Negotiable',
-        keySkills: skills,
-        notes: jobNotes,
-        language: 'en',
-        tone: jobTone,
+        ...reqPayload,
         applyUrl: `${window.location.origin}/apply/{{JOB_ID}}`,
       });
       setGeneratedDraft({
+        companyOverview: data.companyOverview ?? reqPayload.companyOverview ?? '',
         summary: data.summary,
+        aboutTheRole: data.aboutTheRole || '',
         responsibilities: data.responsibilities,
         requiredSkills: data.requiredSkills,
+        preferredSkills: data.preferredSkills || reqPayload.preferredSkills || [],
+        softSkills: data.softSkills || reqPayload.softSkills || [],
         qualifications: data.qualifications,
+        preferredQualifications: data.preferredQualifications || [],
+        workingEnvironment: data.workingEnvironment || '',
+        applicationInstructions: data.applicationInstructions || '',
         semanticAliases: data.semanticAliases || [],
         facebookPost: data.facebookPost,
         rotatedSlot: data.meta?.rotatedSlot,
         fallbackUsed: data.meta?.fallbackUsed,
       });
+      setExperienceLevel(reqPayload.experienceLevel);
       setJobPreviewMode('edit');
       showBanner(
         data.meta?.fallbackUsed
-          ? 'Drafted using HireMe structured role template (configure an AI key in Super Admin for custom LLM copy).'
-          : `Professional job post drafted with AI (${data.meta?.model || data.meta?.rotatedSlot || 'active model'}).`
+          ? 'Structured role draft ready (configure an AI key in Super Admin for custom LLM copy).'
+          : `Professional 11-section job ad drafted with AI (${data.meta?.model || data.meta?.rotatedSlot || 'active model'}).`
       );
     } catch (err) {
       showBanner(err instanceof Error ? err.message : 'Failed to generate job post.', 'error');
@@ -1453,59 +1706,159 @@ export const CompanyDashboard: React.FC<CompanyDashboardProps> = ({
     }
   };
 
-  const handleRefineJobDraft = async (instructionOverride?: string) => {
+  const handleRefineJobDraft = async (instructionOverride?: string, targetSection = 'all') => {
     if (!generatedDraft || isPendingReview) return;
     const instruction = (instructionOverride || refineInstruction).trim();
-    if (!instruction) {
+    if (!instruction && targetSection === 'all') {
       showBanner('Enter a short instruction to refine this draft (e.g. "Make it more concise").', 'error');
       return;
     }
     setRefiningJob(true);
+    setRefiningSection(targetSection);
     setBannerMsg(null);
     try {
+      const reqPayload = buildStudioRequestPayload();
       const data = await apiGenerateJobPost({
-        companyName: companyNameInput.trim() || 'HireMe Partner',
-        roleTitle: roleTitle.trim() || 'Specialist',
-        department: department.trim() || 'General',
-        location: location.trim() || 'Flexible / Remote',
-        employmentType,
-        experienceLevel,
-        salaryRange: salaryRange.trim() || 'Competitive / Negotiable',
+        ...reqPayload,
         keySkills: generatedDraft.requiredSkills,
-        notes: jobNotes,
-        language: 'en',
-        tone: jobTone,
-        refineInstruction: instruction,
+        preferredSkills: generatedDraft.preferredSkills || [],
+        softSkills: generatedDraft.softSkills || [],
+        targetSection,
+        refineInstruction:
+          instruction || `Improve clarity, specificity, and professional quality for ${targetSection}.`,
         existingDraft: {
+          companyOverview: generatedDraft.companyOverview || '',
           summary: generatedDraft.summary,
+          aboutTheRole: generatedDraft.aboutTheRole || '',
           responsibilities: generatedDraft.responsibilities,
           requiredSkills: generatedDraft.requiredSkills,
+          preferredSkills: generatedDraft.preferredSkills || [],
+          softSkills: generatedDraft.softSkills || [],
           qualifications: generatedDraft.qualifications,
+          preferredQualifications: generatedDraft.preferredQualifications || [],
+          workingEnvironment: generatedDraft.workingEnvironment || '',
+          applicationInstructions: generatedDraft.applicationInstructions || '',
+          semanticAliases: generatedDraft.semanticAliases || [],
           facebookPost: generatedDraft.facebookPost,
         },
         applyUrl: `${window.location.origin}/apply/{{JOB_ID}}`,
       });
       setGeneratedDraft({
+        companyOverview: data.companyOverview ?? generatedDraft.companyOverview ?? '',
         summary: data.summary,
+        aboutTheRole: data.aboutTheRole ?? generatedDraft.aboutTheRole ?? '',
         responsibilities: data.responsibilities,
         requiredSkills: data.requiredSkills,
+        preferredSkills: data.preferredSkills ?? generatedDraft.preferredSkills ?? [],
+        softSkills: data.softSkills ?? generatedDraft.softSkills ?? [],
         qualifications: data.qualifications,
+        preferredQualifications:
+          data.preferredQualifications ?? generatedDraft.preferredQualifications ?? [],
+        workingEnvironment: data.workingEnvironment ?? generatedDraft.workingEnvironment ?? '',
+        applicationInstructions:
+          data.applicationInstructions ?? generatedDraft.applicationInstructions ?? '',
         semanticAliases: data.semanticAliases || generatedDraft.semanticAliases || [],
         facebookPost: data.facebookPost,
         rotatedSlot: data.meta?.rotatedSlot,
         fallbackUsed: data.meta?.fallbackUsed,
       });
       if (!instructionOverride) setRefineInstruction('');
+      setQualityReview(null);
       showBanner(
         data.meta?.fallbackUsed
-          ? 'Draft refreshed from structured template (add an active AI key in Super Admin for custom AI rewrites).'
-          : `Refined job draft using AI (${data.meta?.model || 'active model'}).`
+          ? 'Section updated from structured template (add an active AI key in Super Admin for custom rewrites).'
+          : targetSection !== 'all'
+            ? `Refined ${targetSection} section — other sections preserved.`
+            : `Refined job draft using AI (${data.meta?.model || 'active model'}).`
       );
     } catch (err) {
       showBanner(err instanceof Error ? err.message : 'Unable to refine job draft.', 'error');
     } finally {
       setRefiningJob(false);
+      setRefiningSection('');
     }
+  };
+
+  const handleRunQualityReview = async (switchTab = true) => {
+    if (!generatedDraft || isPendingReview) return;
+    setReviewLoading(true);
+    if (switchTab) setJobPreviewMode('review');
+    try {
+      const reqPayload = buildStudioRequestPayload();
+      const report = await apiReviewJobPost({
+        ...reqPayload,
+        companyOverview: generatedDraft.companyOverview || '',
+        summary: generatedDraft.summary,
+        aboutTheRole: generatedDraft.aboutTheRole || '',
+        responsibilities: generatedDraft.responsibilities,
+        qualifications: generatedDraft.qualifications,
+        preferredQualifications: generatedDraft.preferredQualifications || [],
+        requiredSkills: generatedDraft.requiredSkills,
+        preferredSkills: generatedDraft.preferredSkills || [],
+        softSkills: generatedDraft.softSkills || [],
+        workingEnvironment: generatedDraft.workingEnvironment || '',
+        applicationInstructions: generatedDraft.applicationInstructions || '',
+        facebookPost: generatedDraft.facebookPost,
+      });
+      setQualityReview(report);
+    } catch (err) {
+      showBanner(err instanceof Error ? err.message : 'Unable to run quality review.', 'error');
+    } finally {
+      setReviewLoading(false);
+    }
+  };
+
+  const buildCurrentPostingDetails = (): JobPostingDetails => {
+    const vacN = vacancies.trim() !== '' ? Math.max(1, Math.min(500, Math.round(Number(vacancies) || 1))) : undefined;
+    const minN = experienceYearsMin.trim() !== '' ? Math.max(0, Math.min(40, Number(experienceYearsMin))) : undefined;
+    const maxN = experienceYearsMax.trim() !== '' ? Math.max(0, Math.min(40, Number(experienceYearsMax))) : undefined;
+    const benefits = parseCommaList(benefitsInput, 15);
+    const reqSkillsLower = new Set(
+      (generatedDraft?.requiredSkills || []).map((s) => s.trim().toLowerCase()).filter(Boolean)
+    );
+    const prefSkills = (generatedDraft?.preferredSkills || [])
+      .map((s) => s.trim())
+      .filter((s) => s && !reqSkillsLower.has(s.toLowerCase()))
+      .slice(0, 15);
+    const softSkills = (generatedDraft?.softSkills || []).map((s) => s.trim()).filter(Boolean).slice(0, 10);
+    const prefQuals = (generatedDraft?.preferredQualifications || [])
+      .map((q) => q.trim())
+      .filter(Boolean)
+      .slice(0, 10);
+
+    const details: JobPostingDetails = {
+      salaryDisclosed,
+      salaryCurrency: salaryCurrency.trim().slice(0, 10),
+      salaryPeriod,
+      reviewStatus,
+      ...(workArrangement ? { workArrangement } : {}),
+      ...(seniorityLevel ? { seniorityLevel } : {}),
+      ...(vacN !== undefined ? { vacancies: vacN } : {}),
+      ...(applicationDeadline.trim() ? { applicationDeadline: applicationDeadline.trim().slice(0, 20) } : {}),
+      ...(reportingTo.trim() ? { reportingTo: reportingTo.trim().slice(0, 100) } : {}),
+      ...(workSchedule.trim() ? { workSchedule: workSchedule.trim().slice(0, 140) } : {}),
+      ...(minN !== undefined && Number.isFinite(minN) ? { experienceYearsMin: minN } : {}),
+      ...(maxN !== undefined && Number.isFinite(maxN) ? { experienceYearsMax: maxN } : {}),
+      ...(benefits.length > 0 ? { benefits } : {}),
+      ...(generatedDraft?.companyOverview?.trim()
+        ? { companyOverview: generatedDraft.companyOverview.trim().slice(0, 1200) }
+        : {}),
+      ...(generatedDraft?.aboutTheRole?.trim()
+        ? { aboutTheRole: generatedDraft.aboutTheRole.trim().slice(0, 1200) }
+        : {}),
+      ...(educationRequired.trim() ? { educationRequired: educationRequired.trim().slice(0, 240) } : {}),
+      ...(educationPreferred.trim() ? { educationPreferred: educationPreferred.trim().slice(0, 240) } : {}),
+      ...(prefQuals.length > 0 ? { preferredQualifications: prefQuals } : {}),
+      ...(prefSkills.length > 0 ? { preferredSkills: prefSkills } : {}),
+      ...(softSkills.length > 0 ? { softSkills } : {}),
+      ...(generatedDraft?.workingEnvironment?.trim()
+        ? { workingEnvironment: generatedDraft.workingEnvironment.trim().slice(0, 600) }
+        : {}),
+      ...(generatedDraft?.applicationInstructions?.trim()
+        ? { applicationInstructions: generatedDraft.applicationInstructions.trim().slice(0, 600) }
+        : {}),
+    };
+    return details;
   };
 
   // Save Draft or Publish Job (supports creating new jobs or updating existing jobs/drafts)
@@ -1538,27 +1891,32 @@ export const CompanyDashboard: React.FC<CompanyDashboardProps> = ({
 
     saveLocalJobAliases(jobId, safeSemanticAliases);
 
+    const effectiveExp = buildExperienceLabel();
+    const effectiveSalary = buildEffectiveSalaryLabel();
+    const postingDetails = buildCurrentPostingDetails();
+
     const basePayload = {
-      companyName: (companyNameInput.trim() || 'HireMe Partner').slice(0, 120),
+      companyName: (companyNameInput.trim() || 'Hiring Company').slice(0, 120),
       title: roleTitle.trim().slice(0, 140),
       department: (department.trim() || 'General').slice(0, 80),
-      location: (location.trim() || 'Flexible / Remote').slice(0, 120),
+      location: (location.trim() || 'Unspecified').slice(0, 120),
       employmentType: (employmentType.trim() || 'Full-time').slice(0, 40),
-      experienceLevel: (experienceLevel.trim() || 'Mid-Level').slice(0, 60),
-      salaryRange: (salaryRange.trim() || 'Competitive / Negotiable').slice(0, 80),
+      experienceLevel: effectiveExp,
+      salaryRange: effectiveSalary,
       summary: (generatedDraft.summary.trim() || `${roleTitle.trim()} role`).slice(0, 1500),
       responsibilities:
-        safeResponsibilities.length > 0 ? safeResponsibilities : [`Lead core ${roleTitle.trim()} deliverables.`],
+        safeResponsibilities.length > 0 ? safeResponsibilities : [`Deliver core ${roleTitle.trim()} outcomes.`],
       requiredSkills: safeSkills.length > 0 ? safeSkills : [roleTitle.trim()],
       qualifications:
-        safeQualifications.length > 0 ? safeQualifications : ['Relevant academic or practical industry experience.'],
+        safeQualifications.length > 0 ? safeQualifications : ['Relevant practical or domain experience.'],
       facebookPost: finalFbPost.slice(0, 3000),
-      language: 'en',
+      language: jobLanguage,
       status: targetStatus,
       updatedAt: serverTimestamp(),
     };
     const payloadWithAliases =
       safeSemanticAliases.length > 0 ? { ...basePayload, semanticAliases: safeSemanticAliases } : basePayload;
+    const fullPayload = { ...payloadWithAliases, postingDetails };
 
     const writeJobDoc = async (docPayload: Record<string, unknown>) => {
       if (editingJobId) {
@@ -1576,11 +1934,20 @@ export const CompanyDashboard: React.FC<CompanyDashboardProps> = ({
 
     try {
       try {
-        await writeJobDoc(payloadWithAliases);
+        await writeJobDoc(fullPayload);
       } catch (err) {
         const msg = err instanceof Error ? err.message.toLowerCase() : '';
-        if (safeSemanticAliases.length > 0 && (msg.includes('permission') || msg.includes('missing or insufficient'))) {
-          await writeJobDoc(basePayload);
+        if (msg.includes('permission') || msg.includes('missing or insufficient')) {
+          try {
+            await writeJobDoc(payloadWithAliases);
+          } catch (innerErr) {
+            const innerMsg = innerErr instanceof Error ? innerErr.message.toLowerCase() : '';
+            if (safeSemanticAliases.length > 0 && (innerMsg.includes('permission') || innerMsg.includes('missing or insufficient'))) {
+              await writeJobDoc(basePayload);
+            } else {
+              throw innerErr;
+            }
+          }
         } else {
           throw err;
         }
@@ -1592,6 +1959,8 @@ export const CompanyDashboard: React.FC<CompanyDashboardProps> = ({
       setRoleTitle('');
       setJobNotes('');
       setRefineInstruction('');
+      setQualityReview(null);
+      setReviewStatus('draft');
       await loadWorkspaceData();
       setSelectedJobId(jobId);
       setLastStudioJobId(jobId);
@@ -1613,6 +1982,7 @@ export const CompanyDashboard: React.FC<CompanyDashboardProps> = ({
   };
 
   const handleStartEditJob = (job: JobPost) => {
+    const pd = job.postingDetails || {};
     setEditingJobId(job.id);
     setLastStudioJobId('');
     setRoleTitle(job.title);
@@ -1620,16 +1990,51 @@ export const CompanyDashboard: React.FC<CompanyDashboardProps> = ({
     setLocation(job.location);
     setEmploymentType(job.employmentType);
     setExperienceLevel(job.experienceLevel);
-    setSalaryRange(job.salaryRange);
+    setWorkArrangement(pd.workArrangement || '');
+    setSeniorityLevel(pd.seniorityLevel || '');
+    setVacancies(pd.vacancies ? String(pd.vacancies) : '1');
+    setApplicationDeadline(pd.applicationDeadline || '');
+    setReportingTo(pd.reportingTo || '');
+    setWorkSchedule(pd.workSchedule || '');
+    setExperienceYearsMin(
+      typeof pd.experienceYearsMin === 'number' ? String(pd.experienceYearsMin) : ''
+    );
+    setExperienceYearsMax(
+      typeof pd.experienceYearsMax === 'number' ? String(pd.experienceYearsMax) : ''
+    );
+    const undisclosed =
+      pd.salaryDisclosed === false ||
+      !job.salaryRange ||
+      ['not disclosed', 'undisclosed'].includes(job.salaryRange.trim().toLowerCase());
+    setSalaryDisclosed(!undisclosed);
+    setSalaryCurrency(pd.salaryCurrency || 'BDT');
+    setSalaryPeriod(pd.salaryPeriod || 'monthly');
+    setSalaryRange(undisclosed ? '' : job.salaryRange);
+    setBenefitsInput((pd.benefits || []).join(', '));
+    setEducationRequired(pd.educationRequired || '');
+    setEducationPreferred(pd.educationPreferred || '');
     setSkillsInput(job.requiredSkills.join(', '));
-    setJobNotes('');
+    setPreferredSkillsInput((pd.preferredSkills || []).join(', '));
+    setSoftSkillsInput((pd.softSkills || []).join(', '));
+    setCompanyOverviewInput(pd.companyOverview || '');
+    setJobLanguage(job.language || 'en');
+    setReviewStatus(pd.reviewStatus || 'draft');
+    setJobNotes(pd.aboutTheRole || '');
+    setQualityReview(null);
     setJobPreviewMode('edit');
     const mergedAliases = job.semanticAliases?.length ? job.semanticAliases : loadLocalJobAliases(job.id);
     setGeneratedDraft({
+      companyOverview: pd.companyOverview || '',
       summary: job.summary,
+      aboutTheRole: pd.aboutTheRole || '',
       responsibilities: [...job.responsibilities],
       requiredSkills: [...job.requiredSkills],
+      preferredSkills: [...(pd.preferredSkills || [])],
+      softSkills: [...(pd.softSkills || [])],
       qualifications: [...job.qualifications],
+      preferredQualifications: [...(pd.preferredQualifications || [])],
+      workingEnvironment: pd.workingEnvironment || '',
+      applicationInstructions: pd.applicationInstructions || '',
       semanticAliases: [...mergedAliases],
       facebookPost: job.facebookPost,
     });
@@ -1644,6 +2049,8 @@ export const CompanyDashboard: React.FC<CompanyDashboardProps> = ({
     setRoleTitle('');
     setJobNotes('');
     setRefineInstruction('');
+    setQualityReview(null);
+    setReviewStatus('draft');
   };
 
   const handleToggleJobPublish = async (job: JobPost) => {
@@ -4208,18 +4615,35 @@ export const CompanyDashboard: React.FC<CompanyDashboardProps> = ({
                   )}
 
                   <div className="grid grid-cols-1 lg:grid-cols-12 gap-6 items-start">
+                    {/* LEFT: Structured Job Requisition Form */}
                     <form
                       onSubmit={handleGenerateJob}
-                      className="lg:col-span-5 saas-surface rounded-2xl p-6 space-y-4"
+                      className="lg:col-span-5 saas-surface rounded-2xl p-5 sm:p-6 space-y-5"
                     >
                       <div className="flex items-start justify-between gap-3">
                         <div>
                           <h2 className="font-display text-base font-bold text-zinc-950">
                             {t('jobStudio')}
                           </h2>
-                          <p className="text-[11px] text-zinc-500 mt-0.5">
-                            Fill a quick brief for AI drafting or pick a role starter below.
+                          <p className="text-[11px] text-zinc-500 mt-0.5 leading-relaxed">
+                            Only Role Title is mandatory. Add verified details so AI never invents facts.
                           </p>
+                        </div>
+                        <div className="flex items-center p-0.5 bg-zinc-100 rounded-lg text-[11px] shrink-0">
+                          {(['en', 'bn'] as const).map((langCode) => (
+                            <button
+                              key={langCode}
+                              type="button"
+                              onClick={() => setJobLanguage(langCode)}
+                              className={`px-2 py-1 rounded-md font-medium transition-colors ${
+                                jobLanguage === langCode
+                                  ? 'bg-white text-zinc-950 shadow-2xs'
+                                  : 'text-zinc-500 hover:text-zinc-900'
+                              }`}
+                            >
+                              {langCode === 'en' ? 'EN' : 'বাংলা'}
+                            </button>
+                          ))}
                         </div>
                       </div>
 
@@ -4254,134 +4678,471 @@ export const CompanyDashboard: React.FC<CompanyDashboardProps> = ({
                         </div>
                       </div>
 
-                      <div>
-                        <label className="block text-xs font-medium text-zinc-600 mb-1">Role Title *</label>
-                        <input
-                          type="text"
-                          required
-                          maxLength={140}
-                          value={roleTitle}
-                          onChange={(e) => setRoleTitle(e.target.value)}
-                          placeholder="e.g. Business Development Executive or Backend Engineer"
-                          className="saas-input"
-                        />
+                      {/* Section 1: Role Basics */}
+                      <div className="pt-3 border-t border-zinc-950/[0.08] space-y-3.5">
+                        <button
+                          type="button"
+                          onClick={() =>
+                            setOpenStudioSections((s) => ({ ...s, basics: !s.basics }))
+                          }
+                          className="w-full flex items-center justify-between text-left"
+                        >
+                          <div>
+                            <p className="text-xs font-semibold text-zinc-950">1. Role Basics</p>
+                            <p className="text-[11px] text-zinc-500">Title, department, seniority, location &amp; deadline</p>
+                          </div>
+                          {openStudioSections.basics ? (
+                            <ChevronUp className="w-4 h-4 text-zinc-400 shrink-0" />
+                          ) : (
+                            <ChevronDown className="w-4 h-4 text-zinc-400 shrink-0" />
+                          )}
+                        </button>
+                        {openStudioSections.basics && (
+                          <div className="space-y-3 pt-1">
+                            <div>
+                              <label className="block text-xs font-medium text-zinc-700 mb-1">
+                                Role Title <span className="text-zinc-400">*</span>
+                              </label>
+                              <input
+                                type="text"
+                                required
+                                maxLength={140}
+                                value={roleTitle}
+                                onChange={(e) => setRoleTitle(e.target.value)}
+                                placeholder="e.g. Senior Backend Engineer or Accounts Executive"
+                                className="saas-input"
+                              />
+                            </div>
+                            <div className="grid grid-cols-2 gap-3">
+                              <div>
+                                <label className="block text-xs font-medium text-zinc-600 mb-1">Department</label>
+                                <input
+                                  type="text"
+                                  maxLength={80}
+                                  value={department}
+                                  onChange={(e) => setDepartment(e.target.value)}
+                                  placeholder="e.g. Engineering, Sales"
+                                  className="saas-input"
+                                />
+                              </div>
+                              <div>
+                                <label className="block text-xs font-medium text-zinc-600 mb-1">Seniority</label>
+                                <select
+                                  value={seniorityLevel}
+                                  onChange={(e) => setSeniorityLevel(e.target.value as SeniorityLevel | '')}
+                                  className="saas-input"
+                                >
+                                  <option value="">Unspecified</option>
+                                  <option value="intern">Intern / Trainee</option>
+                                  <option value="entry">Entry-Level</option>
+                                  <option value="junior">Junior</option>
+                                  <option value="mid">Mid-Level</option>
+                                  <option value="senior">Senior</option>
+                                  <option value="lead">Lead / Staff</option>
+                                  <option value="manager">Manager</option>
+                                  <option value="director">Director / Head</option>
+                                </select>
+                              </div>
+                            </div>
+                            <div className="grid grid-cols-2 gap-3">
+                              <div>
+                                <label className="block text-xs font-medium text-zinc-600 mb-1">Employment Type</label>
+                                <select
+                                  value={employmentType}
+                                  onChange={(e) => setEmploymentType(e.target.value)}
+                                  className="saas-input"
+                                >
+                                  <option>Full-time</option>
+                                  <option>Part-time</option>
+                                  <option>Contract</option>
+                                  <option>Internship</option>
+                                  <option>Freelance</option>
+                                </select>
+                              </div>
+                              <div>
+                                <label className="block text-xs font-medium text-zinc-600 mb-1">Work Arrangement</label>
+                                <select
+                                  value={workArrangement}
+                                  onChange={(e) => setWorkArrangement(e.target.value as WorkArrangement | '')}
+                                  className="saas-input"
+                                >
+                                  <option value="">Unspecified</option>
+                                  <option value="on_site">On-site</option>
+                                  <option value="hybrid">Hybrid</option>
+                                  <option value="remote">Remote</option>
+                                </select>
+                              </div>
+                            </div>
+                            <div className="grid grid-cols-2 gap-3">
+                              <div>
+                                <label className="block text-xs font-medium text-zinc-600 mb-1">Location</label>
+                                <input
+                                  type="text"
+                                  maxLength={120}
+                                  value={location}
+                                  onChange={(e) => setLocation(e.target.value)}
+                                  placeholder="e.g. Dhaka, Bangladesh"
+                                  className="saas-input"
+                                />
+                              </div>
+                              <div>
+                                <label className="block text-xs font-medium text-zinc-600 mb-1">Vacancies (optional)</label>
+                                <input
+                                  type="number"
+                                  min={1}
+                                  max={500}
+                                  value={vacancies}
+                                  onChange={(e) => setVacancies(e.target.value)}
+                                  placeholder="1"
+                                  className="saas-input font-mono tabular-nums"
+                                />
+                              </div>
+                            </div>
+                            <div className="grid grid-cols-2 gap-3">
+                              <div>
+                                <label className="block text-xs font-medium text-zinc-600 mb-1">Deadline (optional)</label>
+                                <input
+                                  type="date"
+                                  value={applicationDeadline}
+                                  onChange={(e) => setApplicationDeadline(e.target.value)}
+                                  className="saas-input font-mono text-xs"
+                                />
+                              </div>
+                              <div>
+                                <label className="block text-xs font-medium text-zinc-600 mb-1">Writing Tone</label>
+                                <select
+                                  value={jobTone}
+                                  onChange={(e) =>
+                                    setJobTone(e.target.value as 'professional' | 'startup' | 'executive')
+                                  }
+                                  aria-label="Job post writing tone"
+                                  className="saas-input"
+                                >
+                                  <option value="professional">Professional</option>
+                                  <option value="startup">Dynamic / Growth</option>
+                                  <option value="executive">Executive / Senior</option>
+                                </select>
+                              </div>
+                            </div>
+                          </div>
+                        )}
                       </div>
 
-                      <div className="grid grid-cols-2 gap-3">
-                        <div>
-                          <label className="block text-xs font-medium text-zinc-600 mb-1">Department</label>
-                          <input
-                            type="text"
-                            maxLength={80}
-                            value={department}
-                            onChange={(e) => setDepartment(e.target.value)}
-                            placeholder="e.g. Sales, Finance, Engineering"
-                            className="saas-input"
-                          />
-                        </div>
-                        <div>
-                          <label className="block text-xs font-medium text-zinc-600 mb-1">Employment Type</label>
-                          <select
-                            value={employmentType}
-                            onChange={(e) => setEmploymentType(e.target.value)}
-                            className="saas-input"
-                          >
-                            <option>Full-time</option>
-                            <option>Part-time</option>
-                            <option>Contract</option>
-                            <option>Internship</option>
-                          </select>
-                        </div>
+                      {/* Section 2: Requirements & Skills */}
+                      <div className="pt-3 border-t border-zinc-950/[0.08] space-y-3.5">
+                        <button
+                          type="button"
+                          onClick={() =>
+                            setOpenStudioSections((s) => ({ ...s, requirements: !s.requirements }))
+                          }
+                          className="w-full flex items-center justify-between text-left"
+                        >
+                          <div>
+                            <p className="text-xs font-semibold text-zinc-950">2. Requirements &amp; Skills</p>
+                            <p className="text-[11px] text-zinc-500">Required items feed AI CV screening; preferred items never disqualify</p>
+                          </div>
+                          {openStudioSections.requirements ? (
+                            <ChevronUp className="w-4 h-4 text-zinc-400 shrink-0" />
+                          ) : (
+                            <ChevronDown className="w-4 h-4 text-zinc-400 shrink-0" />
+                          )}
+                        </button>
+                        {openStudioSections.requirements && (
+                          <div className="space-y-3 pt-1">
+                            <div className="grid grid-cols-2 gap-3">
+                              <div>
+                                <label className="block text-xs font-medium text-zinc-600 mb-1">Min Exp. (Years)</label>
+                                <input
+                                  type="number"
+                                  min={0}
+                                  max={40}
+                                  value={experienceYearsMin}
+                                  onChange={(e) => setExperienceYearsMin(e.target.value)}
+                                  placeholder="e.g. 2"
+                                  className="saas-input font-mono tabular-nums"
+                                />
+                              </div>
+                              <div>
+                                <label className="block text-xs font-medium text-zinc-600 mb-1">Max Exp. (Years)</label>
+                                <input
+                                  type="number"
+                                  min={0}
+                                  max={40}
+                                  value={experienceYearsMax}
+                                  onChange={(e) => setExperienceYearsMax(e.target.value)}
+                                  placeholder="e.g. 4"
+                                  className="saas-input font-mono tabular-nums"
+                                />
+                              </div>
+                            </div>
+                            <div>
+                              <label className="block text-xs font-medium text-zinc-700 mb-1">
+                                Required Skills (Must-Have · AI CV Screening Gate)
+                              </label>
+                              <input
+                                type="text"
+                                value={skillsInput}
+                                onChange={(e) => setSkillsInput(e.target.value)}
+                                placeholder="e.g. B2B Sales, CRM, Excel (comma separated)"
+                                className="saas-input"
+                              />
+                            </div>
+                            <div>
+                              <label className="block text-xs font-medium text-zinc-600 mb-1">
+                                Preferred Skills (Optional Bonus · Never Disqualifies)
+                              </label>
+                              <input
+                                type="text"
+                                value={preferredSkillsInput}
+                                onChange={(e) => setPreferredSkillsInput(e.target.value)}
+                                placeholder="e.g. Docker, HubSpot, Power BI"
+                                className="saas-input"
+                              />
+                            </div>
+                            <div>
+                              <label className="block text-xs font-medium text-zinc-600 mb-1">
+                                Soft Skills (Optional)
+                              </label>
+                              <input
+                                type="text"
+                                value={softSkillsInput}
+                                onChange={(e) => setSoftSkillsInput(e.target.value)}
+                                placeholder="e.g. Communication, Ownership, Collaboration"
+                                className="saas-input"
+                              />
+                            </div>
+                            <div>
+                              <label className="block text-xs font-medium text-zinc-600 mb-1">
+                                Mandatory Education (Optional — leave blank if open)
+                              </label>
+                              <input
+                                type="text"
+                                maxLength={240}
+                                value={educationRequired}
+                                onChange={(e) => setEducationRequired(e.target.value)}
+                                placeholder="e.g. Bachelor's degree in Computer Science or equivalent"
+                                className="saas-input"
+                              />
+                            </div>
+                            <div>
+                              <label className="block text-xs font-medium text-zinc-600 mb-1">
+                                Preferred Education (Optional)
+                              </label>
+                              <input
+                                type="text"
+                                maxLength={240}
+                                value={educationPreferred}
+                                onChange={(e) => setEducationPreferred(e.target.value)}
+                                placeholder="e.g. MBA or relevant certification"
+                                className="saas-input"
+                              />
+                            </div>
+                          </div>
+                        )}
                       </div>
 
-                      <div className="grid grid-cols-2 gap-3">
-                        <div>
-                          <label className="block text-xs font-medium text-zinc-600 mb-1">Location</label>
-                          <input
-                            type="text"
-                            maxLength={120}
-                            value={location}
-                            onChange={(e) => setLocation(e.target.value)}
-                            placeholder="e.g. Dhaka / Hybrid / Remote"
-                            className="saas-input"
-                          />
-                        </div>
-                        <div>
-                          <label className="block text-xs font-medium text-zinc-600 mb-1">Experience</label>
-                          <input
-                            type="text"
-                            maxLength={60}
-                            value={experienceLevel}
-                            onChange={(e) => setExperienceLevel(e.target.value)}
-                            placeholder="e.g. Mid-Level (2-4 years)"
-                            className="saas-input"
-                          />
-                        </div>
+                      {/* Section 3: Compensation, Schedule & Benefits */}
+                      <div className="pt-3 border-t border-zinc-950/[0.08] space-y-3.5">
+                        <button
+                          type="button"
+                          onClick={() =>
+                            setOpenStudioSections((s) => ({ ...s, compensation: !s.compensation }))
+                          }
+                          className="w-full flex items-center justify-between text-left"
+                        >
+                          <div>
+                            <p className="text-xs font-semibold text-zinc-950">3. Compensation &amp; Benefits</p>
+                            <p className="text-[11px] text-zinc-500">Optional — AI never invents salary or perks</p>
+                          </div>
+                          {openStudioSections.compensation ? (
+                            <ChevronUp className="w-4 h-4 text-zinc-400 shrink-0" />
+                          ) : (
+                            <ChevronDown className="w-4 h-4 text-zinc-400 shrink-0" />
+                          )}
+                        </button>
+                        {openStudioSections.compensation && (
+                          <div className="space-y-3 pt-1">
+                            <label className="flex items-center gap-2 text-xs font-medium text-zinc-800 cursor-pointer">
+                              <input
+                                type="checkbox"
+                                checked={salaryDisclosed}
+                                onChange={(e) => setSalaryDisclosed(e.target.checked)}
+                                className="rounded border-zinc-300 text-zinc-950 focus:ring-zinc-900"
+                              />
+                              <span>Disclose salary publicly on job ad</span>
+                            </label>
+                            {salaryDisclosed && (
+                              <div className="grid grid-cols-3 gap-2.5">
+                                <div>
+                                  <label className="block text-[11px] font-medium text-zinc-600 mb-1">Currency</label>
+                                  <input
+                                    type="text"
+                                    maxLength={10}
+                                    value={salaryCurrency}
+                                    onChange={(e) => setSalaryCurrency(e.target.value)}
+                                    placeholder="BDT"
+                                    className="saas-input font-mono text-xs"
+                                  />
+                                </div>
+                                <div>
+                                  <label className="block text-[11px] font-medium text-zinc-600 mb-1">Range</label>
+                                  <input
+                                    type="text"
+                                    maxLength={60}
+                                    value={salaryRange}
+                                    onChange={(e) => setSalaryRange(e.target.value)}
+                                    placeholder="60,000-85,000"
+                                    className="saas-input font-mono text-xs"
+                                  />
+                                </div>
+                                <div>
+                                  <label className="block text-[11px] font-medium text-zinc-600 mb-1">Period</label>
+                                  <select
+                                    value={salaryPeriod}
+                                    onChange={(e) => setSalaryPeriod(e.target.value as SalaryPeriod)}
+                                    className="saas-input text-xs"
+                                  >
+                                    <option value="monthly">Monthly</option>
+                                    <option value="annual">Annual</option>
+                                    <option value="hourly">Hourly</option>
+                                    <option value="project">Project</option>
+                                  </select>
+                                </div>
+                              </div>
+                            )}
+                            <div>
+                              <label className="block text-xs font-medium text-zinc-600 mb-1">
+                                Benefits &amp; Allowances (comma separated)
+                              </label>
+                              <input
+                                type="text"
+                                value={benefitsInput}
+                                onChange={(e) => setBenefitsInput(e.target.value)}
+                                placeholder="e.g. Festival bonus, Health insurance, Annual leave"
+                                className="saas-input text-xs"
+                              />
+                              <div className="flex flex-wrap gap-1.5 mt-1.5">
+                                {[
+                                  'Festival Bonus',
+                                  'Health Insurance',
+                                  'Paid Leave',
+                                  'Performance Bonus',
+                                  'Learning Budget',
+                                ].map((perk) => (
+                                  <button
+                                    key={perk}
+                                    type="button"
+                                    onClick={() => {
+                                      const existing = parseCommaList(benefitsInput, 15);
+                                      if (!existing.some((x) => x.toLowerCase() === perk.toLowerCase())) {
+                                        setBenefitsInput([...existing, perk].join(', '));
+                                      }
+                                    }}
+                                    className="text-[11px] text-zinc-600 hover:text-zinc-950 border border-zinc-950/[0.08] bg-zinc-50 hover:bg-zinc-100 rounded px-2 py-0.5 transition-colors"
+                                  >
+                                    + {perk}
+                                  </button>
+                                ))}
+                              </div>
+                            </div>
+                            <div className="grid grid-cols-2 gap-3">
+                              <div>
+                                <label className="block text-xs font-medium text-zinc-600 mb-1">Work Schedule</label>
+                                <input
+                                  type="text"
+                                  maxLength={140}
+                                  value={workSchedule}
+                                  onChange={(e) => setWorkSchedule(e.target.value)}
+                                  placeholder="e.g. Sun–Thu, 9 AM–6 PM"
+                                  className="saas-input text-xs"
+                                />
+                              </div>
+                              <div>
+                                <label className="block text-xs font-medium text-zinc-600 mb-1">Reports To</label>
+                                <input
+                                  type="text"
+                                  maxLength={100}
+                                  value={reportingTo}
+                                  onChange={(e) => setReportingTo(e.target.value)}
+                                  placeholder="e.g. Head of Engineering"
+                                  className="saas-input text-xs"
+                                />
+                              </div>
+                            </div>
+                          </div>
+                        )}
                       </div>
 
-                      <div className="grid grid-cols-2 gap-3">
-                        <div>
-                          <label className="block text-xs font-medium text-zinc-600 mb-1">Salary Range</label>
-                          <input
-                            type="text"
-                            maxLength={80}
-                            value={salaryRange}
-                            onChange={(e) => setSalaryRange(e.target.value)}
-                            placeholder="e.g. Competitive / Negotiable"
-                            className="saas-input"
-                          />
-                        </div>
-                        <div>
-                          <label className="block text-xs font-medium text-zinc-600 mb-1">Writing Tone</label>
-                          <select
-                            value={jobTone}
-                            onChange={(e) =>
-                              setJobTone(e.target.value as 'professional' | 'startup' | 'executive')
-                            }
-                            aria-label="Job post writing tone"
-                            className="saas-input"
-                          >
-                            <option value="professional">Professional</option>
-                            <option value="startup">Dynamic / Growth</option>
-                            <option value="executive">Executive / Senior</option>
-                          </select>
-                        </div>
+                      {/* Section 4: Company & Context */}
+                      <div className="pt-3 border-t border-zinc-950/[0.08] space-y-3.5">
+                        <button
+                          type="button"
+                          onClick={() =>
+                            setOpenStudioSections((s) => ({ ...s, company: !s.company }))
+                          }
+                          className="w-full flex items-center justify-between text-left"
+                        >
+                          <div>
+                            <p className="text-xs font-semibold text-zinc-950">4. Company &amp; Role Context</p>
+                            <p className="text-[11px] text-zinc-500">Factual company intro and team goals</p>
+                          </div>
+                          {openStudioSections.company ? (
+                            <ChevronUp className="w-4 h-4 text-zinc-400 shrink-0" />
+                          ) : (
+                            <ChevronDown className="w-4 h-4 text-zinc-400 shrink-0" />
+                          )}
+                        </button>
+                        {openStudioSections.company && (
+                          <div className="space-y-3 pt-1">
+                            <div>
+                              <div className="flex items-center justify-between mb-1">
+                                <label className="block text-xs font-medium text-zinc-600">
+                                  Company Overview (optional)
+                                </label>
+                                {profile && (profile.industry || profile.companySize || profile.country) && (
+                                  <button
+                                    type="button"
+                                    onClick={() => setCompanyOverviewInput(buildFactualProfileOverview())}
+                                    className="text-[11px] font-medium text-zinc-700 hover:text-zinc-950 underline"
+                                  >
+                                    Use profile facts
+                                  </button>
+                                )}
+                              </div>
+                              <textarea
+                                rows={3}
+                                maxLength={1200}
+                                value={companyOverviewInput}
+                                onChange={(e) => setCompanyOverviewInput(e.target.value)}
+                                placeholder="Share verified facts about your company, product, or team..."
+                                className="saas-input text-xs leading-relaxed"
+                              />
+                            </div>
+                            <div>
+                              <label className="block text-xs font-medium text-zinc-600 mb-1">
+                                Extra Role Context &amp; Goals (optional)
+                              </label>
+                              <textarea
+                                rows={3}
+                                maxLength={1500}
+                                value={jobNotes}
+                                onChange={(e) => setJobNotes(e.target.value)}
+                                placeholder="Key 90-day outcomes, team size, tools, or client focus..."
+                                className="saas-input text-xs leading-relaxed"
+                              />
+                            </div>
+                          </div>
+                        )}
                       </div>
 
-                      <div>
-                        <label className="block text-xs font-medium text-zinc-600 mb-1">
-                          Core Skills (optional — AI infers from role if blank)
-                        </label>
-                        <input
-                          type="text"
-                          value={skillsInput}
-                          onChange={(e) => setSkillsInput(e.target.value)}
-                          placeholder="e.g. B2B Sales, CRM, Excel (or leave blank for AI)"
-                          className="saas-input"
-                        />
-                      </div>
-
-                      <div>
-                        <label className="block text-xs font-medium text-zinc-600 mb-1">
-                          Extra Role Context (Optional)
-                        </label>
-                        <textarea
-                          rows={3}
-                          value={jobNotes}
-                          onChange={(e) => setJobNotes(e.target.value)}
-                          placeholder="Mention team goals, targets, shift timings, or benefits..."
-                          className="saas-input"
-                        />
-                      </div>
-
-                      <div className="flex flex-col sm:flex-row gap-2 pt-1">
+                      <div className="flex flex-col sm:flex-row gap-2 pt-2 border-t border-zinc-950/[0.08]">
                         <button
                           type="submit"
                           disabled={generatingJob || isPendingReview}
                           className="flex-1 saas-btn-primary py-2.5 px-4 text-xs"
                         >
                           <Sparkles className="w-3.5 h-3.5" />
-                          <span>{generatingJob ? 'Drafting Brief...' : t('generateJobBtn')}</span>
+                          <span>{generatingJob ? 'Drafting Job Ad...' : t('generateJobBtn')}</span>
                         </button>
                         <button
                           type="button"
@@ -4394,8 +5155,8 @@ export const CompanyDashboard: React.FC<CompanyDashboardProps> = ({
                       </div>
                     </form>
 
-                    {/* Preview & Publish Panel */}
-                    <div className="lg:col-span-7 saas-surface rounded-2xl p-6">
+                    {/* RIGHT: Editor, Quality Review & Career-Page Preview */}
+                    <div className="lg:col-span-7 saas-surface rounded-2xl p-5 sm:p-6">
                       {!generatedDraft ? (
                         (() => {
                           const studioJob = lastStudioJobId ? jobById.get(lastStudioJobId) : null;
@@ -4412,7 +5173,9 @@ export const CompanyDashboard: React.FC<CompanyDashboardProps> = ({
                                     >
                                       <CheckCircle2 className="w-4 h-4" />
                                       <span>
-                                        {isPublished ? 'Published & Accepting Applications' : 'Saved as Draft (Application Portal Paused)'}
+                                        {isPublished
+                                          ? 'Published & Accepting Applications'
+                                          : 'Saved as Draft (Application Portal Paused)'}
                                       </span>
                                     </div>
                                     <h3 className="font-display text-base font-bold text-zinc-950 mt-1">
@@ -4531,10 +5294,10 @@ export const CompanyDashboard: React.FC<CompanyDashboardProps> = ({
                             <div className="py-20 text-center max-w-sm mx-auto">
                               <Briefcase className="w-7 h-7 text-zinc-300 mx-auto mb-3" />
                               <h3 className="font-display text-sm font-semibold text-zinc-900">
-                                Job Draft Preview
+                                Job Draft &amp; Career Page Preview
                               </h3>
-                              <p className="mt-1 text-xs text-zinc-500">
-                                Pick a quick starter or enter any role title, then click Draft Job &amp; Social Post or Write Manually to edit, preview, and publish.
+                              <p className="mt-1 text-xs text-zinc-500 leading-relaxed">
+                                Fill the structured sections on the left or pick a starter, then click Draft Job &amp; Social Post or Write Manually to edit, run quality review, preview desktop/mobile layouts, and publish.
                               </p>
                               {jobs.length > 0 && (
                                 <button
@@ -4550,98 +5313,196 @@ export const CompanyDashboard: React.FC<CompanyDashboardProps> = ({
                         })()
                       ) : (
                         <div className="space-y-4">
-                          <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 pb-4 border-b border-zinc-950/[0.08]">
-                            <div className="min-w-0">
-                              <h3 className="font-display text-base font-bold text-zinc-950 truncate">
-                                {roleTitle || 'Untitled Role'}
-                              </h3>
-                              <p className="text-xs text-zinc-500 mt-0.5">
-                                {companyNameInput || 'Company'} · {department.trim() || 'General'} · {location.trim() || 'Flexible / Remote'} · {salaryRange.trim() || 'Competitive'}
-                              </p>
+                          {/* Top Toolbar: Mode toggle, approval metadata, Save/Publish */}
+                          <div className="flex flex-col gap-3 pb-4 border-b border-zinc-950/[0.08]">
+                            <div className="flex flex-col sm:flex-row sm:items-start justify-between gap-3">
+                              <div className="min-w-0">
+                                <h3 className="font-display text-base font-bold text-zinc-950 truncate">
+                                  {roleTitle || 'Untitled Role'}
+                                </h3>
+                                <p className="text-xs text-zinc-500 mt-0.5 truncate">
+                                  {[
+                                    companyNameInput || 'Company',
+                                    department.trim() || 'General',
+                                    workArrangement ? workArrangement.replace('_', '-') : '',
+                                    location.trim() || 'Unspecified',
+                                    buildEffectiveSalaryLabel(),
+                                  ]
+                                    .filter(Boolean)
+                                    .join(' · ')}
+                                </p>
+                              </div>
+                              <div className="flex items-center gap-2 shrink-0">
+                                <select
+                                  value={reviewStatus}
+                                  onChange={(e) => setReviewStatus(e.target.value as JobReviewStatus)}
+                                  aria-label="Draft approval status"
+                                  className="saas-input py-1.5 text-xs w-auto"
+                                >
+                                  <option value="draft">Draft</option>
+                                  <option value="pending_approval">Pending Approval</option>
+                                  <option value="approved">Approved</option>
+                                </select>
+                                <button
+                                  type="button"
+                                  disabled={publishingJob || isPendingReview}
+                                  onClick={() => void handleSaveOrPublishJob('draft')}
+                                  className="saas-btn-secondary px-3 py-2 text-xs whitespace-nowrap"
+                                >
+                                  {editingJobId ? t('updateDraftBtn') : t('saveDraftBtn')}
+                                </button>
+                                <button
+                                  type="button"
+                                  disabled={publishingJob || isPendingReview}
+                                  onClick={() => void handleSaveOrPublishJob('published')}
+                                  className="saas-btn-primary px-4 py-2 text-xs whitespace-nowrap"
+                                >
+                                  {publishingJob
+                                    ? 'Saving...'
+                                    : editingJobId
+                                      ? t('updatePublishBtn')
+                                      : t('publishJobBtn')}
+                                </button>
+                              </div>
                             </div>
-                            <div className="flex flex-wrap items-center gap-2 shrink-0">
+
+                            <div className="flex flex-wrap items-center justify-between gap-2">
                               <div className="flex items-center p-0.5 bg-zinc-100 rounded-lg text-xs">
                                 <button
                                   type="button"
                                   onClick={() => setJobPreviewMode('edit')}
-                                  className={`px-2.5 py-1 rounded-md font-medium transition-colors ${
-                                    jobPreviewMode === 'edit' ? 'bg-white text-zinc-950 shadow-2xs' : 'text-zinc-600'
+                                  className={`px-3 py-1.5 rounded-md font-medium transition-colors whitespace-nowrap ${
+                                    jobPreviewMode === 'edit' ? 'bg-white text-zinc-950 shadow-2xs' : 'text-zinc-600 hover:text-zinc-900'
                                   }`}
                                 >
-                                  Edit Draft
+                                  Edit Sections
+                                </button>
+                                <button
+                                  type="button"
+                                  onClick={() => void handleRunQualityReview(true)}
+                                  className={`px-3 py-1.5 rounded-md font-medium transition-colors whitespace-nowrap ${
+                                    jobPreviewMode === 'review' ? 'bg-white text-zinc-950 shadow-2xs' : 'text-zinc-600 hover:text-zinc-900'
+                                  }`}
+                                >
+                                  {qualityReview
+                                    ? `Quality Review (${qualityReview.score}%)`
+                                    : 'Quality Review'}
                                 </button>
                                 <button
                                   type="button"
                                   onClick={() => setJobPreviewMode('candidate')}
-                                  className={`px-2.5 py-1 rounded-md font-medium transition-colors ${
-                                    jobPreviewMode === 'candidate' ? 'bg-white text-zinc-950 shadow-2xs' : 'text-zinc-600'
+                                  className={`px-3 py-1.5 rounded-md font-medium transition-colors whitespace-nowrap ${
+                                    jobPreviewMode === 'candidate' ? 'bg-white text-zinc-950 shadow-2xs' : 'text-zinc-600 hover:text-zinc-900'
                                   }`}
                                 >
-                                  Candidate View
+                                  Candidate Preview
                                 </button>
                               </div>
-                              <button
-                                type="button"
-                                disabled={publishingJob || isPendingReview}
-                                onClick={() => void handleSaveOrPublishJob('draft')}
-                                className="saas-btn-secondary px-3 py-2 text-xs whitespace-nowrap"
-                              >
-                                {editingJobId ? t('updateDraftBtn') : t('saveDraftBtn')}
-                              </button>
-                              <button
-                                type="button"
-                                disabled={publishingJob || isPendingReview}
-                                onClick={() => void handleSaveOrPublishJob('published')}
-                                className="saas-btn-primary px-4 py-2 text-xs whitespace-nowrap"
-                              >
-                                {publishingJob
-                                  ? 'Saving...'
-                                  : editingJobId
-                                    ? t('updatePublishBtn')
-                                    : t('publishJobBtn')}
-                              </button>
+
+                              {jobPreviewMode === 'candidate' && (
+                                <div className="flex items-center p-0.5 bg-zinc-100 rounded-lg text-xs">
+                                  <button
+                                    type="button"
+                                    onClick={() => setPreviewViewport('desktop')}
+                                    className={`inline-flex items-center gap-1 px-2.5 py-1 rounded-md font-medium transition-colors ${
+                                      previewViewport === 'desktop'
+                                        ? 'bg-white text-zinc-950 shadow-2xs'
+                                        : 'text-zinc-500 hover:text-zinc-900'
+                                    }`}
+                                  >
+                                    <Monitor className="w-3.5 h-3.5" />
+                                    <span>Desktop</span>
+                                  </button>
+                                  <button
+                                    type="button"
+                                    onClick={() => setPreviewViewport('mobile')}
+                                    className={`inline-flex items-center gap-1 px-2.5 py-1 rounded-md font-medium transition-colors ${
+                                      previewViewport === 'mobile'
+                                        ? 'bg-white text-zinc-950 shadow-2xs'
+                                        : 'text-zinc-500 hover:text-zinc-900'
+                                    }`}
+                                  >
+                                    <Smartphone className="w-3.5 h-3.5" />
+                                    <span>Mobile</span>
+                                  </button>
+                                </div>
+                              )}
                             </div>
                           </div>
 
-                          {/* AI Draft Refinement Bar */}
+                          {/* Pre-publish soft warning if quality review found errors */}
+                          {qualityReview && qualityReview.issues.some((i) => i.severity === 'error') && jobPreviewMode !== 'review' && (
+                            <div className="flex items-center justify-between gap-3 rounded-lg bg-amber-50 border border-amber-200 px-3.5 py-2.5 text-xs text-amber-900">
+                              <span>
+                                Quality review flagged{' '}
+                                {qualityReview.issues.filter((i) => i.severity === 'error').length} critical item(s) to check before publishing.
+                              </span>
+                              <button
+                                type="button"
+                                onClick={() => setJobPreviewMode('review')}
+                                className="font-semibold underline whitespace-nowrap shrink-0"
+                              >
+                                View Review
+                              </button>
+                            </div>
+                          )}
+
+                          {/* Section-Level AI Refinement Bar (9 actions) */}
                           <div className="rounded-xl bg-zinc-50 p-3.5 space-y-2.5">
                             <div className="flex flex-wrap items-center justify-between gap-2">
                               <span className="text-xs font-semibold text-zinc-700">
-                                Refine Draft with AI
+                                Refine with AI (Section-Safe)
                               </span>
-                              <div className="flex flex-wrap items-center gap-1.5">
-                                {(
-                                  [
-                                    ['Make the summary and bullets sharper and more concise', 'Make Concise'],
-                                    ['Make responsibilities measurable and outcome-focused', 'Outcome-Focused'],
-                                    ['Rewrite in an executive, senior leadership tone', 'Executive Tone'],
-                                    ['Write a fresh, engaging social media hiring post', 'Refresh Social Post'],
-                                  ] as const
-                                ).map(([promptText, label]) => (
-                                  <button
-                                    key={label}
-                                    type="button"
-                                    disabled={refiningJob || isPendingReview}
-                                    onClick={() => void handleRefineJobDraft(promptText)}
-                                    className="saas-btn-secondary px-2.5 py-1 text-[11px]"
-                                  >
-                                    {label}
-                                  </button>
-                                ))}
-                              </div>
+                              {refiningJob && (
+                                <span className="text-[11px] text-zinc-500">
+                                  Updating {refiningSection === 'all' ? 'full draft' : refiningSection}...
+                                </span>
+                              )}
+                            </div>
+                            <div className="flex flex-wrap items-center gap-1.5">
+                              {(
+                                [
+                                  ['Make the wording sharper, clearer, and more professional without inventing facts', 'all', 'Make More Professional'],
+                                  ['Make the summary and bullets sharper and more concise', 'all', 'Make Concise'],
+                                  ['Make responsibilities specific, realistic, and action-oriented', 'responsibilities', 'Improve Responsibilities'],
+                                  ['Keep required qualifications fair, clear, and calibrated to seniority', 'requiredQualifications', 'Improve Qualifications'],
+                                  ['Make responsibilities outcome-focused with concrete contributions', 'responsibilities', 'Outcome-Focused'],
+                                  ['Tighten the job summary into 2-3 compelling, mobile-scannable sentences', 'summary', 'Improve Summary'],
+                                  ['Refine the company overview using only verified company facts', 'companyOverview', 'Improve Company Intro'],
+                                  ['Write a fresh, engaging, accurate social hiring post', 'facebookPost', 'Improve Social Copy'],
+                                ] as const
+                              ).map(([promptText, target, label]) => (
+                                <button
+                                  key={label}
+                                  type="button"
+                                  disabled={refiningJob || isPendingReview}
+                                  onClick={() => void handleRefineJobDraft(promptText, target)}
+                                  className="saas-btn-secondary px-2.5 py-1 text-[11px] whitespace-nowrap"
+                                >
+                                  {label}
+                                </button>
+                              ))}
+                              <button
+                                type="button"
+                                disabled={reviewLoading || isPendingReview}
+                                onClick={() => void handleRunQualityReview(true)}
+                                className="saas-btn-secondary px-2.5 py-1 text-[11px] whitespace-nowrap border-zinc-950/20 text-zinc-950"
+                              >
+                                Review Requirements
+                              </button>
                             </div>
                             <div className="flex items-center gap-2">
                               <input
                                 type="text"
                                 value={refineInstruction}
                                 onChange={(e) => setRefineInstruction(e.target.value)}
-                                placeholder="e.g. Emphasize B2B client visits, add bachelor degree requirement..."
+                                placeholder="Custom instruction (e.g. emphasize client discovery, remove buzzwords)..."
                                 className="flex-1 saas-input py-1.5 text-xs bg-white"
                               />
                               <button
                                 type="button"
                                 disabled={refiningJob || !refineInstruction.trim() || isPendingReview}
-                                onClick={() => void handleRefineJobDraft()}
+                                onClick={() => void handleRefineJobDraft(undefined, 'all')}
                                 className="saas-btn-primary px-3.5 py-1.5 text-xs whitespace-nowrap"
                               >
                                 {refiningJob ? 'Refining...' : 'Refine'}
@@ -4649,74 +5510,118 @@ export const CompanyDashboard: React.FC<CompanyDashboardProps> = ({
                             </div>
                           </div>
 
-                          {jobPreviewMode === 'candidate' ? (
-                            <div className="pt-2 space-y-4">
-                              <div className="pb-3 border-b border-zinc-950/[0.08]">
-                                <p className="text-[11px] font-medium text-zinc-500">
-                                  {companyNameInput || 'HireMe Partner'} · {department.trim() || 'General'} · {employmentType}
-                                </p>
-                                <h4 className="font-display text-lg font-bold text-zinc-950 mt-0.5">
-                                  {roleTitle}
-                                </h4>
-                                <p className="text-xs text-zinc-600 mt-1">
-                                  {location.trim() || 'Flexible / Remote'} · {experienceLevel} · {salaryRange.trim() || 'Competitive / Negotiable'}
-                                </p>
-                              </div>
-                              <div>
-                                <h5 className="text-xs font-semibold text-zinc-900 mb-1">About the Role</h5>
-                                <p className="text-xs text-zinc-700 leading-relaxed whitespace-pre-line">
-                                  {generatedDraft.summary}
-                                </p>
-                              </div>
-                              <div>
-                                <h5 className="text-xs font-semibold text-zinc-900 mb-1.5">Key Responsibilities</h5>
-                                <ul className="list-disc pl-4 space-y-1 text-xs text-zinc-700">
-                                  {generatedDraft.responsibilities.filter((r) => r.trim()).map((item, idx) => (
-                                    <li key={idx}>{item}</li>
-                                  ))}
-                                </ul>
-                              </div>
-                              <div>
-                                <h5 className="text-xs font-semibold text-zinc-900 mb-1.5">Qualifications</h5>
-                                <ul className="list-disc pl-4 space-y-1 text-xs text-zinc-700">
-                                  {generatedDraft.qualifications.filter((q) => q.trim()).map((item, idx) => (
-                                    <li key={idx}>{item}</li>
-                                  ))}
-                                </ul>
-                              </div>
-                              <div>
-                                <h5 className="text-xs font-semibold text-zinc-900 mb-1.5">Core Skills Evaluated</h5>
-                                <div className="flex flex-wrap gap-1.5">
-                                  {generatedDraft.requiredSkills.filter((s) => s.trim()).map((sk, idx) => (
-                                    <span key={idx} className="px-2 py-0.5 text-[11px] font-mono bg-zinc-100 text-zinc-800 rounded border border-zinc-950/[0.08]">
-                                      {sk}
-                                    </span>
-                                  ))}
-                                </div>
-                              </div>
+                          {/* MODE: CANDIDATE CAREER-PAGE PREVIEW */}
+                          {jobPreviewMode === 'candidate' && (
+                            <div className="bg-zinc-50/70 rounded-xl p-3 sm:p-5 border border-zinc-950/[0.06]">
+                              <JobPostingPreview
+                                mode="studio"
+                                viewport={previewViewport}
+                                job={{
+                                  companyName: companyNameInput.trim() || 'Hiring Company',
+                                  companyWebsite: profile?.companyWebsite,
+                                  companyIndustry: profile?.industry,
+                                  companySize: profile?.companySize,
+                                  title: roleTitle || 'Untitled Role',
+                                  department: department.trim() || 'General',
+                                  location: location.trim() || 'Unspecified',
+                                  employmentType,
+                                  experienceLevel: buildExperienceLabel(),
+                                  salaryRange: buildEffectiveSalaryLabel(),
+                                  summary: generatedDraft.summary,
+                                  responsibilities: generatedDraft.responsibilities,
+                                  requiredSkills: generatedDraft.requiredSkills,
+                                  qualifications: generatedDraft.qualifications,
+                                  postingDetails: buildCurrentPostingDetails(),
+                                }}
+                              />
                             </div>
-                          ) : (
-                            <>
+                          )}
+
+                          {/* MODE: PRE-PUBLISH QUALITY REVIEW */}
+                          {jobPreviewMode === 'review' && (
+                            <JobQualityReviewPanel
+                              review={qualityReview}
+                              loading={reviewLoading}
+                              onRunReview={() => void handleRunQualityReview(false)}
+                            />
+                          )}
+
+                          {/* MODE: FULL 11-SECTION EDITOR */}
+                          {jobPreviewMode === 'edit' && (
+                            <div className="space-y-4">
                               <div>
-                                <label className="block text-xs font-medium text-zinc-600 mb-1">
-                                  Role Summary
-                                </label>
+                                <div className="flex items-center justify-between mb-1">
+                                  <label className="text-xs font-medium text-zinc-700">
+                                    1. Company Overview (factual, optional)
+                                  </label>
+                                  <span className="text-[11px] font-mono tabular-nums text-zinc-400">
+                                    {(generatedDraft.companyOverview || '').length}/1200
+                                  </span>
+                                </div>
                                 <textarea
-                                  rows={3}
-                                  value={generatedDraft.summary}
-                                  onChange={(e) =>
-                                    setGeneratedDraft({ ...generatedDraft, summary: e.target.value })
-                                  }
-                                  className="saas-input"
+                                  rows={2}
+                                  maxLength={1200}
+                                  value={generatedDraft.companyOverview || ''}
+                                  onChange={(e) => {
+                                    setGeneratedDraft({ ...generatedDraft, companyOverview: e.target.value });
+                                    setCompanyOverviewInput(e.target.value);
+                                  }}
+                                  placeholder="Leave empty if you prefer not to show a company bio yet."
+                                  className="saas-input text-xs leading-relaxed"
                                 />
                               </div>
 
                               <div>
-                                <label className="block text-xs font-medium text-zinc-600 mb-1">
-                                  Responsibilities (one per line)
-                                </label>
+                                <div className="flex items-center justify-between mb-1">
+                                  <label className="text-xs font-medium text-zinc-700">
+                                    2. Job Summary (shown at top of job ad)
+                                  </label>
+                                  <span className="text-[11px] font-mono tabular-nums text-zinc-400">
+                                    {generatedDraft.summary.length}/1500
+                                  </span>
+                                </div>
                                 <textarea
-                                  rows={4}
+                                  rows={3}
+                                  maxLength={1500}
+                                  value={generatedDraft.summary}
+                                  onChange={(e) =>
+                                    setGeneratedDraft({ ...generatedDraft, summary: e.target.value })
+                                  }
+                                  className="saas-input text-xs leading-relaxed"
+                                />
+                              </div>
+
+                              <div>
+                                <div className="flex items-center justify-between mb-1">
+                                  <label className="text-xs font-medium text-zinc-600">
+                                    3. About the Role (day-to-day scope, optional)
+                                  </label>
+                                  <span className="text-[11px] font-mono tabular-nums text-zinc-400">
+                                    {(generatedDraft.aboutTheRole || '').length}/1200
+                                  </span>
+                                </div>
+                                <textarea
+                                  rows={2}
+                                  maxLength={1200}
+                                  value={generatedDraft.aboutTheRole || ''}
+                                  onChange={(e) =>
+                                    setGeneratedDraft({ ...generatedDraft, aboutTheRole: e.target.value })
+                                  }
+                                  className="saas-input text-xs leading-relaxed"
+                                />
+                              </div>
+
+                              <div>
+                                <div className="flex items-center justify-between mb-1">
+                                  <label className="text-xs font-medium text-zinc-700">
+                                    4. Key Responsibilities (one per line · max 12)
+                                  </label>
+                                  <span className="text-[11px] font-mono tabular-nums text-zinc-400">
+                                    {generatedDraft.responsibilities.filter((r) => r.trim()).length}/12
+                                  </span>
+                                </div>
+                                <textarea
+                                  rows={5}
                                   value={generatedDraft.responsibilities.join('\n')}
                                   onChange={(e) =>
                                     setGeneratedDraft({
@@ -4728,38 +5633,139 @@ export const CompanyDashboard: React.FC<CompanyDashboardProps> = ({
                                 />
                               </div>
 
-                              <div>
-                                <label className="block text-xs font-medium text-zinc-600 mb-1">
-                                  Qualifications (one per line · shown on Candidate Apply Page)
-                                </label>
-                                <textarea
-                                  rows={3}
-                                  value={generatedDraft.qualifications.join('\n')}
-                                  onChange={(e) =>
-                                    setGeneratedDraft({
-                                      ...generatedDraft,
-                                      qualifications: e.target.value.split('\n'),
-                                    })
-                                  }
-                                  className="saas-input text-xs leading-relaxed"
-                                />
+                              <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+                                <div>
+                                  <div className="flex items-center justify-between mb-1">
+                                    <label className="text-xs font-medium text-zinc-700">
+                                      5. Required Qualifications (Must-Have · CV Gate)
+                                    </label>
+                                    <span className="text-[11px] font-mono tabular-nums text-zinc-400">
+                                      {generatedDraft.qualifications.filter((q) => q.trim()).length}/10
+                                    </span>
+                                  </div>
+                                  <textarea
+                                    rows={4}
+                                    value={generatedDraft.qualifications.join('\n')}
+                                    onChange={(e) =>
+                                      setGeneratedDraft({
+                                        ...generatedDraft,
+                                        qualifications: e.target.value.split('\n'),
+                                      })
+                                    }
+                                    className="saas-input text-xs leading-relaxed"
+                                  />
+                                </div>
+                                <div>
+                                  <div className="flex items-center justify-between mb-1">
+                                    <label className="text-xs font-medium text-zinc-600">
+                                      6. Preferred Qualifications (Bonus Only)
+                                    </label>
+                                    <span className="text-[11px] font-mono tabular-nums text-zinc-400">
+                                      {(generatedDraft.preferredQualifications || []).filter((q) => q.trim()).length}/10
+                                    </span>
+                                  </div>
+                                  <textarea
+                                    rows={4}
+                                    value={(generatedDraft.preferredQualifications || []).join('\n')}
+                                    onChange={(e) =>
+                                      setGeneratedDraft({
+                                        ...generatedDraft,
+                                        preferredQualifications: e.target.value.split('\n'),
+                                      })
+                                    }
+                                    placeholder="Nice-to-have credentials (never disqualifies candidates)"
+                                    className="saas-input text-xs leading-relaxed"
+                                  />
+                                </div>
+                              </div>
+
+                              <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+                                <div>
+                                  <label className="block text-xs font-medium text-zinc-700 mb-1">
+                                    7. Required Skills (comma separated · AI CV Ranker)
+                                  </label>
+                                  <input
+                                    type="text"
+                                    value={generatedDraft.requiredSkills.join(', ')}
+                                    onChange={(e) =>
+                                      setGeneratedDraft({
+                                        ...generatedDraft,
+                                        requiredSkills: e.target.value.split(',').map((s) => s.trim()),
+                                      })
+                                    }
+                                    className="saas-input font-mono text-xs"
+                                  />
+                                </div>
+                                <div>
+                                  <label className="block text-xs font-medium text-zinc-600 mb-1">
+                                    8. Preferred / Bonus Skills (Never Disqualifies)
+                                  </label>
+                                  <input
+                                    type="text"
+                                    value={(generatedDraft.preferredSkills || []).join(', ')}
+                                    onChange={(e) =>
+                                      setGeneratedDraft({
+                                        ...generatedDraft,
+                                        preferredSkills: e.target.value.split(',').map((s) => s.trim()),
+                                      })
+                                    }
+                                    className="saas-input font-mono text-xs"
+                                  />
+                                </div>
                               </div>
 
                               <div>
                                 <label className="block text-xs font-medium text-zinc-600 mb-1">
-                                  Required Skills (comma separated · used by AI CV Ranker)
+                                  Soft Skills &amp; Competencies (comma separated)
                                 </label>
                                 <input
                                   type="text"
-                                  value={generatedDraft.requiredSkills.join(', ')}
+                                  value={(generatedDraft.softSkills || []).join(', ')}
                                   onChange={(e) =>
                                     setGeneratedDraft({
                                       ...generatedDraft,
-                                      requiredSkills: e.target.value.split(',').map((s) => s.trim()),
+                                      softSkills: e.target.value.split(',').map((s) => s.trim()),
                                     })
                                   }
-                                  className="saas-input font-mono text-xs"
+                                  className="saas-input text-xs"
                                 />
+                              </div>
+
+                              <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+                                <div>
+                                  <label className="block text-xs font-medium text-zinc-600 mb-1">
+                                    9. Working Environment (optional)
+                                  </label>
+                                  <textarea
+                                    rows={2}
+                                    maxLength={600}
+                                    value={generatedDraft.workingEnvironment || ''}
+                                    onChange={(e) =>
+                                      setGeneratedDraft({
+                                        ...generatedDraft,
+                                        workingEnvironment: e.target.value,
+                                      })
+                                    }
+                                    className="saas-input text-xs leading-relaxed"
+                                  />
+                                </div>
+                                <div>
+                                  <label className="block text-xs font-medium text-zinc-600 mb-1">
+                                    10. Application Instructions (optional)
+                                  </label>
+                                  <textarea
+                                    rows={2}
+                                    maxLength={600}
+                                    value={generatedDraft.applicationInstructions || ''}
+                                    onChange={(e) =>
+                                      setGeneratedDraft({
+                                        ...generatedDraft,
+                                        applicationInstructions: e.target.value,
+                                      })
+                                    }
+                                    className="saas-input text-xs leading-relaxed"
+                                  />
+                                </div>
                               </div>
 
                               <div>
@@ -4791,11 +5797,11 @@ export const CompanyDashboard: React.FC<CompanyDashboardProps> = ({
 
                               <div className="pt-3 border-t border-zinc-950/[0.08]">
                                 <div className="flex items-center justify-between gap-2 mb-1.5">
-                                  <label className="text-xs font-medium text-zinc-600">
-                                    Social Share Post Copy (Application URL auto-inserted on Publish)
+                                  <label className="text-xs font-medium text-zinc-700">
+                                    11. Social Share Post Copy (Application URL auto-inserted on Publish)
                                   </label>
                                   <div className="flex items-center gap-3 text-[11px] text-zinc-500">
-                                    <span className="font-mono tabular-nums">{generatedDraft.facebookPost.length} chars</span>
+                                    <span className="font-mono tabular-nums">{generatedDraft.facebookPost.length}/3000</span>
                                     <button
                                       type="button"
                                       onClick={() => void copyToClipboard(generatedDraft.facebookPost, 'draft-social-copy')}
@@ -4808,14 +5814,15 @@ export const CompanyDashboard: React.FC<CompanyDashboardProps> = ({
                                 </div>
                                 <textarea
                                   rows={5}
+                                  maxLength={3000}
                                   value={generatedDraft.facebookPost}
                                   onChange={(e) =>
                                     setGeneratedDraft({ ...generatedDraft, facebookPost: e.target.value })
                                   }
-                                  className="saas-input leading-relaxed"
+                                  className="saas-input text-xs leading-relaxed"
                                 />
                               </div>
-                            </>
+                            </div>
                           )}
                         </div>
                       )}

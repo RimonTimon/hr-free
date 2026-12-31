@@ -78,28 +78,60 @@ export async function apiVerifyCompanyOnboarding(payload: {
   }>(res);
 }
 
-export async function apiGenerateJobPost(payload: {
+export interface GenerateJobPostPayload {
   companyName: string;
+  companyOverview?: string;
+  companyIndustry?: string;
+  companySize?: string;
+  companyCountry?: string;
+  companyWebsite?: string;
   roleTitle: string;
   department: string;
   location: string;
+  workArrangement?: 'on_site' | 'hybrid' | 'remote' | '';
+  seniorityLevel?: 'intern' | 'entry' | 'junior' | 'mid' | 'senior' | 'lead' | 'manager' | 'director' | '';
   employmentType: string;
   experienceLevel: string;
+  experienceYearsMin?: number | null;
+  experienceYearsMax?: number | null;
+  vacancies?: number | null;
+  applicationDeadline?: string;
+  reportingTo?: string;
+  workSchedule?: string;
+  salaryDisclosed?: boolean;
   salaryRange: string;
+  salaryCurrency?: string;
+  salaryPeriod?: 'monthly' | 'annual' | 'hourly' | 'project';
+  benefits?: string[];
+  educationRequired?: string;
+  educationPreferred?: string;
   keySkills: string[];
+  preferredSkills?: string[];
+  softSkills?: string[];
   notes: string;
   language: 'en' | 'bn';
   tone?: 'professional' | 'startup' | 'executive';
+  targetSection?: string;
   refineInstruction?: string;
   existingDraft?: {
+    companyOverview?: string;
     summary: string;
+    aboutTheRole?: string;
     responsibilities: string[];
     requiredSkills: string[];
+    preferredSkills?: string[];
+    softSkills?: string[];
     qualifications: string[];
+    preferredQualifications?: string[];
+    workingEnvironment?: string;
+    applicationInstructions?: string;
+    semanticAliases?: string[];
     facebookPost: string;
   };
   applyUrl?: string;
-}) {
+}
+
+export async function apiGenerateJobPost(payload: GenerateJobPostPayload) {
   const headers = await getAuthHeaders();
   const res = await fetch(apiUrl('/api/agents/generate-job'), {
     method: 'POST',
@@ -107,13 +139,45 @@ export async function apiGenerateJobPost(payload: {
     body: JSON.stringify(payload),
   });
   return parseResponse<{
+    companyOverview?: string;
     summary: string;
+    aboutTheRole?: string;
     responsibilities: string[];
     requiredSkills: string[];
+    preferredSkills?: string[];
+    softSkills?: string[];
     qualifications: string[];
+    preferredQualifications?: string[];
+    workingEnvironment?: string;
+    applicationInstructions?: string;
     semanticAliases?: string[];
     facebookPost: string;
+    targetSection?: string;
     meta: { model: string; rotatedSlot: string; fallbackUsed?: boolean };
+  }>(res);
+}
+
+export async function apiReviewJobPost(payload: Record<string, unknown>) {
+  const headers = await getAuthHeaders();
+  const res = await fetch(apiUrl('/api/agents/review-job'), {
+    method: 'POST',
+    headers,
+    body: JSON.stringify(payload),
+  });
+  return parseResponse<{
+    score: number;
+    readyToPublish: boolean;
+    summary: string;
+    strengths: string[];
+    issues: Array<{
+      id: string;
+      severity: 'error' | 'warning' | 'tip';
+      category: string;
+      title: string;
+      detail: string;
+      suggestion: string;
+      field: string;
+    }>;
   }>(res);
 }
 

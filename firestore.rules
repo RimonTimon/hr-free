@@ -160,6 +160,40 @@ service cloud.firestore {
       );
     }
 
+    function isValidPostingDetails(pd) {
+      return pd is map
+        && pd.keys().hasOnly([
+          'workArrangement', 'seniorityLevel', 'vacancies', 'applicationDeadline',
+          'reportingTo', 'workSchedule', 'experienceYearsMin', 'experienceYearsMax',
+          'salaryDisclosed', 'salaryCurrency', 'salaryPeriod', 'benefits',
+          'companyOverview', 'aboutTheRole', 'educationRequired', 'educationPreferred',
+          'preferredQualifications', 'preferredSkills', 'softSkills',
+          'workingEnvironment', 'applicationInstructions', 'reviewStatus'
+        ])
+        && (!('workArrangement' in pd) || pd.workArrangement in ['on_site', 'hybrid', 'remote'])
+        && (!('seniorityLevel' in pd) || pd.seniorityLevel in ['intern', 'entry', 'junior', 'mid', 'senior', 'lead', 'manager', 'director'])
+        && (!('vacancies' in pd) || (pd.vacancies is number && pd.vacancies >= 1 && pd.vacancies <= 500))
+        && (!('applicationDeadline' in pd) || isValidString(pd.applicationDeadline, 0, 20))
+        && (!('reportingTo' in pd) || isValidString(pd.reportingTo, 0, 100))
+        && (!('workSchedule' in pd) || isValidString(pd.workSchedule, 0, 140))
+        && (!('experienceYearsMin' in pd) || (pd.experienceYearsMin is number && pd.experienceYearsMin >= 0 && pd.experienceYearsMin <= 40))
+        && (!('experienceYearsMax' in pd) || (pd.experienceYearsMax is number && pd.experienceYearsMax >= 0 && pd.experienceYearsMax <= 40))
+        && (!('salaryDisclosed' in pd) || pd.salaryDisclosed is bool)
+        && (!('salaryCurrency' in pd) || isValidString(pd.salaryCurrency, 0, 10))
+        && (!('salaryPeriod' in pd) || pd.salaryPeriod in ['monthly', 'annual', 'hourly', 'project'])
+        && (!('benefits' in pd) || isBoundedStringList(pd.benefits, 15))
+        && (!('companyOverview' in pd) || isValidString(pd.companyOverview, 0, 1200))
+        && (!('aboutTheRole' in pd) || isValidString(pd.aboutTheRole, 0, 1200))
+        && (!('educationRequired' in pd) || isValidString(pd.educationRequired, 0, 240))
+        && (!('educationPreferred' in pd) || isValidString(pd.educationPreferred, 0, 240))
+        && (!('preferredQualifications' in pd) || isBoundedStringList(pd.preferredQualifications, 10))
+        && (!('preferredSkills' in pd) || isBoundedStringList(pd.preferredSkills, 15))
+        && (!('softSkills' in pd) || isBoundedStringList(pd.softSkills, 10))
+        && (!('workingEnvironment' in pd) || isValidString(pd.workingEnvironment, 0, 600))
+        && (!('applicationInstructions' in pd) || isValidString(pd.applicationInstructions, 0, 600))
+        && (!('reviewStatus' in pd) || pd.reviewStatus in ['draft', 'pending_approval', 'approved']);
+    }
+
     function isValidJob(data) {
       return data.keys().hasAll([
           'companyId', 'companyName', 'title', 'department', 'location',
@@ -171,8 +205,8 @@ service cloud.firestore {
           'companyId', 'companyName', 'title', 'department', 'location',
           'employmentType', 'experienceLevel', 'salaryRange', 'summary',
           'responsibilities', 'requiredSkills', 'qualifications', 'semanticAliases',
-          'facebookPost', 'language', 'status', 'interviewBlueprint', 'completedAt', 'purgeAfterAt',
-          'createdAt', 'updatedAt'
+          'facebookPost', 'language', 'status', 'postingDetails', 'interviewBlueprint',
+          'completedAt', 'purgeAfterAt', 'createdAt', 'updatedAt'
         ])
         && isValidId(data.companyId)
         && isValidString(data.companyName, 1, 120)
@@ -190,6 +224,7 @@ service cloud.firestore {
         && isValidString(data.facebookPost, 0, 3000)
         && data.language in ['en', 'bn']
         && data.status in ['draft', 'published', 'screening', 'mock_interview', 'final_interview', 'completed', 'purged']
+        && (!('postingDetails' in data) || isValidPostingDetails(data.postingDetails))
         && (!('interviewBlueprint' in data) || isValidInterviewBlueprint(data.interviewBlueprint))
         && (!('completedAt' in data) || data.completedAt == null || data.completedAt is timestamp)
         && (!('purgeAfterAt' in data) || data.purgeAfterAt == null || data.purgeAfterAt is timestamp)
@@ -580,7 +615,7 @@ service cloud.firestore {
                 'companyName', 'title', 'department', 'location', 'employmentType',
                 'experienceLevel', 'salaryRange', 'summary', 'responsibilities',
                 'requiredSkills', 'qualifications', 'semanticAliases',
-                'facebookPost', 'language', 'status', 'interviewBlueprint', 'updatedAt'
+                'facebookPost', 'language', 'status', 'postingDetails', 'interviewBlueprint', 'updatedAt'
               ])) ||
             // Action 2: Close CV intake to begin AI screening (published -> screening)
             (existing().status == 'published'

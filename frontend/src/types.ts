@@ -55,6 +55,65 @@ export type JobStatus =
   | 'completed'
   | 'purged';
 
+export type WorkArrangement = 'on_site' | 'hybrid' | 'remote';
+
+export type SeniorityLevel =
+  | 'intern'
+  | 'entry'
+  | 'junior'
+  | 'mid'
+  | 'senior'
+  | 'lead'
+  | 'manager'
+  | 'director';
+
+export type SalaryPeriod = 'monthly' | 'annual' | 'hourly' | 'project';
+
+export type JobReviewStatus = 'draft' | 'pending_approval' | 'approved';
+
+export interface JobPostingDetails {
+  workArrangement?: WorkArrangement;
+  seniorityLevel?: SeniorityLevel;
+  vacancies?: number;
+  applicationDeadline?: string;
+  reportingTo?: string;
+  workSchedule?: string;
+  experienceYearsMin?: number;
+  experienceYearsMax?: number;
+  salaryDisclosed?: boolean;
+  salaryCurrency?: string;
+  salaryPeriod?: SalaryPeriod;
+  benefits?: string[];
+  companyOverview?: string;
+  aboutTheRole?: string;
+  educationRequired?: string;
+  educationPreferred?: string;
+  preferredQualifications?: string[];
+  preferredSkills?: string[];
+  softSkills?: string[];
+  workingEnvironment?: string;
+  applicationInstructions?: string;
+  reviewStatus?: JobReviewStatus;
+}
+
+export interface JobQualityIssue {
+  id: string;
+  severity: 'error' | 'warning' | 'tip';
+  category: string;
+  title: string;
+  detail: string;
+  suggestion: string;
+  field: string;
+}
+
+export interface JobQualityReview {
+  score: number;
+  readyToPublish: boolean;
+  summary: string;
+  strengths: string[];
+  issues: JobQualityIssue[];
+}
+
 export interface JobPost {
   id: string;
   companyId: string;
@@ -73,6 +132,7 @@ export interface JobPost {
   facebookPost: string;
   language: LanguageCode;
   status: JobStatus;
+  postingDetails?: JobPostingDetails;
   interviewBlueprint?: JobInterviewBlueprint | null;
   completedAt?: Timestamp | null;
   purgeAfterAt?: Timestamp | null;
