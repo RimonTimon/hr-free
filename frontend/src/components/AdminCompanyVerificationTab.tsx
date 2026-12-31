@@ -28,6 +28,7 @@ import {
 import { db } from '../lib/firebase';
 import {
   VERIFICATION_ELIGIBLE_THRESHOLD,
+  VERIFICATION_REJECTION_REASONS,
   VERIFICATION_STATUS_META,
   buildPublicCompanyProjectionFields,
   computeCompanyCompletion,
@@ -40,6 +41,7 @@ import type {
   CompanyVerificationStatus,
 } from '../types';
 import { VerifiedCompanyBadge } from './VerifiedCompanyBadge';
+import { RejectionReasonModal } from './RejectionReasonModal';
 
 interface AdminCompanyVerificationTabProps {
   adminUid: string;
@@ -92,6 +94,8 @@ export const AdminCompanyVerificationTab: React.FC<AdminCompanyVerificationTabPr
   const [adminNotesInput, setAdminNotesInput] = useState('');
   const [acting, setActing] = useState(false);
   const [feedback, setFeedback] = useState<{ type: 'ok' | 'err'; text: string } | null>(null);
+  const [showRejectModal, setShowRejectModal] = useState(false);
+  const [rejectModalError, setRejectModalError] = useState('');
 
   useEffect(() => {
     const unsub = onSnapshot(
@@ -236,13 +240,14 @@ export const AdminCompanyVerificationTab: React.FC<AdminCompanyVerificationTabPr
     action: CompanyVerificationLog['action'],
     nextStatus: CompanyVerificationStatus,
     requireReason: boolean,
-    explicitTrustSource?: 'profile_100' | 'profile_95' | 'admin_trust'
-  ) => {
-    if (!selected || !isSuperAdmin) return;
-    const reason = reasonInput.trim().slice(0, 600);
+    explicitTrustSource?: 'profile_100' | 'profile_95' | 'admin_trust',
+    explicitReason?: string
+  ): Promise<boolean> => {
+    if (!selected || !isSuperAdmin) return false;
+    const reason = (explicitReason !== undefined ? explicitReason : reasonInput).trim().slice(0, 600);
     if (requireReason && reason.length < 4) {
       setFeedback({ type: 'err', text: 'Please enter a brief administrator reason before completing this action.' });
-      return;
+      return false;
     }
 
     const live = computeCompanyCompletion(selected);
@@ -341,11 +346,13 @@ export const AdminCompanyVerificationTab: React.FC<AdminCompanyVerificationTabPr
           ? `${selected.companyName} is now Trusted / Verified (${resolveTrustSourceLabel(derivedTrustSource)}). Public badge is live across all job postings.${emailNote}`
           : `Updated ${selected.companyName} to ${VERIFICATION_STATUS_META[nextStatus].label}. Public badge is hidden.${emailNote}`,
       });
+      return true;
     } catch (err) {
       setFeedback({
         type: 'err',
         text: err instanceof Error ? err.message : 'Unable to update verification status.',
       });
+      return false;
     } finally {
       setActing(false);
     }
@@ -765,7 +772,10 @@ export const AdminCompanyVerificationTab: React.FC<AdminCompanyVerificationTabPr
                         <button
                           type="button"
                           disabled={acting}
-                          onClick={() => void performVerificationAction('rejected', 'rejected', true)}
+                          onClick={() => {
+                            setRejectModalError('');
+                            setShowRejectModal(true);
+                          }}
                           className="inline-flex items-center gap-1.5 border border-red-200 bg-red-50 px-3 py-1.5 text-xs font-medium text-red-900 hover:bg-red-100 disabled:opacity-50 cursor-pointer"
                         >
                           <XCircle className="w-3.5 h-3.5" /> Reject
@@ -833,6 +843,33 @@ export const AdminCompanyVerificationTab: React.FC<AdminCompanyVerificationTabPr
           )}
         </div>
       </div>
+
+      <RejectionReasonModal
+        open={Boolean(showRejectModal && selected)}
+        title="Reject Verification Request"
+        companyName={selected?.companyName || ''}
+        recipientEmail={selected?.officialEmail || ''}
+        description={`Select one or more reasons for declining verification. The public badge stays hidden and the formatted rejection email will be sent to ${selected?.officialEmail || 'the official company email'}.`}
+        presets={VERIFICATION_REJECTION_REASONS}
+        initialReason={reasonInput}
+        submitting={acting}
+        error={rejectModalError}
+        onClose={() => {
+          setShowRejectModal(false);
+          setRejectModalError('');
+        }}
+        onConfirm={(reason) => {
+          void (async () => {
+            setRejectModalError('');
+            const ok = await performVerificationAction('rejected', 'rejected', true, undefined, reason);
+            if (ok) {
+              setShowRejectModal(false);
+            } else {
+              setRejectModalError('Unable to complete rejection. Please check the feedback banner and try again.');
+            }
+          })();
+        }}
+      />
     </div>
   );
 };

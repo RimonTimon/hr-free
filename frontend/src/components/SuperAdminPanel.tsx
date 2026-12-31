@@ -82,7 +82,9 @@ import {
   type UserProfile,
 } from '../types';
 import { getJobStageMeta, isJobEditable, isJobPipelineActive } from '../lib/workflow';
+import { COMPANY_REJECTION_REASONS } from '../lib/companyProfile';
 import { AdminCompanyVerificationTab } from './AdminCompanyVerificationTab';
+import { RejectionReasonModal } from './RejectionReasonModal';
 
 interface SuperAdminPanelProps {
   user: User;
@@ -299,7 +301,6 @@ export const SuperAdminPanel: React.FC<SuperAdminPanelProps> = ({
   const [inspectedUser, setInspectedUser] = useState<UserProfile | null>(null);
   const [editCompanyName, setEditCompanyName] = useState('');
   const [rejectTargetUser, setRejectTargetUser] = useState<UserProfile | null>(null);
-  const [rejectReasonInput, setRejectReasonInput] = useState('');
   const [rejectError, setRejectError] = useState('');
 
   const [jobSearch, setJobSearch] = useState('');
@@ -1614,15 +1615,14 @@ export const SuperAdminPanel: React.FC<SuperAdminPanelProps> = ({
 
   const openRejectUserModal = (target: UserProfile) => {
     setRejectTargetUser(target);
-    setRejectReasonInput(target.rejectionReason || '');
     setRejectError('');
   };
 
-  const handleConfirmRejectUser = async () => {
+  const handleConfirmRejectUser = async (selectedReason: string) => {
     if (!rejectTargetUser) return;
-    const reason = rejectReasonInput.trim().slice(0, 600);
+    const reason = selectedReason.trim().slice(0, 600);
     if (reason.length < 4) {
-      setRejectError('Please provide a clear rejection reason (at least 4 characters).');
+      setRejectError('Please choose at least one reason or enter a custom rejection note.');
       return;
     }
     const target = rejectTargetUser;
@@ -1672,7 +1672,6 @@ export const SuperAdminPanel: React.FC<SuperAdminPanelProps> = ({
         }
       }
       setRejectTargetUser(null);
-      setRejectReasonInput('');
       setNotice({
         type: 'info',
         text: `${target.companyName} rejected and access blocked.${emailNote}`,
@@ -4955,97 +4954,22 @@ export const SuperAdminPanel: React.FC<SuperAdminPanelProps> = ({
         </div>
       )}
 
-      {rejectTargetUser && (
-        <div
-          className="fixed inset-0 z-50 flex items-center justify-center bg-zinc-950/50 p-4"
-          role="dialog"
-          aria-modal="true"
-          aria-labelledby="reject-company-modal-title"
-          onClick={() => {
-            if (busyUserUid !== rejectTargetUser.uid) {
-              setRejectTargetUser(null);
-              setRejectError('');
-            }
-          }}
-        >
-          <div
-            className="w-full max-w-md rounded-2xl bg-white border border-zinc-200 shadow-2xl p-6 space-y-4"
-            onClick={(e) => e.stopPropagation()}
-          >
-            <div className="flex items-start justify-between gap-3">
-              <div>
-                <h3 id="reject-company-modal-title" className="text-base font-semibold text-zinc-950">
-                  Reject Company Account
-                </h3>
-                <p className="text-xs text-zinc-500 mt-0.5">
-                  {rejectTargetUser.companyName || 'Unnamed Company'} · {rejectTargetUser.email}
-                </p>
-              </div>
-              <button
-                type="button"
-                disabled={busyUserUid === rejectTargetUser.uid}
-                onClick={() => {
-                  setRejectTargetUser(null);
-                  setRejectError('');
-                }}
-                className="p-1 text-zinc-400 hover:text-zinc-900 rounded-md"
-                aria-label="Close modal"
-              >
-                <X className="w-4 h-4" />
-              </button>
-            </div>
-
-            <p className="text-xs text-zinc-600 leading-relaxed">
-              This will block recruiting access for this company and send an email notification with your rejection reason to <span className="font-medium text-zinc-900">{rejectTargetUser.email}</span>.
-            </p>
-
-            <div className="space-y-1.5">
-              <label htmlFor="reject-reason-textarea" className="block text-xs font-medium text-zinc-800">
-                Rejection Reason (required)
-              </label>
-              <textarea
-                id="reject-reason-textarea"
-                rows={4}
-                maxLength={600}
-                value={rejectReasonInput}
-                onChange={(e) => {
-                  setRejectReasonInput(e.target.value);
-                  if (rejectError) setRejectError('');
-                }}
-                placeholder="Explain why the company registration could not be approved (e.g., incomplete business details, unverified domain, missing website)..."
-                className="w-full rounded-lg border border-zinc-300 px-3 py-2 text-xs text-zinc-900 focus:border-zinc-900 focus:outline-none"
-              />
-              <div className="flex items-center justify-between text-[11px] text-zinc-400">
-                <span>Shown to the company in their dashboard and email</span>
-                <span className="tabular-nums">{rejectReasonInput.length}/600</span>
-              </div>
-              {rejectError && <p className="text-xs text-red-700 font-medium">{rejectError}</p>}
-            </div>
-
-            <div className="flex items-center justify-end gap-2 pt-2 border-t border-zinc-100">
-              <button
-                type="button"
-                disabled={busyUserUid === rejectTargetUser.uid}
-                onClick={() => {
-                  setRejectTargetUser(null);
-                  setRejectError('');
-                }}
-                className="saas-btn-secondary px-3.5 py-2 text-xs"
-              >
-                Cancel
-              </button>
-              <button
-                type="button"
-                disabled={busyUserUid === rejectTargetUser.uid}
-                onClick={() => void handleConfirmRejectUser()}
-                className="px-3.5 py-2 rounded-lg bg-red-700 text-white text-xs font-medium hover:bg-red-800 disabled:opacity-50 transition-colors"
-              >
-                {busyUserUid === rejectTargetUser.uid ? 'Rejecting...' : 'Reject & Send Email'}
-              </button>
-            </div>
-          </div>
-        </div>
-      )}
+      <RejectionReasonModal
+        open={Boolean(rejectTargetUser)}
+        title="Reject Company Account"
+        companyName={rejectTargetUser?.companyName || 'Unnamed Company'}
+        recipientEmail={rejectTargetUser?.email || ''}
+        description={`Select one or more reasons below. Recruiting access will be blocked immediately and the formatted rejection email will be sent to ${rejectTargetUser?.email || 'the company email'}.`}
+        presets={COMPANY_REJECTION_REASONS}
+        initialReason={rejectTargetUser?.rejectionReason || ''}
+        submitting={Boolean(rejectTargetUser && busyUserUid === rejectTargetUser.uid)}
+        error={rejectError}
+        onClose={() => {
+          setRejectTargetUser(null);
+          setRejectError('');
+        }}
+        onConfirm={(reason) => void handleConfirmRejectUser(reason)}
+      />
     </div>
   );
 };

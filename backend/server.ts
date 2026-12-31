@@ -4513,6 +4513,7 @@ app.post('/api/admin/company-decision-email', requireStaffAdmin, async (req, res
       decision,
       companyName,
       contactName,
+      recipientEmail,
       reason,
       dashboardUrl: rawDashboardUrl,
       trustGrantType,

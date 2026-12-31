@@ -358,3 +358,81 @@ export function buildPublicCompanyProjectionFields(
     profileCompletion: Math.max(0, Math.min(100, Math.round(profileCompletion))),
   };
 }
+
+export interface RejectionReasonPreset {
+  id: string;
+  label: string;
+  text: string;
+}
+
+export const COMPANY_REJECTION_REASONS: RejectionReasonPreset[] = [
+  {
+    id: 'incomplete_info',
+    label: 'Incomplete company details',
+    text: 'Your company registration details are incomplete or lack enough information to verify your organization.',
+  },
+  {
+    id: 'invalid_website',
+    label: 'Invalid or unreachable website',
+    text: 'The company website provided could not be verified, appears broken, or does not match the registered company.',
+  },
+  {
+    id: 'unverified_email',
+    label: 'Unverified email or domain mismatch',
+    text: 'The registered email address does not match your official company domain or could not be validated.',
+  },
+  {
+    id: 'identity_unverified',
+    label: 'Unable to verify business identity',
+    text: 'Our team could not confirm your organization as an active, legitimate recruiting business.',
+  },
+  {
+    id: 'duplicate_account',
+    label: 'Duplicate or suspicious registration',
+    text: 'This submission appears to duplicate an existing company workspace or triggered our review safeguards.',
+  },
+  {
+    id: 'missing_contact',
+    label: 'Missing recruiter / contact info',
+    text: 'Valid representative name, role, or official contact details are missing from your application.',
+  },
+  {
+    id: 'policy_violation',
+    label: 'Outside HireMe platform policy',
+    text: 'This registration does not align with HireMe employer eligibility or acceptable use guidelines.',
+  },
+];
+
+export const VERIFICATION_REJECTION_REASONS: RejectionReasonPreset[] = [
+  {
+    id: 'incomplete_profile',
+    label: 'Incomplete or inaccurate profile',
+    text: 'Required business profile information is incomplete, inconsistent, or contains inaccurate details.',
+  },
+  {
+    id: 'docs_invalid',
+    label: 'Supporting documents not verified',
+    text: 'The submitted registration ID or verification documents could not be validated.',
+  },
+  {
+    id: 'domain_mismatch',
+    label: 'Website & email domain mismatch',
+    text: 'Your official company email address does not match your listed company website or domain.',
+  },
+  {
+    id: 'missing_hq',
+    label: 'Unverified address or contact info',
+    text: 'Headquarters address, city, or official contact details could not be confirmed.',
+  },
+  {
+    id: 'duplicate_submission',
+    label: 'Duplicate or suspicious submission',
+    text: 'This verification request appears to duplicate another account or requires additional compliance review.',
+  },
+  {
+    id: 'policy_requirements',
+    label: 'Does not meet trust requirements',
+    text: 'The company profile does not currently meet HireMe Trusted Company verification criteria.',
+  },
+];
+

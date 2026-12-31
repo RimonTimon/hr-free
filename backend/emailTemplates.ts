@@ -517,9 +517,392 @@ export interface CompanyDecisionEmailParams {
   decision: CompanyDecisionEmailType;
   companyName: string;
   contactName?: string;
+  recipientEmail?: string;
   reason?: string;
   dashboardUrl?: string;
   trustGrantType?: 'profile_100' | 'profile_95' | 'admin_trust';
+}
+
+function formatDecisionDate(): string {
+  try {
+    return new Date().toLocaleDateString('en-US', {
+      year: 'numeric',
+      month: 'long',
+      day: 'numeric',
+    });
+  } catch {
+    return new Date().toISOString().slice(0, 10);
+  }
+}
+
+function formatReasonBulletsText(reason: string): string {
+  const lines = reason
+    .split('\n')
+    .map((l) => l.replace(/^[-•*]\s*/, '').trim())
+    .filter(Boolean);
+  if (lines.length <= 1) return lines[0] || reason;
+  return lines.map((l) => `• ${l}`).join('\n');
+}
+
+function formatReasonBulletsHtml(reason: string, textColor: string): string {
+  const lines = reason
+    .split('\n')
+    .map((l) => l.replace(/^[-•*]\s*/, '').trim())
+    .filter(Boolean);
+  if (lines.length <= 1) {
+    return `<p style="margin:0;color:${textColor};font-size:14px;line-height:1.55;white-space:pre-wrap;">${escapeHtml(lines[0] || reason)}</p>`;
+  }
+  const items = lines
+    .map(
+      (line) =>
+        `<li style="margin:0 0 6px;color:${textColor};font-size:14px;line-height:1.5;">${escapeHtml(line)}</li>`
+    )
+    .join('');
+  return `<ul style="margin:0;padding-left:18px;">${items}</ul>`;
+}
+
+function wrapBrandedDecisionEmail(opts: {
+  eyebrow: string;
+  headerTitle: string;
+  headerSubtitle: string;
+  headerBg: string;
+  accentBar: string;
+  innerHtml: string;
+  footerNote: string;
+}): string {
+  return [
+    '<!doctype html>',
+    '<html lang="en">',
+    '<head><meta charset="utf-8"/><meta name="viewport" content="width=device-width,initial-scale=1.0"/></head>',
+    '<body style="margin:0;padding:28px 12px;background-color:#f4f4f5;font-family:-apple-system,BlinkMacSystemFont,\'Segoe UI\',Roboto,Helvetica,Arial,sans-serif;color:#18181b;line-height:1.6;">',
+    '<table role="presentation" width="100%" cellspacing="0" cellpadding="0" style="max-width:620px;margin:0 auto;background-color:#ffffff;border:1px solid #e4e4e7;border-radius:12px;overflow:hidden;">',
+    `<tr><td style="height:5px;background-color:${opts.accentBar};font-size:0;line-height:0;">&nbsp;</td></tr>`,
+    `<tr><td style="padding:26px 32px;background-color:${opts.headerBg};color:#ffffff;">` +
+      `<div style="font-size:11px;font-weight:700;letter-spacing:0.1em;text-transform:uppercase;opacity:0.82;">${escapeHtml(opts.eyebrow)}</div>` +
+      `<div style="font-size:22px;font-weight:700;letter-spacing:-0.02em;margin-top:6px;line-height:1.25;">${escapeHtml(opts.headerTitle)}</div>` +
+      `<div style="font-size:13px;opacity:0.88;margin-top:6px;line-height:1.45;">${escapeHtml(opts.headerSubtitle)}</div>` +
+    '</td></tr>',
+    `<tr><td style="padding:30px 32px;font-size:14px;color:#27272a;">${opts.innerHtml}</td></tr>`,
+    '<tr><td style="padding:18px 32px;background-color:#fafafa;border-top:1px solid #e4e4e7;font-size:12px;color:#71717a;line-height:1.5;">' +
+      `<div style="font-weight:600;color:#3f3f46;margin-bottom:2px;">HireMe Recruitment Platform</div>` +
+      `<div>${escapeHtml(opts.footerNote)}</div>` +
+    '</td></tr>',
+    '</table>',
+    '</body>',
+    '</html>',
+  ].join('');
+}
+
+function renderSummaryTableHtml(rows: Array<{ label: string; value: string; valueColor?: string }>): string {
+  const trs = rows
+    .map(
+      (r, idx) =>
+        `<tr>` +
+        `<td style="padding:9px 14px;font-size:12px;font-weight:600;color:#71717a;width:36%;${idx < rows.length - 1 ? 'border-bottom:1px solid #e4e4e7;' : ''}">${escapeHtml(r.label)}</td>` +
+        `<td style="padding:9px 14px;font-size:13px;font-weight:600;color:${r.valueColor || '#18181b'};${idx < rows.length - 1 ? 'border-bottom:1px solid #e4e4e7;' : ''}">${escapeHtml(r.value)}</td>` +
+        `</tr>`
+    )
+    .join('');
+  return `<table role="presentation" width="100%" cellspacing="0" cellpadding="0" style="margin:20px 0;background-color:#fafafa;border:1px solid #e4e4e7;border-radius:8px;border-collapse:separate;overflow:hidden;">${trs}</table>`;
+}
+
+/**
+ * Dedicated Template 1: Company / Verification Approved Email
+ */
+function renderCompanyApprovedEmail(opts: {
+  isBadgeApproval: boolean;
+  company: string;
+  contact: string;
+  recipientEmail: string;
+  safeUrl: string;
+  reason: string;
+  trustGrantType?: 'profile_100' | 'profile_95' | 'admin_trust';
+}): { subject: string; textBody: string; htmlBody: string } {
+  const decisionDate = formatDecisionDate();
+  const statusLabel = opts.isBadgeApproval ? 'Trusted & Verified' : 'Approved & Active';
+  const subject = opts.isBadgeApproval
+    ? `Congratulations! Trusted Company Badge Activated — ${opts.company}`
+    : `Welcome to HireMe — Your Workspace Is Approved (${opts.company})`;
+
+  const sourceLine =
+    opts.trustGrantType === 'admin_trust'
+      ? 'Activated directly by a HireMe Super Admin under Admin Trust review.'
+      : opts.trustGrantType === 'profile_95'
+        ? 'Your profile met the 95%+ completeness threshold and passed administrator verification.'
+        : 'Your profile achieved 100% completion and passed administrator verification.';
+
+  const leadParagraph = opts.isBadgeApproval
+    ? `We are pleased to let you know that ${opts.company} has been officially verified and awarded the HireMe Trusted Company badge. ${sourceLine}`
+    : `We are pleased to welcome ${opts.company} to HireMe. Our administration team has reviewed and approved your company account, and your hiring workspace is now fully active and ready to use.`;
+
+  const checklistTitle = opts.isBadgeApproval
+    ? 'What Your Trusted Badge Unlocks'
+    : 'Get Started With Your Hiring Workspace';
+
+  const checklistItems = opts.isBadgeApproval
+    ? [
+        'Verified badge live on your public company career page',
+        'Trusted mark automatically displayed across all published job posts',
+        'Higher candidate confidence and improved application conversion',
+        'Priority credibility indicator during automated recruitment workflows',
+      ]
+    : [
+        'Publish structured job posts with custom requirements and deadlines',
+        'Share branded public career pages and CV auto-fill application links',
+        'Run automated AI CV screening, scoring, and candidate shortlisting',
+        'Invite mock interview candidates and send final interview invitations',
+      ];
+
+  const tipNote = opts.isBadgeApproval
+    ? 'Keep your company profile up to date to maintain uninterrupted verification status. If your business details change significantly, update them inside Company Profile.'
+    : 'Tip: Complete at least 95% of your Company Profile (including required business details) to become eligible for the public Trusted / Verified Company badge.';
+
+  const ctaLabel = opts.isBadgeApproval ? 'View Public Company Page' : 'Open HireMe Workspace';
+
+  const summaryRows: Array<{ label: string; value: string; valueColor?: string }> = [
+    { label: 'Company', value: opts.company },
+    ...(opts.recipientEmail ? [{ label: 'Registered Email', value: opts.recipientEmail }] : []),
+    { label: 'Account Status', value: statusLabel, valueColor: '#047857' },
+    { label: 'Approved On', value: decisionDate },
+  ];
+
+  const textLines: string[] = [
+    `Hello ${opts.contact},`,
+    '',
+    opts.isBadgeApproval
+      ? `TRUSTED COMPANY BADGE ACTIVATED — ${opts.company}`
+      : `WORKSPACE APPROVED — ${opts.company}`,
+    '',
+    leadParagraph,
+    '',
+    'Account Summary',
+    `• Company: ${opts.company}`,
+    ...(opts.recipientEmail ? [`• Registered Email: ${opts.recipientEmail}`] : []),
+    `• Status: ${statusLabel}`,
+    `• Approved On: ${decisionDate}`,
+  ];
+
+  if (opts.reason) {
+    textLines.push('', 'Note from Administration:', opts.reason);
+  }
+
+  textLines.push('', `${checklistTitle}:`);
+  checklistItems.forEach((item, idx) => textLines.push(`${idx + 1}. ${item}`));
+  textLines.push('', tipNote);
+  if (opts.safeUrl) {
+    textLines.push('', `${ctaLabel}: ${opts.safeUrl}`);
+  }
+  textLines.push(
+    '',
+    'If you have any questions or need assistance setting up your first job post, simply reply to this email and our team will be happy to help.',
+    '',
+    'Warm regards,',
+    'HireMe Administration Team',
+    'HireMe Recruitment Platform'
+  );
+
+  const checklistHtml = checklistItems
+    .map(
+      (item, idx) =>
+        `<tr>` +
+        `<td style="padding:7px 10px 7px 0;vertical-align:top;width:28px;">` +
+        `<div style="width:22px;height:22px;border-radius:999px;background-color:#d1fae5;color:#065f46;font-size:12px;font-weight:700;text-align:center;line-height:22px;">${idx + 1}</div>` +
+        `</td>` +
+        `<td style="padding:7px 0;font-size:13.5px;color:#27272a;line-height:1.45;">${escapeHtml(item)}</td>` +
+        `</tr>`
+    )
+    .join('');
+
+  const noteHtml = opts.reason
+    ? `<div style="margin:18px 0;padding:14px 16px;background-color:#ecfdf5;border:1px solid #a7f3d0;border-left:4px solid #059669;border-radius:6px;">` +
+      `<div style="font-size:11px;font-weight:700;letter-spacing:0.06em;text-transform:uppercase;color:#065f46;margin-bottom:4px;">Note from Administration</div>` +
+      `<div style="font-size:13.5px;color:#064e3b;white-space:pre-wrap;line-height:1.5;">${escapeHtml(opts.reason)}</div></div>`
+    : '';
+
+  const ctaHtml = opts.safeUrl
+    ? `<div style="margin:26px 0 10px;">` +
+      `<a href="${escapeHtml(opts.safeUrl)}" style="display:inline-block;padding:12px 24px;background-color:#065f46;color:#ffffff;text-decoration:none;font-size:13.5px;font-weight:600;border-radius:8px;">${escapeHtml(ctaLabel)}</a>` +
+      `</div>` +
+      `<p style="margin:0 0 18px;font-size:11.5px;color:#71717a;word-break:break-all;">Or copy this link into your browser: <a href="${escapeHtml(opts.safeUrl)}" style="color:#065f46;text-decoration:underline;">${escapeHtml(opts.safeUrl)}</a></p>`
+    : '';
+
+  const htmlInner = `
+    <p style="margin:0 0 14px;font-size:15px;">Hello <strong>${escapeHtml(opts.contact)}</strong>,</p>
+    <p style="margin:0 0 14px;font-size:14px;line-height:1.65;color:#27272a;">${escapeHtml(leadParagraph)}</p>
+    ${renderSummaryTableHtml(summaryRows)}
+    ${noteHtml}
+    <div style="margin:22px 0 8px;font-size:13px;font-weight:700;letter-spacing:0.02em;color:#18181b;">${escapeHtml(checklistTitle)}</div>
+    <table role="presentation" width="100%" cellspacing="0" cellpadding="0" style="margin:6px 0 18px;">${checklistHtml}</table>
+    <div style="margin:18px 0;padding:13px 16px;background-color:#f4f4f5;border-radius:8px;font-size:12.5px;color:#3f3f46;line-height:1.55;">
+      ${escapeHtml(tipNote)}
+    </div>
+    ${ctaHtml}
+    <p style="margin:18px 0 14px;font-size:13.5px;color:#3f3f46;line-height:1.6;">
+      If you have any questions or need assistance getting started, simply reply to this email and our team will be glad to help.
+    </p>
+    <p style="margin:22px 0 0;font-size:14px;color:#18181b;">
+      Warm regards,<br/>
+      <strong>HireMe Administration Team</strong><br/>
+      <span style="font-size:12px;color:#71717a;">Employer Onboarding &amp; Trust</span>
+    </p>
+  `;
+
+  return {
+    subject: cleanSingleLine(subject, 200),
+    textBody: textLines.join('\n'),
+    htmlBody: wrapBrandedDecisionEmail({
+      eyebrow: 'HireMe · Account Approval',
+      headerTitle: opts.isBadgeApproval ? 'Trusted Badge Activated' : 'Your Workspace Is Approved',
+      headerSubtitle: opts.isBadgeApproval
+        ? `${opts.company} is now officially verified on HireMe.`
+        : `${opts.company} is ready to post jobs and hire candidates.`,
+      headerBg: '#064e3b',
+      accentBar: '#10b981',
+      innerHtml: htmlInner,
+      footerNote: 'This confirmation was sent automatically when an administrator approved your company.',
+    }),
+  };
+}
+
+/**
+ * Dedicated Template 2: Company / Verification Rejected Email
+ */
+function renderCompanyRejectedEmail(opts: {
+  isBadgeRejection: boolean;
+  company: string;
+  contact: string;
+  recipientEmail: string;
+  safeUrl: string;
+  reason: string;
+}): { subject: string; textBody: string; htmlBody: string } {
+  const decisionDate = formatDecisionDate();
+  const statusLabel = opts.isBadgeRejection ? 'Verification Declined' : 'Not Approved';
+  const subject = opts.isBadgeRejection
+    ? `Company Verification Decision — ${opts.company}`
+    : `Important Update Regarding Your HireMe Application — ${opts.company}`;
+
+  const leadParagraph = opts.isBadgeRejection
+    ? `Thank you for submitting ${opts.company} for the HireMe Trusted Company badge. After reviewing your company profile and submitted information, our administration team is unable to approve verification at this time.`
+    : `Thank you for registering ${opts.company} on HireMe. After carefully reviewing your workspace registration, our administration team is unable to approve your company account at this time.`;
+
+  const fallbackReason =
+    'Your submitted company information did not meet our current verification requirements. Please review your profile details and contact our team for clarification.';
+  const finalReason = opts.reason || fallbackReason;
+
+  const restrictionLine = opts.isBadgeRejection
+    ? 'Your public Trusted / Verified badge remains inactive until the items above are addressed and re-verified.'
+    : 'While your application remains in this status, recruiting features such as job publishing and automated candidate screening are restricted.';
+
+  const nextSteps = opts.isBadgeRejection
+    ? [
+        'Carefully review the verification feedback listed above.',
+        'Update your Company Profile details, website, or supporting documentation.',
+        'Resubmit your profile for verification review or reply to this email with clarification.',
+      ]
+    : [
+        'Review the specific reason(s) provided by our administration team above.',
+        'Prepare accurate company details, business contact info, or verification proof.',
+        'Reply directly to this email with the updated information to request another review.',
+      ];
+
+  const ctaLabel = opts.isBadgeRejection ? 'Update Company Profile' : 'Review Your Workspace';
+
+  const summaryRows: Array<{ label: string; value: string; valueColor?: string }> = [
+    { label: 'Company', value: opts.company },
+    ...(opts.recipientEmail ? [{ label: 'Registered Email', value: opts.recipientEmail }] : []),
+    { label: 'Decision Status', value: statusLabel, valueColor: '#b91c1c' },
+    { label: 'Reviewed On', value: decisionDate },
+  ];
+
+  const textLines: string[] = [
+    `Hello ${opts.contact},`,
+    '',
+    opts.isBadgeRejection
+      ? `COMPANY VERIFICATION UPDATE — ${opts.company}`
+      : `APPLICATION NOT APPROVED — ${opts.company}`,
+    '',
+    leadParagraph,
+    '',
+    'Decision Summary',
+    `• Company: ${opts.company}`,
+    ...(opts.recipientEmail ? [`• Registered Email: ${opts.recipientEmail}`] : []),
+    `• Status: ${statusLabel}`,
+    `• Reviewed On: ${decisionDate}`,
+    '',
+    'Reason(s) for Rejection:',
+    formatReasonBulletsText(finalReason),
+    '',
+    restrictionLine,
+    '',
+    'How to Resolve & Request Re-Review:',
+  ];
+  nextSteps.forEach((step, idx) => textLines.push(`${idx + 1}. ${step}`));
+  if (opts.safeUrl) {
+    textLines.push('', `${ctaLabel}: ${opts.safeUrl}`);
+  }
+  textLines.push(
+    '',
+    'If you believe this decision was made in error or would like to share additional details about your organization, please reply directly to this email.',
+    '',
+    'Sincerely,',
+    'HireMe Administration Team',
+    'Trust & Compliance Review'
+  );
+
+  const stepsHtml = nextSteps
+    .map(
+      (step, idx) =>
+        `<tr>` +
+        `<td style="padding:7px 10px 7px 0;vertical-align:top;width:28px;">` +
+        `<div style="width:22px;height:22px;border-radius:999px;background-color:#f4f4f5;color:#18181b;font-size:12px;font-weight:700;text-align:center;line-height:22px;">${idx + 1}</div>` +
+        `</td>` +
+        `<td style="padding:7px 0;font-size:13.5px;color:#27272a;line-height:1.45;">${escapeHtml(step)}</td>` +
+        `</tr>`
+    )
+    .join('');
+
+  const ctaHtml = opts.safeUrl
+    ? `<div style="margin:24px 0 10px;">` +
+      `<a href="${escapeHtml(opts.safeUrl)}" style="display:inline-block;padding:12px 24px;background-color:#18181b;color:#ffffff;text-decoration:none;font-size:13.5px;font-weight:600;border-radius:8px;">${escapeHtml(ctaLabel)}</a>` +
+      `</div>` +
+      `<p style="margin:0 0 18px;font-size:11.5px;color:#71717a;word-break:break-all;">Or copy this link into your browser: <a href="${escapeHtml(opts.safeUrl)}" style="color:#18181b;text-decoration:underline;">${escapeHtml(opts.safeUrl)}</a></p>`
+    : '';
+
+  const htmlInner = `
+    <p style="margin:0 0 14px;font-size:15px;">Hello <strong>${escapeHtml(opts.contact)}</strong>,</p>
+    <p style="margin:0 0 14px;font-size:14px;line-height:1.65;color:#27272a;">${escapeHtml(leadParagraph)}</p>
+    ${renderSummaryTableHtml(summaryRows)}
+    <div style="margin:22px 0;padding:16px 18px;background-color:#fef2f2;border:1px solid #fecaca;border-left:4px solid #b91c1c;border-radius:8px;">
+      <div style="font-size:11px;font-weight:700;letter-spacing:0.08em;text-transform:uppercase;color:#991b1b;margin-bottom:8px;">Reason(s) for Rejection</div>
+      ${formatReasonBulletsHtml(finalReason, '#7f1d1d')}
+    </div>
+    <p style="margin:0 0 18px;font-size:13.5px;color:#3f3f46;line-height:1.6;">${escapeHtml(restrictionLine)}</p>
+    <div style="margin:22px 0 8px;font-size:13px;font-weight:700;letter-spacing:0.02em;color:#18181b;">How to Resolve &amp; Request Re-Review</div>
+    <table role="presentation" width="100%" cellspacing="0" cellpadding="0" style="margin:6px 0 18px;">${stepsHtml}</table>
+    ${ctaHtml}
+    <p style="margin:18px 0 14px;font-size:13.5px;color:#3f3f46;line-height:1.6;">
+      If you believe this decision was made in error or would like to provide additional documentation, simply reply to this email and our review team will follow up.
+    </p>
+    <p style="margin:22px 0 0;font-size:14px;color:#18181b;">
+      Sincerely,<br/>
+      <strong>HireMe Administration Team</strong><br/>
+      <span style="font-size:12px;color:#71717a;">Trust &amp; Compliance Review</span>
+    </p>
+  `;
+
+  return {
+    subject: cleanSingleLine(subject, 200),
+    textBody: textLines.join('\n'),
+    htmlBody: wrapBrandedDecisionEmail({
+      eyebrow: 'HireMe · Review Decision',
+      headerTitle: opts.isBadgeRejection ? 'Verification Not Approved' : 'Application Not Approved',
+      headerSubtitle: `Decision update for ${opts.company}`,
+      headerBg: '#18181b',
+      accentBar: '#b91c1c',
+      innerHtml: htmlInner,
+      footerNote: 'This notification includes the official review decision recorded by the HireMe administration team.',
+    }),
+  };
 }
 
 export function renderCompanyDecisionEmailTemplate(params: CompanyDecisionEmailParams): {
@@ -529,9 +912,33 @@ export function renderCompanyDecisionEmailTemplate(params: CompanyDecisionEmailP
 } {
   const company = cleanSingleLine(params.companyName || 'Your Company', 120) || 'Your Company';
   const contact = cleanSingleLine(params.contactName || '', 100) || `${company} Team`;
+  const recipientEmail = cleanSingleLine(params.recipientEmail || '', 180);
   const reason = cleanMultiline(params.reason || '', 600);
   const rawUrl = cleanSingleLine(params.dashboardUrl || '', 300);
   const safeUrl = rawUrl && isSafeHttpUrl(rawUrl) ? rawUrl : '';
+
+  if (params.decision === 'account_approved' || params.decision === 'verification_approved') {
+    return renderCompanyApprovedEmail({
+      isBadgeApproval: params.decision === 'verification_approved',
+      company,
+      contact,
+      recipientEmail,
+      safeUrl,
+      reason,
+      trustGrantType: params.trustGrantType,
+    });
+  }
+
+  if (params.decision === 'account_rejected' || params.decision === 'verification_rejected') {
+    return renderCompanyRejectedEmail({
+      isBadgeRejection: params.decision === 'verification_rejected',
+      company,
+      contact,
+      recipientEmail,
+      safeUrl,
+      reason,
+    });
+  }
 
   let subject = '';
   let headerTitle = '';
@@ -543,23 +950,6 @@ export function renderCompanyDecisionEmailTemplate(params: CompanyDecisionEmailP
   let accentBgColor = '#f9fafb';
 
   switch (params.decision) {
-    case 'account_approved':
-      subject = `Your HireMe Workspace Is Approved — ${company}`;
-      headerTitle = 'Workspace Approved';
-      intro = `Great news! Your company account for ${company} has been reviewed and approved by the HireMe administration team.`;
-      bodyNote = 'You can now sign in to create job posts, share public application links, run AI CV screening, manage mock assessments, and invite finalists.';
-      ctaLabel = 'Open HireMe Workspace';
-      break;
-    case 'account_rejected':
-      subject = `Update on Your HireMe Workspace Application — ${company}`;
-      headerTitle = 'Workspace Application Not Approved';
-      intro = `Thank you for registering ${company} on HireMe. After reviewing your workspace details, our administration team was unable to approve your account at this time.`;
-      bodyNote = 'Your workspace remains restricted until the issue above is resolved. Please update your details or reply to this email if you would like to request another review.';
-      accentBoxTitle = 'Reason from Administration';
-      accentBorderColor = '#b91c1c';
-      accentBgColor = '#fef2f2';
-      ctaLabel = 'Review Company Profile';
-      break;
     case 'account_suspended':
       subject = `Your HireMe Workspace Has Been Suspended — ${company}`;
       headerTitle = 'Workspace Suspended';
@@ -569,20 +959,6 @@ export function renderCompanyDecisionEmailTemplate(params: CompanyDecisionEmailP
       accentBorderColor = '#92400e';
       accentBgColor = '#fffbeb';
       break;
-    case 'verification_approved': {
-      const sourceText =
-        params.trustGrantType === 'admin_trust'
-          ? 'This badge was activated directly under HireMe Admin Trust verification.'
-          : params.trustGrantType === 'profile_95'
-            ? 'Your company profile met our 95%+ completeness standard and passed administrator review.'
-            : 'Your company profile achieved 100% completion and passed administrator review.';
-      subject = `Trusted Company Badge Activated — ${company}`;
-      headerTitle = 'Trusted Badge Activated';
-      intro = `Congratulations! ${company} has been awarded the HireMe Trusted / Verified Company badge.`;
-      bodyNote = `${sourceText} Your Verified badge is now displayed publicly on your company career page and across all published job postings.`;
-      ctaLabel = 'View Public Company Profile';
-      break;
-    }
     case 'verification_changes_requested':
       subject = `Action Requested for Company Verification — ${company}`;
       headerTitle = 'Verification Changes Requested';
@@ -592,16 +968,6 @@ export function renderCompanyDecisionEmailTemplate(params: CompanyDecisionEmailP
       accentBorderColor = '#b45309';
       accentBgColor = '#fffbeb';
       ctaLabel = 'Update Company Profile';
-      break;
-    case 'verification_rejected':
-      subject = `Company Verification Update — ${company}`;
-      headerTitle = 'Verification Request Declined';
-      intro = `We reviewed the verification request for ${company}, and we are unable to grant the Trusted Company badge at this time.`;
-      bodyNote = 'You may address the feedback above in your Company Profile section and reapply once updated.';
-      accentBoxTitle = 'Reason for Decision';
-      accentBorderColor = '#b91c1c';
-      accentBgColor = '#fef2f2';
-      ctaLabel = 'Open Company Profile';
       break;
     case 'verification_suspended':
       subject = `Company Verification Suspended — ${company}`;
@@ -631,7 +997,7 @@ export function renderCompanyDecisionEmailTemplate(params: CompanyDecisionEmailP
     intro,
   ];
   if (reason) {
-    textLines.push('', `${accentBoxTitle || 'Note from Administration'}:`, reason);
+    textLines.push('', `${accentBoxTitle || 'Note from Administration'}:`, formatReasonBulletsText(reason));
   }
   textLines.push('', bodyNote);
   if (safeUrl) {
@@ -642,7 +1008,7 @@ export function renderCompanyDecisionEmailTemplate(params: CompanyDecisionEmailP
   const reasonHtml = reason
     ? `<div style="margin:18px 0;padding:14px 16px;background-color:${accentBgColor};border-left:3px solid ${accentBorderColor};border-radius:4px;">` +
       `<div style="font-size:12px;font-weight:700;letter-spacing:0.04em;text-transform:uppercase;color:${accentBorderColor};margin-bottom:4px;">${escapeHtml(accentBoxTitle || 'Note from Administration')}</div>` +
-      `<div style="white-space:pre-wrap;color:#171717;">${escapeHtml(reason)}</div></div>`
+      `${formatReasonBulletsHtml(reason, '#171717')}</div>`
     : '';
 
   const ctaHtml = safeUrl
@@ -664,4 +1030,5 @@ export function renderCompanyDecisionEmailTemplate(params: CompanyDecisionEmailP
     htmlBody: wrapHtmlEmail('HireMe Platform', headerTitle, htmlInner),
   };
 }
+
 
