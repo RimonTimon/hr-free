@@ -23,6 +23,13 @@ PHONE_RE = re.compile(
     r"(?<!\d)(?:\+\d{1,3}[\s\-.]?(?:\(?\d{2,4}\)?[\s\-.]?)\d{3,4}[\s\-.]?\d{3,5}|01[3-9]\d{8}|(?:\+?\d{1,3}[\s\-.])?\(\d{3}\)[\s\-.]?\d{3}[\s\-.]\d{4}|\d{3,4}[\-\s]\d{3,4}[\-\s]\d{3,5})(?!\d)"
 )
 EXP_RE = re.compile(r"(\d{1,2})\+?\s*(?:years?|yrs?)\s+(?:of\s+)?(?:experience|exp)?", re.IGNORECASE)
+URL_RE = re.compile(r"https?://[^\s<>,;)\]]+|(?:www\.)?(?:github\.com|linkedin\.com|behance\.net|dribbble\.com)/[^\s<>,;)\]]+", re.IGNORECASE)
+
+SOFT_SKILLS_LIST = [
+    "Communication", "Leadership", "Teamwork", "Collaboration", "Problem Solving",
+    "Time Management", "Negotiation", "Presentation", "Mentoring", "Adaptability",
+    "Empathy", "Critical Thinking", "Attention to Detail", "Ownership",
+]
 
 IGNORED_VENDOR_EMAIL_DOMAINS = {
     "indiantypefoundry.com",
@@ -253,6 +260,74 @@ def _pick_candidate_phone(text: str) -> str:
     return ""
 
 
+def _extract_links(text: str) -> tuple[str, str, list[str]]:
+    github_url = ""
+    portfolio_url = ""
+    other_links: list[str] = []
+    seen: set[str] = set()
+    for m in URL_RE.finditer(text):
+        raw = m.group(0).rstrip(".,;:")
+        if not raw.lower().startswith(("http://", "https://")):
+            raw = f"https://{raw}"
+        low = raw.lower()
+        if any(skip in low for skip in ["w3.org", "openxmlformats", "schema.org", "example.com"]):
+            continue
+        if low in seen:
+            continue
+        seen.add(low)
+        prefix = text[max(0, m.start() - 28):m.start()].lower()
+        is_labeled_portfolio = any(lbl in prefix for lbl in ["portfolio", "website", "personal site", "my site"])
+        if "github.com/" in low and not github_url:
+            github_url = raw[:200]
+        elif (
+            "linkedin.com/" not in low
+            and (
+                is_labeled_portfolio
+                or any(d in low for d in ["behance.net/", "dribbble.com/", "portfolio", "vercel.app", "netlify.app", "github.io"])
+            )
+            and not portfolio_url
+        ):
+            portfolio_url = raw[:200]
+        elif len(other_links) < 6:
+            other_links.append(raw[:200])
+    return github_url, portfolio_url, other_links
+
+
+def _extract_cv_sections(text: str) -> dict[str, list[str]]:
+    sections: dict[str, list[str]] = {
+        "workExperience": [],
+        "projects": [],
+        "certifications": [],
+        "education": [],
+    }
+    heading_map = [
+        ("workExperience", re.compile(r"^(?:work\s+)?(?:experience|employment|career\s+history|professional\s+experience)s?:?$", re.IGNORECASE)),
+        ("projects", re.compile(r"^(?:key\s+|selected\s+|personal\s+)?projects?:?$", re.IGNORECASE)),
+        ("certifications", re.compile(r"^(?:certifications?|licenses?|certificates?|courses?|training)s?:?$", re.IGNORECASE)),
+        ("education", re.compile(r"^(?:education|academic\s+background|qualifications?):?$", re.IGNORECASE)),
+        ("_other", re.compile(r"^(?:skills?|technical\s+skills?|soft\s+skills?|languages?|summary|profile|objective|references?|awards?|publications?|interests?|hobbies?):?$", re.IGNORECASE)),
+    ]
+    current = ""
+    for raw_line in text.split("\n"):
+        line = re.sub(r"\s+", " ", raw_line).strip(" \t•·|-")
+        if not line:
+            continue
+        matched_heading = False
+        if len(line) <= 42:
+            for key, pat in heading_map:
+                if pat.match(line):
+                    current = "" if key == "_other" else key
+                    matched_heading = True
+                    break
+        if matched_heading:
+            continue
+        if current in sections and len(line) >= 6:
+            limit = 8 if current == "workExperience" else 6
+            if len(sections[current]) < limit:
+                sections[current].append(line[:200])
+    return sections
+
+
 MAX_OCR_PAGES = 4
 MAX_OCR_IMAGE_BYTES = 1400 * 1024
 
@@ -401,6 +476,12 @@ def parse_document(payload: dict[str, Any]) -> dict[str, Any]:
         skill for skill in COMMON_SKILLS
         if re.search(rf"(?<![a-z0-9]){re.escape(skill.lower())}(?![a-z0-9])", lower_cleaned)
     ][:15]
+    detected_soft_skills = [
+        skill for skill in SOFT_SKILLS_LIST
+        if re.search(rf"(?<![a-z0-9]){re.escape(skill.lower())}(?![a-z0-9])", lower_cleaned)
+    ][:8]
+    github_url, portfolio_url, other_links = _extract_links(cleaned)
+    cv_sections = _extract_cv_sections(cleaned)
 
     lines = [ln.strip() for ln in cleaned.split("\n") if ln.strip()]
     guessed_name = ""
@@ -423,5 +504,16 @@ def parse_document(payload: dict[str, Any]) -> dict[str, Any]:
             "phone": candidate_phone,
             "yearsExperience": years_exp,
             "skills": detected_skills,
+            "education": cv_sections["education"][0][:200] if cv_sections["education"] else "",
+        },
+        "structuredProfile": {
+            "workExperience": cv_sections["workExperience"],
+            "projects": cv_sections["projects"],
+            "certifications": cv_sections["certifications"],
+            "githubUrl": github_url,
+            "portfolioUrl": portfolio_url,
+            "otherLinks": other_links,
+            "technicalSkills": detected_skills,
+            "softSkills": detected_soft_skills,
         },
     }

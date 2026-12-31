@@ -71,34 +71,156 @@ export type SalaryPeriod = 'monthly' | 'annual' | 'hourly' | 'project';
 
 export type JobReviewStatus = 'draft' | 'pending_approval' | 'approved';
 
+export type JobPublishingState = 'active' | 'paused' | 'closed' | 'archived';
+
+export type EducationMode = 'mandatory' | 'preferred' | 'equivalent' | 'none' | 'custom';
+
+export type CustomFieldType =
+  | 'text'
+  | 'long_text'
+  | 'email'
+  | 'phone'
+  | 'number'
+  | 'url'
+  | 'dropdown'
+  | 'multiple_choice'
+  | 'yes_no'
+  | 'file';
+
+export interface CustomApplicationField {
+  id: string;
+  label: string;
+  type: CustomFieldType;
+  required: boolean;
+  description?: string;
+  placeholder?: string;
+  options?: string[];
+}
+
+export interface CustomFieldResponse {
+  fieldId: string;
+  label: string;
+  type: CustomFieldType;
+  value: string;
+}
+
+export interface TechnicalSkillGroup {
+  category: string;
+  skills: string[];
+}
+
+export type JobPageSectionKey =
+  | 'companyOverview'
+  | 'roleOverview'
+  | 'responsibilities'
+  | 'requiredQualifications'
+  | 'preferredQualifications'
+  | 'skills'
+  | 'compensationBenefits'
+  | 'workingConditions'
+  | 'careerGrowth'
+  | 'aboutTheTeam'
+  | 'additionalInfo';
+
+export interface JobPageConfig {
+  hiddenSections?: JobPageSectionKey[];
+  sectionOrder?: JobPageSectionKey[];
+  brandColor?: string;
+  companyLogoUrl?: string;
+  showSalary?: boolean;
+  showReportingTo?: boolean;
+  showDeadline?: boolean;
+  showVacancies?: boolean;
+}
+
 export interface JobPostingDetails {
   workArrangement?: WorkArrangement;
   seniorityLevel?: SeniorityLevel;
+  jobCategory?: string;
+  postingDate?: string;
   vacancies?: number;
   applicationDeadline?: string;
   reportingTo?: string;
   workSchedule?: string;
+  workingDays?: string;
+  workingHours?: string;
+  shiftInfo?: string;
+  probationPeriod?: string;
+  contractDuration?: string;
+  workplaceLocation?: string;
+  remoteConditions?: string;
   experienceYearsMin?: number;
   experienceYearsMax?: number;
   salaryDisclosed?: boolean;
   salaryCurrency?: string;
   salaryPeriod?: SalaryPeriod;
+  salaryMin?: number;
+  salaryMax?: number;
+  salaryNegotiable?: boolean;
+  performanceBonus?: string;
+  otherCompensation?: string;
   benefits?: string[];
   companyOverview?: string;
   aboutTheRole?: string;
+  aboutTheTeam?: string;
+  careerGrowth?: string;
+  additionalInfo?: string;
+  educationMode?: EducationMode;
   educationRequired?: string;
   educationPreferred?: string;
+  educationNotes?: string;
   preferredQualifications?: string[];
   preferredSkills?: string[];
   softSkills?: string[];
+  technicalSkillGroups?: TechnicalSkillGroup[];
   workingEnvironment?: string;
   applicationInstructions?: string;
+  linkedinPost?: string;
+  pageConfig?: JobPageConfig;
+  applicationFields?: CustomApplicationField[];
+  publishingState?: JobPublishingState;
+  templateName?: string;
   reviewStatus?: JobReviewStatus;
 }
+
+/** Strictly private recruiter-only metadata stored in jobs/{jobId}/private_meta/recruiter (never public). */
+export interface JobPrivateMeta {
+  internalNotes?: string;
+  privateSalaryNote?: string;
+  privateReportingNote?: string;
+  updatedAt?: Timestamp;
+}
+
+export interface JobTemplate {
+  id: string;
+  companyId: string;
+  name: string;
+  category?: string;
+  roleTitle: string;
+  department: string;
+  location: string;
+  employmentType: string;
+  experienceLevel: string;
+  summary: string;
+  responsibilities: string[];
+  requiredSkills: string[];
+  qualifications: string[];
+  language: LanguageCode;
+  postingDetails?: Partial<JobPostingDetails>;
+  createdAt: Timestamp;
+  updatedAt: Timestamp;
+}
+
+export type JobQualityStatus =
+  | 'Complete'
+  | 'Needs Review'
+  | 'Missing Information'
+  | 'Potential Issue';
 
 export interface JobQualityIssue {
   id: string;
   severity: 'error' | 'warning' | 'tip';
+  status?: JobQualityStatus;
   category: string;
   title: string;
   detail: string;
@@ -108,6 +230,7 @@ export interface JobQualityIssue {
 
 export interface JobQualityReview {
   score: number;
+  status?: JobQualityStatus;
   readyToPublish: boolean;
   summary: string;
   strengths: string[];
@@ -155,6 +278,17 @@ export interface TopicFollowUpState {
   clarificationUsed: boolean;
 }
 
+export interface CandidateStructuredProfile {
+  workExperience?: string[];
+  projects?: string[];
+  certifications?: string[];
+  githubUrl?: string;
+  portfolioUrl?: string;
+  otherLinks?: string[];
+  technicalSkills?: string[];
+  softSkills?: string[];
+}
+
 export interface CandidateApplication {
   id: string;
   jobId: string;
@@ -183,6 +317,8 @@ export interface CandidateApplication {
   manualOverride?: 'none' | 'promoted' | 'rejected';
   screeningBucket?: 'qualified_pass' | 'near_match_review' | 'irrelevant_off_field';
   statusToken?: string;
+  candidateProfile?: CandidateStructuredProfile;
+  customResponses?: CustomFieldResponse[];
   createdAt: Timestamp;
   updatedAt: Timestamp;
 }

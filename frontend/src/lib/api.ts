@@ -87,6 +87,7 @@ export interface GenerateJobPostPayload {
   companyWebsite?: string;
   roleTitle: string;
   department: string;
+  jobCategory?: string;
   location: string;
   workArrangement?: 'on_site' | 'hybrid' | 'remote' | '';
   seniorityLevel?: 'intern' | 'entry' | 'junior' | 'mid' | 'senior' | 'lead' | 'manager' | 'director' | '';
@@ -95,16 +96,34 @@ export interface GenerateJobPostPayload {
   experienceYearsMin?: number | null;
   experienceYearsMax?: number | null;
   vacancies?: number | null;
+  postingDate?: string;
   applicationDeadline?: string;
   reportingTo?: string;
   workSchedule?: string;
+  workingDays?: string;
+  workingHours?: string;
+  shiftInfo?: string;
+  probationPeriod?: string;
+  contractDuration?: string;
+  workplaceLocation?: string;
+  remoteConditions?: string;
   salaryDisclosed?: boolean;
   salaryRange: string;
+  salaryMin?: number | null;
+  salaryMax?: number | null;
+  salaryNegotiable?: boolean;
   salaryCurrency?: string;
   salaryPeriod?: 'monthly' | 'annual' | 'hourly' | 'project';
+  performanceBonus?: string;
+  otherCompensation?: string;
   benefits?: string[];
+  educationMode?: 'mandatory' | 'preferred' | 'equivalent' | 'none' | 'custom' | '';
   educationRequired?: string;
   educationPreferred?: string;
+  educationNotes?: string;
+  aboutTheTeam?: string;
+  careerGrowth?: string;
+  additionalInfo?: string;
   keySkills: string[];
   preferredSkills?: string[];
   softSkills?: string[];
@@ -117,6 +136,7 @@ export interface GenerateJobPostPayload {
     companyOverview?: string;
     summary: string;
     aboutTheRole?: string;
+    aboutTheTeam?: string;
     responsibilities: string[];
     requiredSkills: string[];
     preferredSkills?: string[];
@@ -124,9 +144,12 @@ export interface GenerateJobPostPayload {
     qualifications: string[];
     preferredQualifications?: string[];
     workingEnvironment?: string;
+    careerGrowth?: string;
+    additionalInfo?: string;
     applicationInstructions?: string;
     semanticAliases?: string[];
     facebookPost: string;
+    linkedinPost?: string;
   };
   applyUrl?: string;
 }
@@ -142,6 +165,7 @@ export async function apiGenerateJobPost(payload: GenerateJobPostPayload) {
     companyOverview?: string;
     summary: string;
     aboutTheRole?: string;
+    aboutTheTeam?: string;
     responsibilities: string[];
     requiredSkills: string[];
     preferredSkills?: string[];
@@ -149,9 +173,12 @@ export async function apiGenerateJobPost(payload: GenerateJobPostPayload) {
     qualifications: string[];
     preferredQualifications?: string[];
     workingEnvironment?: string;
+    careerGrowth?: string;
+    additionalInfo?: string;
     applicationInstructions?: string;
     semanticAliases?: string[];
     facebookPost: string;
+    linkedinPost?: string;
     targetSection?: string;
     meta: { model: string; rotatedSlot: string; fallbackUsed?: boolean };
   }>(res);
@@ -166,12 +193,14 @@ export async function apiReviewJobPost(payload: Record<string, unknown>) {
   });
   return parseResponse<{
     score: number;
+    status?: 'Complete' | 'Needs Review' | 'Missing Information' | 'Potential Issue';
     readyToPublish: boolean;
     summary: string;
     strengths: string[];
     issues: Array<{
       id: string;
       severity: 'error' | 'warning' | 'tip';
+      status?: 'Complete' | 'Needs Review' | 'Missing Information' | 'Potential Issue';
       category: string;
       title: string;
       detail: string;
@@ -215,6 +244,16 @@ export async function apiExtractCv(
     education: string;
     skills: string[];
     summary: string;
+    structuredProfile?: {
+      workExperience?: string[];
+      projects?: string[];
+      certifications?: string[];
+      githubUrl?: string;
+      portfolioUrl?: string;
+      otherLinks?: string[];
+      technicalSkills?: string[];
+      softSkills?: string[];
+    };
     cvText: string;
     cvFileName: string;
     meta: {

@@ -163,35 +163,101 @@ service cloud.firestore {
     function isValidPostingDetails(pd) {
       return pd is map
         && pd.keys().hasOnly([
-          'workArrangement', 'seniorityLevel', 'vacancies', 'applicationDeadline',
-          'reportingTo', 'workSchedule', 'experienceYearsMin', 'experienceYearsMax',
-          'salaryDisclosed', 'salaryCurrency', 'salaryPeriod', 'benefits',
-          'companyOverview', 'aboutTheRole', 'educationRequired', 'educationPreferred',
-          'preferredQualifications', 'preferredSkills', 'softSkills',
-          'workingEnvironment', 'applicationInstructions', 'reviewStatus'
+          'workArrangement', 'seniorityLevel', 'jobCategory', 'postingDate', 'vacancies',
+          'applicationDeadline', 'reportingTo', 'workSchedule', 'workingDays', 'workingHours',
+          'shiftInfo', 'probationPeriod', 'contractDuration', 'workplaceLocation', 'remoteConditions',
+          'experienceYearsMin', 'experienceYearsMax',
+          'salaryDisclosed', 'salaryCurrency', 'salaryPeriod', 'salaryMin', 'salaryMax',
+          'salaryNegotiable', 'performanceBonus', 'otherCompensation', 'benefits',
+          'companyOverview', 'aboutTheRole', 'aboutTheTeam', 'careerGrowth', 'additionalInfo',
+          'educationMode', 'educationRequired', 'educationPreferred', 'educationNotes',
+          'preferredQualifications', 'preferredSkills', 'softSkills', 'technicalSkillGroups',
+          'workingEnvironment', 'applicationInstructions', 'linkedinPost',
+          'pageConfig', 'applicationFields', 'publishingState', 'templateName', 'reviewStatus'
         ])
         && (!('workArrangement' in pd) || pd.workArrangement in ['on_site', 'hybrid', 'remote'])
         && (!('seniorityLevel' in pd) || pd.seniorityLevel in ['intern', 'entry', 'junior', 'mid', 'senior', 'lead', 'manager', 'director'])
+        && (!('jobCategory' in pd) || isValidString(pd.jobCategory, 0, 80))
+        && (!('postingDate' in pd) || isValidString(pd.postingDate, 0, 20))
         && (!('vacancies' in pd) || (pd.vacancies is number && pd.vacancies >= 1 && pd.vacancies <= 500))
         && (!('applicationDeadline' in pd) || isValidString(pd.applicationDeadline, 0, 20))
         && (!('reportingTo' in pd) || isValidString(pd.reportingTo, 0, 100))
         && (!('workSchedule' in pd) || isValidString(pd.workSchedule, 0, 140))
+        && (!('workingDays' in pd) || isValidString(pd.workingDays, 0, 100))
+        && (!('workingHours' in pd) || isValidString(pd.workingHours, 0, 100))
+        && (!('shiftInfo' in pd) || isValidString(pd.shiftInfo, 0, 100))
+        && (!('probationPeriod' in pd) || isValidString(pd.probationPeriod, 0, 80))
+        && (!('contractDuration' in pd) || isValidString(pd.contractDuration, 0, 80))
+        && (!('workplaceLocation' in pd) || isValidString(pd.workplaceLocation, 0, 140))
+        && (!('remoteConditions' in pd) || isValidString(pd.remoteConditions, 0, 300))
         && (!('experienceYearsMin' in pd) || (pd.experienceYearsMin is number && pd.experienceYearsMin >= 0 && pd.experienceYearsMin <= 40))
         && (!('experienceYearsMax' in pd) || (pd.experienceYearsMax is number && pd.experienceYearsMax >= 0 && pd.experienceYearsMax <= 40))
         && (!('salaryDisclosed' in pd) || pd.salaryDisclosed is bool)
         && (!('salaryCurrency' in pd) || isValidString(pd.salaryCurrency, 0, 10))
         && (!('salaryPeriod' in pd) || pd.salaryPeriod in ['monthly', 'annual', 'hourly', 'project'])
+        && (!('salaryMin' in pd) || (pd.salaryMin is number && pd.salaryMin >= 0 && pd.salaryMin <= 100000000))
+        && (!('salaryMax' in pd) || (pd.salaryMax is number && pd.salaryMax >= 0 && pd.salaryMax <= 100000000))
+        && (!('salaryNegotiable' in pd) || pd.salaryNegotiable is bool)
+        && (!('performanceBonus' in pd) || isValidString(pd.performanceBonus, 0, 160))
+        && (!('otherCompensation' in pd) || isValidString(pd.otherCompensation, 0, 240))
         && (!('benefits' in pd) || isBoundedStringList(pd.benefits, 15))
         && (!('companyOverview' in pd) || isValidString(pd.companyOverview, 0, 1200))
         && (!('aboutTheRole' in pd) || isValidString(pd.aboutTheRole, 0, 1200))
+        && (!('aboutTheTeam' in pd) || isValidString(pd.aboutTheTeam, 0, 800))
+        && (!('careerGrowth' in pd) || isValidString(pd.careerGrowth, 0, 800))
+        && (!('additionalInfo' in pd) || isValidString(pd.additionalInfo, 0, 800))
+        && (!('educationMode' in pd) || pd.educationMode in ['mandatory', 'preferred', 'equivalent', 'none', 'custom'])
         && (!('educationRequired' in pd) || isValidString(pd.educationRequired, 0, 240))
         && (!('educationPreferred' in pd) || isValidString(pd.educationPreferred, 0, 240))
+        && (!('educationNotes' in pd) || isValidString(pd.educationNotes, 0, 300))
         && (!('preferredQualifications' in pd) || isBoundedStringList(pd.preferredQualifications, 10))
         && (!('preferredSkills' in pd) || isBoundedStringList(pd.preferredSkills, 15))
         && (!('softSkills' in pd) || isBoundedStringList(pd.softSkills, 10))
+        && (!('technicalSkillGroups' in pd) || (pd.technicalSkillGroups is list && pd.technicalSkillGroups.size() <= 6))
         && (!('workingEnvironment' in pd) || isValidString(pd.workingEnvironment, 0, 600))
         && (!('applicationInstructions' in pd) || isValidString(pd.applicationInstructions, 0, 600))
+        && (!('linkedinPost' in pd) || isValidString(pd.linkedinPost, 0, 3000))
+        && (!('pageConfig' in pd) || pd.pageConfig is map)
+        && (!('applicationFields' in pd) || (pd.applicationFields is list && pd.applicationFields.size() <= 15))
+        && (!('publishingState' in pd) || pd.publishingState in ['active', 'paused', 'closed', 'archived'])
+        && (!('templateName' in pd) || isValidString(pd.templateName, 0, 80))
         && (!('reviewStatus' in pd) || pd.reviewStatus in ['draft', 'pending_approval', 'approved']);
+    }
+
+    function isValidJobPrivateMeta(data) {
+      return data.keys().hasAll(['companyId', 'updatedAt'])
+        && data.keys().hasOnly(['companyId', 'internalNotes', 'privateSalaryNote', 'privateReportingNote', 'updatedAt'])
+        && isValidId(data.companyId)
+        && (!('internalNotes' in data) || isValidString(data.internalNotes, 0, 2000))
+        && (!('privateSalaryNote' in data) || isValidString(data.privateSalaryNote, 0, 500))
+        && (!('privateReportingNote' in data) || isValidString(data.privateReportingNote, 0, 300))
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidJobTemplate(data) {
+      return data.keys().hasAll(['companyId', 'name', 'roleTitle', 'department', 'language', 'createdAt', 'updatedAt'])
+        && data.keys().hasOnly([
+          'companyId', 'name', 'category', 'roleTitle', 'department', 'location',
+          'employmentType', 'experienceLevel', 'summary', 'responsibilities',
+          'requiredSkills', 'qualifications', 'language', 'postingDetails',
+          'createdAt', 'updatedAt'
+        ])
+        && isValidId(data.companyId)
+        && isValidString(data.name, 1, 80)
+        && (!('category' in data) || isValidString(data.category, 0, 80))
+        && isValidString(data.roleTitle, 1, 140)
+        && isValidString(data.department, 0, 80)
+        && (!('location' in data) || isValidString(data.location, 0, 120))
+        && (!('employmentType' in data) || isValidString(data.employmentType, 0, 40))
+        && (!('experienceLevel' in data) || isValidString(data.experienceLevel, 0, 60))
+        && (!('summary' in data) || isValidString(data.summary, 0, 1500))
+        && (!('responsibilities' in data) || isBoundedStringList(data.responsibilities, 12))
+        && (!('requiredSkills' in data) || isBoundedStringList(data.requiredSkills, 15))
+        && (!('qualifications' in data) || isBoundedStringList(data.qualifications, 10))
+        && data.language in ['en', 'bn']
+        && (!('postingDetails' in data) || isValidPostingDetails(data.postingDetails))
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
     }
 
     function isValidJob(data) {
@@ -249,6 +315,7 @@ service cloud.firestore {
           'matchedSkills', 'missingSkills', 'aiReasoning',
           'interviewId', 'mockScore', 'integrityScore',
           'reviewerNote', 'manualOverride', 'screeningBucket', 'statusToken',
+          'candidateProfile', 'customResponses',
           'createdAt', 'updatedAt'
         ])
         && data.jobId == jobId
@@ -277,6 +344,8 @@ service cloud.firestore {
         && (!('manualOverride' in data) || data.manualOverride in ['none', 'promoted', 'rejected'])
         && (!('screeningBucket' in data) || data.screeningBucket in ['qualified_pass', 'near_match_review', 'irrelevant_off_field'])
         && (!('statusToken' in data) || data.statusToken == '' || (isValidId(data.statusToken) && data.statusToken.size() >= 24 && data.statusToken.size() <= 64))
+        && (!('candidateProfile' in data) || (data.candidateProfile is map && data.candidateProfile.size() <= 10))
+        && (!('customResponses' in data) || (data.customResponses is list && data.customResponses.size() <= 15))
         && data.createdAt is timestamp
         && data.updatedAt is timestamp;
     }
@@ -687,6 +756,9 @@ service cloud.firestore {
           && incoming().updatedAt == request.time
           && exists(/databases/$(database)/documents/jobs/$(jobId))
           && get(/databases/$(database)/documents/jobs/$(jobId)).data.status == 'published'
+          && (!('postingDetails' in get(/databases/$(database)/documents/jobs/$(jobId)).data)
+              || !('publishingState' in get(/databases/$(database)/documents/jobs/$(jobId)).data.postingDetails)
+              || get(/databases/$(database)/documents/jobs/$(jobId)).data.postingDetails.publishingState == 'active')
           && incoming().companyId == get(/databases/$(database)/documents/jobs/$(jobId)).data.companyId;
         allow update: if isValidId(jobId)
           && isValidId(appId)
@@ -721,6 +793,57 @@ service cloud.firestore {
               && get(/databases/$(database)/documents/jobs/$(jobId)).data.companyId == request.auth.uid)
           );
       }
+
+      // 3b. Strictly private recruiter-only metadata (NEVER publicly readable)
+      match /private_meta/{docId} {
+        allow get, list: if isValidId(jobId) && isValidId(docId) && isSignedIn() && (
+          isStaff() ||
+          (exists(/databases/$(database)/documents/jobs/$(jobId))
+            && get(/databases/$(database)/documents/jobs/$(jobId)).data.companyId == request.auth.uid)
+        );
+        allow create: if isValidId(jobId) && isValidId(docId)
+          && isVerifiedUser()
+          && isValidJobPrivateMeta(incoming())
+          && incoming().updatedAt == request.time
+          && exists(/databases/$(database)/documents/jobs/$(jobId))
+          && (isAdmin() || (
+            get(/databases/$(database)/documents/jobs/$(jobId)).data.companyId == request.auth.uid
+            && incoming().companyId == request.auth.uid
+            && isActiveCompany()
+          ));
+        allow update: if isValidId(jobId) && isValidId(docId)
+          && isVerifiedUser()
+          && isValidJobPrivateMeta(incoming())
+          && incoming().companyId == existing().companyId
+          && incoming().updatedAt == request.time
+          && (isAdmin() || (existing().companyId == request.auth.uid && isActiveCompany()));
+        allow delete: if isValidId(jobId) && isValidId(docId)
+          && isVerifiedUser()
+          && (isAdmin() || existing().companyId == request.auth.uid);
+      }
+    }
+
+    // 3c. Reusable Company Job Templates (Owner & Admin Only)
+    match /job_templates/{templateId} {
+      allow get: if isValidId(templateId) && isSignedIn() && (existing().companyId == request.auth.uid || isAdmin());
+      allow list: if isSignedIn() && (existing().companyId == request.auth.uid || isAdmin());
+      allow create: if isValidId(templateId)
+        && isVerifiedUser()
+        && isValidJobTemplate(incoming())
+        && incoming().companyId == request.auth.uid
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time
+        && isActiveCompany();
+      allow update: if isValidId(templateId)
+        && isVerifiedUser()
+        && isValidJobTemplate(incoming())
+        && incoming().companyId == existing().companyId
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && (isAdmin() || (existing().companyId == request.auth.uid && isActiveCompany()));
+      allow delete: if isValidId(templateId)
+        && isVerifiedUser()
+        && (isAdmin() || existing().companyId == request.auth.uid);
     }
 
     // 4. Token-Gated AI Mock Interview Sessions (No Candidate PII, Atomic Job Stage Gate)

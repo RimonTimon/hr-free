@@ -21,14 +21,27 @@ _VALID_SECTIONS = {
     "companyOverview",
     "summary",
     "aboutTheRole",
+    "aboutTheTeam",
     "responsibilities",
     "requiredQualifications",
     "preferredQualifications",
     "skills",
     "compensationBenefits",
+    "benefitsPresentation",
     "workingEnvironment",
+    "careerGrowth",
+    "additionalInfo",
     "applicationInstructions",
     "facebookPost",
+    "linkedinPost",
+}
+
+_EDUCATION_MODE_LABELS = {
+    "mandatory": "Mandatory degree required",
+    "preferred": "Degree preferred (not mandatory)",
+    "equivalent": "Equivalent practical experience accepted",
+    "none": "No specific degree required",
+    "custom": "Custom education requirement",
 }
 
 _WORK_ARRANGEMENT_LABELS = {
@@ -98,10 +111,22 @@ def _build_fact_salary(payload: dict[str, Any]) -> tuple[bool, str]:
     raw_range = str(payload.get("salaryRange", "")).strip()[:80]
     currency = str(payload.get("salaryCurrency", "")).strip()[:10]
     period = str(payload.get("salaryPeriod", "")).strip().lower()
+    sal_min = payload.get("salaryMin")
+    sal_max = payload.get("salaryMax")
+    negotiable = bool(payload.get("salaryNegotiable", False))
+
+    if not disclosed:
+        return False, "Not disclosed"
+
+    if not raw_range and (isinstance(sal_min, (int, float)) or isinstance(sal_max, (int, float))):
+        if isinstance(sal_min, (int, float)) and isinstance(sal_max, (int, float)) and sal_max >= sal_min:
+            raw_range = f"{int(sal_min):,} - {int(sal_max):,}"
+        elif isinstance(sal_min, (int, float)):
+            raw_range = f"From {int(sal_min):,}"
+        elif isinstance(sal_max, (int, float)):
+            raw_range = f"Up to {int(sal_max):,}"
 
     if not raw_range or raw_range.lower() in {"not disclosed", "undisclosed", "n/a", "none"}:
-        return False, "Not disclosed"
-    if not disclosed and raw_range.lower() in {"competitive / negotiable", "competitive", "negotiable"}:
         return False, "Not disclosed"
 
     label = raw_range
@@ -110,6 +135,8 @@ def _build_fact_salary(payload: dict[str, Any]) -> tuple[bool, str]:
     if period and period in {"monthly", "annual", "hourly", "project"} and period not in label.lower():
         suffix = {"monthly": "/ month", "annual": "/ year", "hourly": "/ hour", "project": "/ project"}[period]
         label = f"{label} {suffix}"
+    if negotiable and "negotiable" not in label.lower():
+        label = f"{label} (Negotiable)"
     return True, label[:80]
 
 
@@ -186,6 +213,23 @@ def build_job_prompt(payload: dict[str, Any]) -> dict[str, Any]:
     reporting_to = str(payload.get("reportingTo", "")).strip()[:100] or "Not specified"
     work_schedule = str(payload.get("workSchedule", "")).strip()[:140] or "Not specified"
 
+    job_category = str(payload.get("jobCategory", "")).strip()[:80]
+    posting_date = str(payload.get("postingDate", "")).strip()[:20]
+    working_days = str(payload.get("workingDays", "")).strip()[:100]
+    working_hours = str(payload.get("workingHours", "")).strip()[:100]
+    shift_info = str(payload.get("shiftInfo", "")).strip()[:100]
+    probation = str(payload.get("probationPeriod", "")).strip()[:80]
+    contract_duration = str(payload.get("contractDuration", "")).strip()[:80]
+    workplace_loc = str(payload.get("workplaceLocation", "")).strip()[:140]
+    remote_cond = str(payload.get("remoteConditions", "")).strip()[:300]
+    perf_bonus = str(payload.get("performanceBonus", "")).strip()[:160]
+    other_comp = str(payload.get("otherCompensation", "")).strip()[:240]
+    edu_mode = str(payload.get("educationMode", "")).strip().lower()
+    edu_notes = str(payload.get("educationNotes", "")).strip()[:300]
+    about_team_in = str(payload.get("aboutTheTeam", "")).strip()[:800]
+    career_growth_in = str(payload.get("careerGrowth", "")).strip()[:800]
+    additional_info_in = str(payload.get("additionalInfo", "")).strip()[:800]
+
     salary_disclosed, salary_display = _build_fact_salary(payload)
     benefits = _normalize_str_list(payload.get("benefits", []), limit=15, max_len=80)
     edu_required = str(payload.get("educationRequired", "")).strip()[:240]
@@ -203,7 +247,7 @@ def build_job_prompt(payload: dict[str, Any]) -> dict[str, Any]:
     existing_draft = payload.get("existingDraft") if isinstance(payload.get("existingDraft"), dict) else None
 
     lang_instruction = (
-        "Write all prose (companyOverview, summary, aboutTheRole, responsibilities, qualifications, preferredQualifications, workingEnvironment, applicationInstructions, and facebookPost) "
+        "Write all prose (companyOverview, summary, aboutTheRole, aboutTheTeam, responsibilities, qualifications, preferredQualifications, workingEnvironment, careerGrowth, additionalInfo, applicationInstructions, facebookPost, and linkedinPost) "
         "in clear, natural, professional Bengali (বাংলা), keeping standard industry/technical skill names in English."
         if language == "bn"
         else "Write all prose in crisp, natural, authentic professional English tailored to the exact industry and department."
@@ -214,7 +258,7 @@ def build_job_prompt(payload: dict[str, Any]) -> dict[str, Any]:
         "executive": "Use a polished, authoritative corporate/enterprise voice focused on leadership, governance, and measurable business outcomes.",
     }.get(
         tone,
-        "Use a clear, respectful, practical recruitment voice—concrete, balanced, and free of buzzwords (no 'rockstar', 'ninja', 'guru', 'young & energetic', or generic filler).",
+        "Use a clear, respectful, practical recruitment voice—concrete, balanced, and free of buzzwords (no 'rockstar', 'ninja', 'guru', 'young & energetic', or repetitive bullet starters).",
     )
 
     seniority_note = _SENIORITY_GUIDANCE.get(
@@ -223,15 +267,18 @@ def build_job_prompt(payload: dict[str, Any]) -> dict[str, Any]:
     )
 
     accuracy_guardrails = (
-        "STRICT FACTUAL ACCURACY RULES (MANDATORY):\n"
-        "- NEVER invent company history, founding year, funding, client counts, office perks, awards, or mission claims not provided by the recruiter.\n"
+        "STRICT FACTUAL ACCURACY & STYLE RULES (MANDATORY):\n"
+        "- NEVER invent company history, founding year, funding, client counts, office perks, awards, team size, or career-growth promises not provided by the recruiter.\n"
         "- NEVER invent salary figures, bonuses, equity, or insurance benefits. If salary is NOT disclosed, keep compensation unspecified ('Not disclosed') and do NOT invent a number or promise.\n"
-        "- NEVER invent application deadlines, shift hours, reporting managers, or mandatory degrees that the recruiter did not provide.\n"
-        "- If a detail (e.g., companyOverview facts, benefits, workSchedule, educationRequired) was not supplied, leave that field brief and strictly factual or empty string/empty array.\n"
+        "- NEVER invent application deadlines, shift hours, probation periods, contract durations, reporting managers, or mandatory degrees not supplied by the recruiter.\n"
+        "- If optional fields (companyOverview, aboutTheTeam, careerGrowth, additionalInfo, workingEnvironment, benefits) lack supplied facts, leave them empty string '' or empty array [] rather than writing generic fluff.\n"
         "- Keep Required Qualifications & Required Skills STRICTLY separate from Preferred Qualifications & Preferred Skills — never move a preferred item into required fields.\n"
-        "- Never include discriminatory criteria (age limits, gender, marital status, religion, nationality, or appearance)."
+        "- DO NOT start multiple responsibility bullets with the same verb or phrase (never repeat 'Own and deliver', 'Responsible for', or 'Manage and'). Vary natural, role-specific action verbs.\n"
+        "- Never include discriminatory criteria (age limits, gender, marital status, religion, nationality, or appearance).\n"
+        "- Social posts: linkedinPost must be structured and crisp for LinkedIn (no hype/emoji spam); facebookPost must be readable and concise for Facebook (minimal/zero emojis, max 5 hashtags). Include '{{APPLY_LINK}}' in both."
     )
 
+    edu_mode_label = _EDUCATION_MODE_LABELS.get(edu_mode, "Not specified")
     skills_str = (
         ", ".join(key_skills)
         if key_skills
@@ -251,7 +298,7 @@ def build_job_prompt(payload: dict[str, Any]) -> dict[str, Any]:
         refine_block = (
             f"\n\nREFINEMENT MODE:\n{section_hint}\n"
             f"Recruiter Instruction: {refine_instruction or f'Improve clarity, specificity, and professional quality for {target_section}.'}\n"
-            f"Current Draft JSON: {json.dumps(existing_draft, ensure_ascii=False)[:9000]}\n"
+            f"Current Draft JSON: {json.dumps(existing_draft, ensure_ascii=False)[:9500]}\n"
         )
     elif refine_instruction:
         refine_block = f"\nAdditional Copy Instruction: {refine_instruction}\n"
@@ -266,41 +313,54 @@ def build_job_prompt(payload: dict[str, Any]) -> dict[str, Any]:
         "VERIFIED RECRUITER FACTS:\n"
         f"- Company Name: {company_name}\n"
         f"- Verified Company Profile Facts: {company_facts or 'None provided'}\n"
-        f"- Existing Company Overview (if provided): {company_overview or 'None provided'}\n"
+        f"- Existing Company Overview: {company_overview or 'None provided'}\n"
         f"- Role Title: {role_title}\n"
-        f"- Department / Function: {department}\n"
+        f"- Department / Category: {department}{(' / ' + job_category) if job_category else ''}\n"
         f"- Seniority Level: {seniority_label or 'Unspecified'}\n"
         f"- Employment Type: {employment_type}\n"
         f"- Work Arrangement: {work_arrangement or 'Unspecified'}\n"
-        f"- Location: {location}\n"
+        f"- Location / Workplace: {location}{(' — ' + workplace_loc) if workplace_loc else ''}\n"
+        f"- Remote Conditions: {remote_cond or 'Not specified'}\n"
+        f"- Working Schedule: {work_schedule}\n"
+        f"- Working Days / Hours / Shift: {' | '.join(x for x in [working_days, working_hours, shift_info] if x) or 'Not specified'}\n"
+        f"- Probation / Contract: {' | '.join(x for x in [probation, contract_duration] if x) or 'Not specified'}\n"
         f"- Number of Vacancies: {vacancies_str}\n"
+        f"- Posting Date / Deadline: {posting_date or 'Not specified'} / {deadline}\n"
         f"- Experience Requirement: {experience_display}\n"
+        f"- Education Mode: {edu_mode_label}\n"
         f"- Mandatory Education: {edu_required or 'Not specified (do not invent a degree requirement)'}\n"
         f"- Preferred Education: {edu_preferred or 'Not specified'}\n"
+        f"- Education Notes: {edu_notes or 'None'}\n"
         f"- Salary Disclosed: {'Yes — ' + salary_display if salary_disclosed else 'No (Not disclosed — do NOT mention any salary figure or claim Competitive)'}\n"
+        f"- Performance Bonus / Other Compensation: {' | '.join(x for x in [perf_bonus, other_comp] if x) or 'Not specified'}\n"
         f"- Provided Benefits & Allowances: {benefits_str}\n"
-        f"- Working Schedule: {work_schedule}\n"
         f"- Reports To: {reporting_to}\n"
-        f"- Application Deadline: {deadline}\n"
+        f"- About the Team (if provided): {about_team_in or 'None provided'}\n"
+        f"- Career Growth Context (if provided): {career_growth_in or 'None provided'}\n"
+        f"- Additional Info (if provided): {additional_info_in or 'None provided'}\n"
         f"- Required Core/Technical Skills (MUST-HAVE): {skills_str}\n"
         f"- Preferred / Bonus Skills (NICE-TO-HAVE): {pref_skills_str}\n"
         f"- Soft Skills: {soft_skills_str}\n"
         f"- Hiring Manager Context / Goals: {notes or 'Not provided'}\n"
         f"{refine_block}\n\n"
         "Return strict JSON containing all of these fields:\n"
-        "1. companyOverview: 1-3 factual sentences about the company using ONLY verified facts/existing overview above (empty string if insufficient facts).\n"
-        "2. summary: 2-3 crisp sentences summarizing the role purpose, team context, and core impact (mobile-scannable).\n"
-        "3. aboutTheRole: 1 concise paragraph describing day-to-day scope, collaboration, and what success looks like in the first 3-6 months.\n"
-        "4. responsibilities: 5 to 8 specific, action-oriented responsibilities communicating real contributions (no vague filler like 'other duties as assigned').\n"
-        "5. qualifications: 3 to 5 MUST-HAVE required qualifications matching the stated experience and mandatory education ONLY.\n"
-        "6. preferredQualifications: 0 to 4 NICE-TO-HAVE bonus qualifications that help candidates stand out without disqualifying strong applicants.\n"
-        "7. requiredSkills: 5 to 10 concise MUST-HAVE skill names (used strictly for CV screening — never put bonus skills here).\n"
-        "8. preferredSkills: 0 to 8 concise NICE-TO-HAVE bonus skill names (distinct from requiredSkills).\n"
-        "9. softSkills: 3 to 6 concise interpersonal/behavioral strengths relevant to the role.\n"
-        "10. workingEnvironment: Short factual note on work arrangement, schedule, and team setup (strictly using provided facts; empty string if none).\n"
-        "11. applicationInstructions: Clear 1-2 sentence instruction explaining how to apply via the HireMe CV drop link and mentioning the deadline ONLY if provided.\n"
-        "12. semanticAliases: 8 to 16 strings formatted as 'canonical term => synonym1 | synonym2 | synonym3' for CV screening intent matching (include Bengali equivalents if language is bn).\n"
-        "13. facebookPost: Clean, scannable social hiring post (hook, role/location/arrangement/experience facts, salary ONLY if disclosed, deadline ONLY if provided, exact placeholder '{{APPLY_LINK}}', and 4-5 relevant hashtags)."
+        "1. companyOverview: 1-3 factual sentences about the company using ONLY verified facts (empty string '' if insufficient facts).\n"
+        "2. summary: 2-3 crisp sentences summarizing the role purpose, team context, and core impact.\n"
+        "3. aboutTheRole: 1 concise paragraph describing day-to-day scope, collaboration, and practical expectations.\n"
+        "4. aboutTheTeam: Brief factual paragraph about the team ONLY if supplied by recruiter (else '').\n"
+        "5. responsibilities: 5 to 8 specific, concrete responsibilities. Start EVERY bullet with a DIFFERENT natural action verb appropriate to the seniority.\n"
+        "6. qualifications: 3 to 5 MUST-HAVE required qualifications matching the stated experience and education mode ONLY.\n"
+        "7. preferredQualifications: 0 to 4 NICE-TO-HAVE bonus qualifications that never disqualify strong applicants.\n"
+        "8. requiredSkills: 5 to 10 concise MUST-HAVE skill names (CV screening gate — never put bonus skills here).\n"
+        "9. preferredSkills: 0 to 8 concise NICE-TO-HAVE bonus skill names (distinct from requiredSkills).\n"
+        "10. softSkills: 3 to 6 concise interpersonal/behavioral strengths relevant to the role.\n"
+        "11. workingEnvironment: Short factual note on work arrangement, schedule, shift, probation, and remote setup using ONLY supplied facts (else '').\n"
+        "12. careerGrowth: Concise factual note on growth/learning opportunities ONLY if context was supplied (else '').\n"
+        "13. additionalInfo: Any extra verified policy/logistics note provided (else '').\n"
+        "14. applicationInstructions: Clear 1-2 sentence instruction explaining how to apply via the HireMe CV drop link and mentioning deadline ONLY if provided.\n"
+        "15. semanticAliases: 8 to 16 strings formatted as 'canonical term => synonym1 | synonym2 | synonym3'.\n"
+        "16. facebookPost: Clean, scannable Facebook hiring post (no excessive emojis, salary ONLY if disclosed, deadline ONLY if provided, exact '{{APPLY_LINK}}', max 5 hashtags).\n"
+        "17. linkedinPost: Polished, professional LinkedIn hiring post (structured bullets, business-like tone, no hype/emoji spam, exact '{{APPLY_LINK}}', 3-5 industry hashtags)."
     )
 
     return {
@@ -311,17 +371,17 @@ def build_job_prompt(payload: dict[str, Any]) -> dict[str, Any]:
     }
 
 
-def _seniority_responsibility_prefix(seniority_key: str) -> str:
+def _varied_seniority_verbs(seniority_key: str) -> list[str]:
     return {
-        "intern": "Assist with and learn to",
-        "entry": "Support and execute",
-        "junior": "Deliver and contribute to",
-        "mid": "Own and deliver",
-        "senior": "Lead and elevate",
-        "lead": "Architect, guide, and scale",
-        "manager": "Manage, oversee, and drive",
-        "director": "Define strategy and direct",
-    }.get(seniority_key, "Own and deliver")
+        "intern": ["Assist with", "Support", "Prepare", "Learn to maintain", "Document"],
+        "entry": ["Support", "Prepare", "Execute", "Track", "Coordinate"],
+        "junior": ["Deliver", "Build", "Maintain", "Collaborate on", "Document"],
+        "mid": ["Manage", "Execute", "Optimize", "Coordinate", "Improve"],
+        "senior": ["Lead", "Architect", "Drive", "Mentor peers on", "Standardize"],
+        "lead": ["Architect", "Guide", "Unblock", "Establish standards for", "Scale"],
+        "manager": ["Oversee", "Plan", "Coach teams on", "Align", "Report on"],
+        "director": ["Direct", "Define strategy for", "Scale", "Govern", "Align leadership on"],
+    }.get(seniority_key, ["Manage", "Deliver", "Coordinate", "Improve", "Track"])
 
 
 def build_fallback_job_post(payload: dict[str, Any]) -> dict[str, Any]:
@@ -442,10 +502,20 @@ def build_fallback_job_post(payload: dict[str, Any]) -> dict[str, Any]:
     chosen = domain_defaults.get(domain, domain_defaults["tech"])
     effective_skills = skills if skills else chosen["skills"]
     effective_soft = soft_skills if soft_skills else chosen["soft"]
-    prefix = _seniority_responsibility_prefix(seniority_key)
-    resps = [f"{prefix} {line[0].lower() + line[1:]}" if line and not line.startswith(prefix) else line for line in chosen["resps"]]
+    verbs = _varied_seniority_verbs(seniority_key)
+    resps: list[str] = []
+    for idx, line in enumerate(chosen["resps"]):
+        verb = verbs[idx % len(verbs)]
+        # Strip leading verb phrase overlap gracefully so bullets read naturally and never repeat starters
+        lowered_body = line[0].lower() + line[1:] if line else ""
+        for existing_verb in ("maintain ", "translate ", "track ", "share ", "develop ", "monitor ", "coordinate ", "report ", "support ", "partner ", "compliance ", "collaborative ", "automated ", "continuous ", "proactive ", "design ", "usability ", "root-cause ", "accurate ", "consistent ", "process ", "milestone ", "operational "):
+            if lowered_body.startswith(existing_verb) and existing_verb.strip() in {"maintain", "track", "develop", "monitor", "coordinate", "report", "support", "share", "translate", "partner"}:
+                resps.append(line)
+                break
+        else:
+            resps.append(f"{verb} {lowered_body}")
     if notes:
-        resps[0] = f"{resps[0]} Context: {notes[:160]}"
+        resps[0] = f"{resps[0]} Focus: {notes[:140]}"
 
     # Company overview: strictly factual, never invent mission/history
     if company_overview_in:
@@ -466,6 +536,11 @@ def build_fallback_job_post(payload: dict[str, Any]) -> dict[str, Any]:
         )
 
     loc_clause = f"{location} ({work_arrangement})" if work_arrangement else location
+    working_days = str(payload.get("workingDays", "")).strip()[:100]
+    working_hours = str(payload.get("workingHours", "")).strip()[:100]
+    shift_info = str(payload.get("shiftInfo", "")).strip()[:100]
+    probation = str(payload.get("probationPeriod", "")).strip()[:80]
+    remote_cond = str(payload.get("remoteConditions", "")).strip()[:300]
     work_env_parts: list[str] = []
     if work_arrangement:
         work_env_parts.append(f"Work arrangement: {work_arrangement} ({location}).")
@@ -473,6 +548,14 @@ def build_fallback_job_post(payload: dict[str, Any]) -> dict[str, Any]:
         work_env_parts.append(f"Location: {location}.")
     if work_schedule:
         work_env_parts.append(f"Schedule: {work_schedule}.")
+    elif working_days or working_hours:
+        work_env_parts.append(f"Schedule: {' · '.join(x for x in [working_days, working_hours] if x)}.")
+    if shift_info:
+        work_env_parts.append(f"Shift: {shift_info}.")
+    if probation:
+        work_env_parts.append(f"Probation: {probation}.")
+    if remote_cond:
+        work_env_parts.append(remote_cond)
     if reporting_to:
         work_env_parts.append(f"Reports to: {reporting_to}.")
     working_env = " ".join(work_env_parts)[:600]
@@ -575,10 +658,62 @@ def build_fallback_job_post(payload: dict[str, Any]) -> dict[str, Any]:
         ])
         fb_post = "\n".join(fb_lines)
 
+    if language == "bn":
+        li_lines = [
+            f"{company_name}-এ নতুন সুযোগ: {role_title}",
+            "",
+            summary,
+            "",
+            f"বিভাগ: {department}",
+            f"অবস্থান: {loc_clause} ({employment_type})",
+            f"অভিজ্ঞতা: {experience_display}",
+        ]
+        if salary_disclosed:
+            li_lines.append(f"বেতন: {salary_display}")
+        if deadline:
+            li_lines.append(f"আবেদনের শেষ তারিখ: {deadline}")
+        li_lines.extend([
+            "",
+            f"প্রয়োজনীয় দক্ষতা: {', '.join(effective_skills[:6])}",
+            "",
+            "আবেদন লিংক: {{APPLY_LINK}}",
+            "",
+            f"#Hiring #{tag_role} #{tag_dept} #Careers",
+        ])
+        li_post = "\n".join(li_lines)
+    else:
+        li_lines = [
+            f"Hiring: {role_title} at {company_name}",
+            "",
+            summary,
+            "",
+            f"- Department: {department}",
+            f"- Location: {loc_clause} · {employment_type}",
+            f"- Experience: {experience_display}",
+        ]
+        if salary_disclosed:
+            li_lines.append(f"- Compensation: {salary_display}")
+        if deadline:
+            li_lines.append(f"- Application Deadline: {deadline}")
+        li_lines.extend([
+            f"- Core Skills: {', '.join(effective_skills[:6])}",
+            "",
+            "Submit your resume directly (no account needed):",
+            "{{APPLY_LINK}}",
+            "",
+            f"#Hiring #{tag_role} #{tag_dept} #Careers",
+        ])
+        li_post = "\n".join(li_lines)
+
+    about_team = str(payload.get("aboutTheTeam", "")).strip()[:800]
+    career_growth = str(payload.get("careerGrowth", "")).strip()[:800]
+    additional_info = str(payload.get("additionalInfo", "")).strip()[:800]
+
     return {
         "companyOverview": company_overview,
         "summary": summary,
         "aboutTheRole": about_the_role,
+        "aboutTheTeam": about_team,
         "responsibilities": resps,
         "qualifications": req_quals,
         "preferredQualifications": pref_quals,
@@ -586,8 +721,11 @@ def build_fallback_job_post(payload: dict[str, Any]) -> dict[str, Any]:
         "preferredSkills": pref_skills[:8],
         "softSkills": effective_soft[:6],
         "workingEnvironment": working_env,
+        "careerGrowth": career_growth,
+        "additionalInfo": additional_info,
         "applicationInstructions": app_instructions,
         "facebookPost": fb_post,
+        "linkedinPost": li_post,
     }
 
 
@@ -662,29 +800,41 @@ def finalize_job_post(payload: dict[str, Any]) -> dict[str, Any]:
     company_overview = pick_str("companyOverview", 1200, target_section == "companyOverview")
     summary = pick_str("summary", 1500, target_section == "summary")
     about_the_role = pick_str("aboutTheRole", 1200, target_section == "aboutTheRole")
+    about_the_team = pick_str("aboutTheTeam", 800, target_section == "aboutTheTeam")
     responsibilities = pick_list("responsibilities", 12, 240, target_section == "responsibilities")
     qualifications = pick_list("qualifications", 10, 240, target_section == "requiredQualifications")
     preferred_qualifications = pick_list("preferredQualifications", 10, 240, target_section == "preferredQualifications")
     required_skills = pick_list("requiredSkills", 15, 48, target_section == "skills")
     preferred_skills = pick_list("preferredSkills", 15, 48, target_section == "skills")
     soft_skills = pick_list("softSkills", 10, 48, target_section == "skills")
-    working_env = pick_str("workingEnvironment", 600, target_section in {"workingEnvironment", "compensationBenefits"})
+    working_env = pick_str("workingEnvironment", 600, target_section in {"workingEnvironment", "compensationBenefits", "benefitsPresentation"})
+    career_growth = pick_str("careerGrowth", 800, target_section == "careerGrowth")
+    additional_info = pick_str("additionalInfo", 800, target_section == "additionalInfo")
     app_instructions = pick_str("applicationInstructions", 600, target_section == "applicationInstructions")
 
     # Guarantee preferred skills never duplicate required skills (protects CV screening gate)
     req_lower = {s.lower() for s in required_skills}
     preferred_skills = [s for s in preferred_skills if s.lower() not in req_lower]
 
-    raw_fb = (
-        str(generated.get("facebookPost", "") or "").strip()
+    def inject_apply_link(text: str) -> str:
+        clean = text.strip()
+        if apply_url:
+            if "{{APPLY_LINK}}" in clean:
+                clean = clean.replace("{{APPLY_LINK}}", apply_url)
+            elif clean and apply_url not in clean:
+                clean = f"{clean}\n\nApply now: {apply_url}"
+        return clean[:3000]
+
+    raw_fb = inject_apply_link(
+        str(generated.get("facebookPost", "") or "")
         if (target_section in {"all", "facebookPost"} or not existing)
-        else str(existing.get("facebookPost", "") or "").strip()
+        else str(existing.get("facebookPost", "") or "")
     )
-    if apply_url:
-        if "{{APPLY_LINK}}" in raw_fb:
-            raw_fb = raw_fb.replace("{{APPLY_LINK}}", apply_url)
-        elif raw_fb and apply_url not in raw_fb:
-            raw_fb = f"{raw_fb}\n\nApply now: {apply_url}"
+    raw_li = inject_apply_link(
+        str(generated.get("linkedinPost", "") or "")
+        if (target_section in {"all", "linkedinPost"} or not existing)
+        else str(existing.get("linkedinPost", "") or "")
+    )
 
     clean_aliases = _clean_lines(generated.get("semanticAliases", []), 25, 180)
     if not clean_aliases and existing:
@@ -702,6 +852,7 @@ def finalize_job_post(payload: dict[str, Any]) -> dict[str, Any]:
         "companyOverview": company_overview,
         "summary": summary,
         "aboutTheRole": about_the_role,
+        "aboutTheTeam": about_the_team,
         "responsibilities": responsibilities,
         "qualifications": qualifications,
         "preferredQualifications": preferred_qualifications,
@@ -709,9 +860,12 @@ def finalize_job_post(payload: dict[str, Any]) -> dict[str, Any]:
         "preferredSkills": preferred_skills,
         "softSkills": soft_skills,
         "workingEnvironment": working_env,
+        "careerGrowth": career_growth,
+        "additionalInfo": additional_info,
         "applicationInstructions": app_instructions,
         "semanticAliases": clean_aliases,
-        "facebookPost": raw_fb[:3000],
+        "facebookPost": raw_fb,
+        "linkedinPost": raw_li,
     }
 
 
@@ -787,13 +941,19 @@ def review_job_post(payload: dict[str, Any]) -> dict[str, Any]:
     strengths: list[str] = []
     score = 100
 
-    def add_issue(severity: str, category: str, title_msg: str, detail: str, suggestion: str, field: str) -> None:
+    def add_issue(severity: str, category: str, title_msg: str, detail: str, suggestion: str, field: str, issue_status: str = "") -> None:
         nonlocal score
         penalty = {"error": 14, "warning": 6, "tip": 2}.get(severity, 4)
         score = max(0, score - penalty)
+        resolved_status = issue_status or (
+            "Missing Information"
+            if category == "completeness"
+            else ("Potential Issue" if severity == "error" else "Needs Review")
+        )
         issues.append({
             "id": f"{category}_{len(issues) + 1}",
             "severity": severity,
+            "status": resolved_status,
             "category": category,
             "title": title_msg,
             "detail": detail,
@@ -848,6 +1008,17 @@ def review_job_post(payload: dict[str, Any]) -> dict[str, Any]:
         add_issue("warning", "clarity", "Vague responsibility wording detected", f"Generic phrasing found in: \"{vague_hits[0][:90]}\".", "Replace generic filler with concrete deliverables, systems, or team outcomes.", "responsibilities")
     if len(short_hits) >= 2:
         add_issue("warning", "clarity", "Responsibilities lack detail", f"{len(short_hits)} bullets are under 28 characters.", "Expand each bullet to explain what the person owns and the expected outcome.", "responsibilities")
+
+    opener_counts: dict[str, int] = {}
+    for r in raw_resps:
+        words = re.findall(r"[a-zA-Z]+", str(r).lower())
+        if len(words) >= 2:
+            opener = f"{words[0]} {words[1]}"
+            opener_counts[opener] = opener_counts.get(opener, 0) + 1
+    repeated_openers = [(op, cnt) for op, cnt in opener_counts.items() if cnt >= 3]
+    if repeated_openers:
+        op, cnt = repeated_openers[0]
+        add_issue("warning", "clarity", "Repetitive responsibility starters", f"{cnt} bullets start with \"{op}...\".", "Vary action verbs across bullets so responsibilities read naturally.", "responsibilities", "Needs Review")
 
     # 3. Seniority vs experience conflict
     if min_exp is not None and max_exp is not None and min_exp > max_exp:
@@ -926,26 +1097,37 @@ def review_job_post(payload: dict[str, Any]) -> dict[str, Any]:
             add_issue(sev, "inclusivity", label, f"Found \"{m.group(0)}\" in draft text.", fix_hint, "summary")
 
     # 10. Social copy check
+    li_post = str(payload.get("linkedinPost", "")).strip()
     if not fb_post:
-        add_issue("tip", "distribution", "Social hiring post is empty", "Ready-to-share copy makes LinkedIn and Facebook posting faster.", "Click 'Improve Social Post' to generate a scannable post.", "facebookPost")
+        add_issue("tip", "distribution", "Facebook post copy is empty", "Ready-to-share copy speeds up hiring promotion.", "Generate or write concise Facebook copy with your apply link.", "facebookPost", "Missing Information")
+    if not li_post:
+        add_issue("tip", "distribution", "LinkedIn post copy is empty", "Separate LinkedIn copy keeps outreach professional.", "Generate or write a structured LinkedIn post.", "linkedinPost", "Missing Information")
 
     if preferred_quals or preferred_skills:
         strengths.append("Required and preferred criteria are clearly separated for fairer screening.")
 
     error_count = sum(1 for i in issues if i["severity"] == "error")
     warn_count = sum(1 for i in issues if i["severity"] == "warning")
+    missing_count = sum(1 for i in issues if i.get("status") == "Missing Information" and i["severity"] in {"error", "warning"})
     ready = error_count == 0 and score >= 70
 
     if error_count > 0:
+        overall_status = "Potential Issue"
         review_summary = f"Found {error_count} critical issue(s) and {warn_count} suggestion(s) worth reviewing before publishing."
+    elif missing_count > 0:
+        overall_status = "Missing Information"
+        review_summary = f"Missing {missing_count} helpful detail(s) and {warn_count} optional suggestion(s) to strengthen clarity."
     elif warn_count > 0:
+        overall_status = "Needs Review"
         review_summary = f"Solid draft with {warn_count} optional improvement(s) to boost clarity and applicant quality."
     else:
+        overall_status = "Complete"
         review_summary = "Ready to publish — structured, consistent, and free of common hiring issues."
 
     return {
         "agent": "job_post_agent",
         "score": int(score),
+        "status": overall_status,
         "readyToPublish": ready,
         "summary": review_summary,
         "strengths": strengths[:5],

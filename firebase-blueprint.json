@@ -79,29 +79,54 @@
         "status": { "type": "string", "enum": ["draft", "published", "screening", "mock_interview", "final_interview", "completed", "purged"] },
         "postingDetails": {
           "type": "object",
-          "description": "Optional structured job posting metadata (work arrangement, seniority, compensation disclosure, benefits, required vs preferred education/qualifications/skills, company overview, working environment, application instructions, and review status). Preferred skills/qualifications are never treated as mandatory during AI CV screening.",
+          "description": "Optional structured job posting metadata (working conditions, compensation details, education flexibility, career growth, LinkedIn copy, page customization, application form builder fields, publishing state, and review status). Preferred skills/qualifications are never treated as mandatory during AI CV screening.",
           "properties": {
             "workArrangement": { "type": "string", "enum": ["on_site", "hybrid", "remote"] },
             "seniorityLevel": { "type": "string", "enum": ["intern", "entry", "junior", "mid", "senior", "lead", "manager", "director"] },
+            "jobCategory": { "type": "string", "maxLength": 80 },
+            "postingDate": { "type": "string", "maxLength": 20 },
             "vacancies": { "type": "number" },
             "applicationDeadline": { "type": "string", "maxLength": 20 },
             "reportingTo": { "type": "string", "maxLength": 100 },
             "workSchedule": { "type": "string", "maxLength": 140 },
+            "workingDays": { "type": "string", "maxLength": 100 },
+            "workingHours": { "type": "string", "maxLength": 100 },
+            "shiftInfo": { "type": "string", "maxLength": 100 },
+            "probationPeriod": { "type": "string", "maxLength": 80 },
+            "contractDuration": { "type": "string", "maxLength": 80 },
+            "workplaceLocation": { "type": "string", "maxLength": 140 },
+            "remoteConditions": { "type": "string", "maxLength": 300 },
             "experienceYearsMin": { "type": "number" },
             "experienceYearsMax": { "type": "number" },
             "salaryDisclosed": { "type": "boolean" },
             "salaryCurrency": { "type": "string", "maxLength": 10 },
             "salaryPeriod": { "type": "string", "enum": ["monthly", "annual", "hourly", "project"] },
+            "salaryMin": { "type": "number" },
+            "salaryMax": { "type": "number" },
+            "salaryNegotiable": { "type": "boolean" },
+            "performanceBonus": { "type": "string", "maxLength": 160 },
+            "otherCompensation": { "type": "string", "maxLength": 240 },
             "benefits": { "type": "array", "description": "Up to 15 compensation and benefit items" },
             "companyOverview": { "type": "string", "maxLength": 1200 },
             "aboutTheRole": { "type": "string", "maxLength": 1200 },
+            "aboutTheTeam": { "type": "string", "maxLength": 800 },
+            "careerGrowth": { "type": "string", "maxLength": 800 },
+            "additionalInfo": { "type": "string", "maxLength": 800 },
+            "educationMode": { "type": "string", "enum": ["mandatory", "preferred", "equivalent", "none", "custom"] },
             "educationRequired": { "type": "string", "maxLength": 240 },
             "educationPreferred": { "type": "string", "maxLength": 240 },
+            "educationNotes": { "type": "string", "maxLength": 300 },
             "preferredQualifications": { "type": "array", "description": "Up to 10 preferred (non-mandatory) qualifications" },
             "preferredSkills": { "type": "array", "description": "Up to 15 preferred (non-mandatory) skills" },
             "softSkills": { "type": "array", "description": "Up to 10 soft skills and interpersonal strengths" },
+            "technicalSkillGroups": { "type": "array", "description": "Up to 6 categorized technical skill groups" },
             "workingEnvironment": { "type": "string", "maxLength": 600 },
             "applicationInstructions": { "type": "string", "maxLength": 600 },
+            "linkedinPost": { "type": "string", "maxLength": 3000 },
+            "pageConfig": { "type": "object", "description": "Section visibility, ordering, logo URL, brand color, and public field disclosure settings" },
+            "applicationFields": { "type": "array", "description": "Up to 15 custom job-specific application form fields" },
+            "publishingState": { "type": "string", "enum": ["active", "paused", "closed", "archived"] },
+            "templateName": { "type": "string", "maxLength": 80 },
             "reviewStatus": { "type": "string", "enum": ["draft", "pending_approval", "approved"] }
           }
         },
@@ -149,6 +174,8 @@
         "manualOverride": { "type": "string", "enum": ["none", "promoted", "rejected"] },
         "screeningBucket": { "type": "string", "enum": ["qualified_pass", "near_match_review", "irrelevant_off_field"] },
         "statusToken": { "type": "string", "maxLength": 64 },
+        "candidateProfile": { "type": "object", "description": "Optional structured CV sections (workExperience, projects, certifications, githubUrl, portfolioUrl, otherLinks, technicalSkills, softSkills)" },
+        "customResponses": { "type": "array", "description": "Up to 15 structured answers to job-specific application form builder fields" },
         "createdAt": { "type": "string", "format": "date-time" },
         "updatedAt": { "type": "string", "format": "date-time" }
       },
@@ -311,6 +338,43 @@
         "createdAt": { "type": "string", "format": "date-time" }
       },
       "required": ["jobId", "emailHash", "createdAt"]
+    },
+    "JobPrivateMeta": {
+      "title": "JobPrivateMeta",
+      "description": "Strictly private recruiter-only notes and compensation remarks isolated from publicly readable job postings",
+      "type": "object",
+      "properties": {
+        "companyId": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "internalNotes": { "type": "string", "maxLength": 2000 },
+        "privateSalaryNote": { "type": "string", "maxLength": 500 },
+        "privateReportingNote": { "type": "string", "maxLength": 300 },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["companyId", "updatedAt"]
+    },
+    "JobTemplate": {
+      "title": "JobTemplate",
+      "description": "Reusable company-owned job posting template",
+      "type": "object",
+      "properties": {
+        "companyId": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "name": { "type": "string", "maxLength": 80 },
+        "category": { "type": "string", "maxLength": 80 },
+        "roleTitle": { "type": "string", "maxLength": 140 },
+        "department": { "type": "string", "maxLength": 80 },
+        "location": { "type": "string", "maxLength": 120 },
+        "employmentType": { "type": "string", "maxLength": 40 },
+        "experienceLevel": { "type": "string", "maxLength": 60 },
+        "summary": { "type": "string", "maxLength": 1500 },
+        "responsibilities": { "type": "array" },
+        "requiredSkills": { "type": "array" },
+        "qualifications": { "type": "array" },
+        "language": { "type": "string", "enum": ["en", "bn"] },
+        "postingDetails": { "type": "object" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["companyId", "name", "roleTitle", "department", "language", "createdAt", "updatedAt"]
     }
   },
   "firestore": {
@@ -361,6 +425,14 @@
     "/application_locks/{lockKey}": {
       "schema": { "$ref": "#/entities/ApplicationLock" },
       "description": "Server-only duplicate application prevention locks"
+    },
+    "/jobs/{jobId}/private_meta/{docId}": {
+      "schema": { "$ref": "#/entities/JobPrivateMeta" },
+      "description": "Strictly private recruiter-only notes isolated from public job reads"
+    },
+    "/job_templates/{templateId}": {
+      "schema": { "$ref": "#/entities/JobTemplate" },
+      "description": "Reusable company-scoped job requisition templates"
     }
   }
 }

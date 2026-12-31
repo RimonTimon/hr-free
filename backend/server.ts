@@ -951,6 +951,7 @@ app.post('/api/agents/generate-job', requireActiveCompanyAuth, async (req, res) 
               companyOverview: { type: Type.STRING },
               summary: { type: Type.STRING },
               aboutTheRole: { type: Type.STRING },
+              aboutTheTeam: { type: Type.STRING },
               responsibilities: { type: Type.ARRAY, items: { type: Type.STRING } },
               requiredSkills: { type: Type.ARRAY, items: { type: Type.STRING } },
               preferredSkills: { type: Type.ARRAY, items: { type: Type.STRING } },
@@ -958,9 +959,12 @@ app.post('/api/agents/generate-job', requireActiveCompanyAuth, async (req, res) 
               qualifications: { type: Type.ARRAY, items: { type: Type.STRING } },
               preferredQualifications: { type: Type.ARRAY, items: { type: Type.STRING } },
               workingEnvironment: { type: Type.STRING },
+              careerGrowth: { type: Type.STRING },
+              additionalInfo: { type: Type.STRING },
               applicationInstructions: { type: Type.STRING },
               semanticAliases: { type: Type.ARRAY, items: { type: Type.STRING } },
               facebookPost: { type: Type.STRING },
+              linkedinPost: { type: Type.STRING },
             },
             required: ['summary', 'responsibilities', 'requiredSkills', 'qualifications', 'semanticAliases', 'facebookPost'],
           },
@@ -1393,7 +1397,7 @@ async function handleExtractCvRequest(
       }
     }
 
-    const contents = `Extract this candidate CV into valid JSON with keys: fullName (string), email (string), phone (string), yearsExperience (integer, 0 if unknown), education (string), skills (string array, max 15), summary (2-3 sentence overview), fullExtractedText (compressed digest up to 5500 chars keeping skills, experience, projects, and education). Use "" for unknown text fields.\n\nCV TEXT:\n${usableCvText}`;
+    const contents = `Extract this candidate CV into strictly separated valid JSON fields (do NOT dump links, projects, certifications, or full work history into summary). Keys: fullName (string), email (string), phone (string), yearsExperience (integer, 0 if unknown), education (string), skills (string array, max 15), technicalSkills (string array, max 15), softSkills (string array, max 8), summary (strictly 2-3 sentence professional overview ONLY), workExperience (string array of concise role entries, max 8), projects (string array, max 6), certifications (string array, max 6), githubUrl (string, "" if absent), portfolioUrl (string, "" if absent), otherLinks (string array, max 6), fullExtractedText (compressed digest up to 5500 chars keeping skills, experience, projects, and education). Use "" or [] for unknown fields.\n\nCV TEXT:\n${usableCvText}`;
 
     let aiData: {
       fullName?: string;
@@ -1402,6 +1406,14 @@ async function handleExtractCvRequest(
       yearsExperience?: number | string;
       education?: string;
       skills?: string[] | string;
+      technicalSkills?: string[];
+      softSkills?: string[];
+      workExperience?: string[];
+      projects?: string[];
+      certifications?: string[];
+      githubUrl?: string;
+      portfolioUrl?: string;
+      otherLinks?: string[];
       summary?: string;
       fullExtractedText?: string;
     } = {};
@@ -1426,6 +1438,14 @@ async function handleExtractCvRequest(
               yearsExperience: { type: Type.INTEGER },
               education: { type: Type.STRING },
               skills: { type: Type.ARRAY, items: { type: Type.STRING } },
+              technicalSkills: { type: Type.ARRAY, items: { type: Type.STRING } },
+              softSkills: { type: Type.ARRAY, items: { type: Type.STRING } },
+              workExperience: { type: Type.ARRAY, items: { type: Type.STRING } },
+              projects: { type: Type.ARRAY, items: { type: Type.STRING } },
+              certifications: { type: Type.ARRAY, items: { type: Type.STRING } },
+              githubUrl: { type: Type.STRING },
+              portfolioUrl: { type: Type.STRING },
+              otherLinks: { type: Type.ARRAY, items: { type: Type.STRING } },
               summary: { type: Type.STRING },
               fullExtractedText: { type: Type.STRING },
             },
@@ -1493,6 +1513,32 @@ async function handleExtractCvRequest(
     const rawAiSummary = cleanOptionalModelField(aiData.summary);
     const safeSummary = rawAiSummary && isReadableCvText(rawAiSummary) ? rawAiSummary : fallbackSummary;
 
+    const safeStrList = (arr: unknown, fallbackArr: unknown, limit: number, maxLen = 200): string[] => {
+      const a = Array.isArray(arr) ? arr.map((x) => cleanOptionalModelField(x)).filter(Boolean) : [];
+      const b = Array.isArray(fallbackArr) ? fallbackArr.map((x) => String(x || '').trim()).filter(Boolean) : [];
+      return Array.from(new Set([...a, ...b])).map((s) => s.slice(0, maxLen)).slice(0, limit);
+    };
+    const safeHttpUrl = (raw: unknown): string => {
+      const s = cleanOptionalModelField(raw).slice(0, 200);
+      return /^https?:\/\//i.test(s) ? s : '';
+    };
+    const pyProfile = (
+      (parsedDoc as unknown as { structuredProfile?: Record<string, unknown> }).structuredProfile || {}
+    ) as Record<string, unknown>;
+    const pyEdu = String(
+      ((parsedDoc.heuristics as unknown as { education?: string }) || {}).education || ''
+    );
+    const structuredProfile = {
+      workExperience: safeStrList(aiData.workExperience, pyProfile.workExperience, 8, 220),
+      projects: safeStrList(aiData.projects, pyProfile.projects, 6, 220),
+      certifications: safeStrList(aiData.certifications, pyProfile.certifications, 6, 180),
+      githubUrl: safeHttpUrl(aiData.githubUrl) || safeHttpUrl(pyProfile.githubUrl),
+      portfolioUrl: safeHttpUrl(aiData.portfolioUrl) || safeHttpUrl(pyProfile.portfolioUrl),
+      otherLinks: safeStrList(aiData.otherLinks, pyProfile.otherLinks, 6, 200).filter((u) => /^https?:\/\//i.test(u)),
+      technicalSkills: safeStrList(aiData.technicalSkills, pyProfile.technicalSkills, 15, 60),
+      softSkills: safeStrList(aiData.softSkills, pyProfile.softSkills, 8, 48),
+    };
+
     res.json({
       fullName: (cleanOptionalModelField(aiData.fullName) || parsedDoc.heuristics?.fullName || '').slice(0, 100),
       email: candidateEmail.slice(0, 120),
@@ -1501,9 +1547,10 @@ async function handleExtractCvRequest(
         0,
         Math.min(50, Math.round(Number(aiData.yearsExperience ?? parsedDoc.heuristics?.yearsExperience ?? 0) || 0))
       ),
-      education: cleanOptionalModelField(aiData.education).slice(0, 200),
+      education: (cleanOptionalModelField(aiData.education) || pyEdu).slice(0, 200),
       skills: mergedSkills,
       summary: safeSummary.slice(0, 700),
+      structuredProfile,
       cvText: finalText,
       cvFileName: fileName.slice(0, 120),
       meta: {
@@ -4644,10 +4691,15 @@ async function injectJobOgMeta(html: string, jobId: string): Promise<string> {
     if (!resp.ok) return html;
 
     const docData = (await resp.json()) as {
-      fields?: Record<string, { stringValue?: string }>;
+      fields?: Record<string, {
+        stringValue?: string;
+        mapValue?: { fields?: Record<string, { stringValue?: string }> };
+      }>;
     };
     const fields = docData.fields;
     if (!fields || fields.status?.stringValue !== 'published') return html;
+    const pubState = fields.postingDetails?.mapValue?.fields?.publishingState?.stringValue;
+    if (pubState && pubState !== 'active') return html;
 
     const title = fields.title?.stringValue || 'Open Role';
     const companyName = fields.companyName?.stringValue || 'HireMe';

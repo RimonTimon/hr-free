@@ -83,7 +83,7 @@ export const JobQualityReviewPanel: React.FC<JobQualityReviewPanelProps> = ({
               )}
               <div className="min-w-0">
                 <p className="text-sm font-semibold text-zinc-950">
-                  {review.readyToPublish ? 'Ready to publish' : 'Review recommended before publishing'}
+                  {review.status || (review.readyToPublish ? 'Complete' : 'Needs Review')}
                 </p>
                 <p className="text-xs text-zinc-600 mt-0.5 leading-relaxed">{review.summary}</p>
               </div>
@@ -130,7 +130,7 @@ export const JobQualityReviewPanel: React.FC<JobQualityReviewPanelProps> = ({
                           <p className="text-xs font-semibold text-zinc-950">{issue.title}</p>
                         </div>
                         <span className="text-[11px] text-zinc-500 shrink-0 whitespace-nowrap">
-                          {cfg.label} · {issue.field}
+                          {issue.status || cfg.label} · {issue.field}
                         </span>
                       </div>
                       <p className="text-xs text-zinc-700 leading-relaxed pl-6">{issue.detail}</p>
@@ -150,7 +150,7 @@ export const JobQualityReviewPanel: React.FC<JobQualityReviewPanelProps> = ({
           )}
 
           <p className="text-[11px] text-zinc-500 leading-relaxed">
-            Quality review is advisory only and never modifies your hiring criteria automatically.
+            Quality review distinguishes potential issues from optional tips and never blocks legitimate publishing or alters your criteria automatically.
           </p>
         </div>
       )}

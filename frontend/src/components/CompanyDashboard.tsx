@@ -68,6 +68,9 @@ import {
 } from '../lib/api';
 import { JobPostingPreview } from './JobPostingPreview';
 import { JobQualityReviewPanel } from './JobQualityReviewPanel';
+import { DEFAULT_JOB_SECTION_ORDER, JobPageCustomizer } from './JobPageCustomizer';
+import { ApplicationFormBuilder } from './ApplicationFormBuilder';
+import { JobTemplatesPanel } from './JobTemplatesPanel';
 import { t } from '../lib/i18n';
 import {
   HIRING_WORKFLOW_STEPS,
@@ -98,6 +101,11 @@ import {
   type JobReviewStatus,
   type LanguageCode,
   type MockInterviewSession,
+  type CustomApplicationField,
+  type EducationMode,
+  type JobPageConfig,
+  type JobPublishingState,
+  type JobTemplate,
   type SalaryPeriod,
   type SeniorityLevel,
   type StaffRole,
@@ -296,36 +304,74 @@ export const CompanyDashboard: React.FC<CompanyDashboardProps> = ({
   const [workArrangement, setWorkArrangement] = useState<WorkArrangement | ''>('hybrid');
   const [seniorityLevel, setSeniorityLevel] = useState<SeniorityLevel | ''>('mid');
   const [vacancies, setVacancies] = useState<string>('1');
+  const [jobCategory, setJobCategory] = useState('');
+  const [postingDate, setPostingDate] = useState('');
   const [applicationDeadline, setApplicationDeadline] = useState('');
   const [reportingTo, setReportingTo] = useState('');
   const [workSchedule, setWorkSchedule] = useState('');
+  const [workingDays, setWorkingDays] = useState('');
+  const [workingHours, setWorkingHours] = useState('');
+  const [shiftInfo, setShiftInfo] = useState('');
+  const [probationPeriod, setProbationPeriod] = useState('');
+  const [contractDuration, setContractDuration] = useState('');
+  const [workplaceLocation, setWorkplaceLocation] = useState('');
+  const [remoteConditions, setRemoteConditions] = useState('');
   const [experienceYearsMin, setExperienceYearsMin] = useState<string>('2');
   const [experienceYearsMax, setExperienceYearsMax] = useState<string>('4');
   const [salaryDisclosed, setSalaryDisclosed] = useState(false);
   const [salaryCurrency, setSalaryCurrency] = useState('BDT');
   const [salaryPeriod, setSalaryPeriod] = useState<SalaryPeriod>('monthly');
   const [salaryRange, setSalaryRange] = useState('');
+  const [salaryMin, setSalaryMin] = useState('');
+  const [salaryMax, setSalaryMax] = useState('');
+  const [salaryNegotiable, setSalaryNegotiable] = useState(false);
+  const [performanceBonus, setPerformanceBonus] = useState('');
+  const [otherCompensation, setOtherCompensation] = useState('');
   const [benefitsInput, setBenefitsInput] = useState('');
+  const [educationMode, setEducationMode] = useState<EducationMode | ''>('');
   const [educationRequired, setEducationRequired] = useState('');
   const [educationPreferred, setEducationPreferred] = useState('');
+  const [educationNotes, setEducationNotes] = useState('');
   const [skillsInput, setSkillsInput] = useState('');
   const [preferredSkillsInput, setPreferredSkillsInput] = useState('');
   const [softSkillsInput, setSoftSkillsInput] = useState('');
   const [companyOverviewInput, setCompanyOverviewInput] = useState('');
+  const [aboutTheTeamInput, setAboutTheTeamInput] = useState('');
+  const [careerGrowthInput, setCareerGrowthInput] = useState('');
+  const [additionalInfoInput, setAdditionalInfoInput] = useState('');
   const [jobNotes, setJobNotes] = useState('');
+  const [internalNotes, setInternalNotes] = useState('');
+  const [pageConfig, setPageConfig] = useState<JobPageConfig>({
+    sectionOrder: [...DEFAULT_JOB_SECTION_ORDER],
+    hiddenSections: [],
+    brandColor: '#09090b',
+    companyLogoUrl: '',
+    showSalary: true,
+    showReportingTo: true,
+    showDeadline: true,
+    showVacancies: true,
+  });
+  const [applicationFields, setApplicationFields] = useState<CustomApplicationField[]>([]);
+  const [jobTemplates, setJobTemplates] = useState<JobTemplate[]>([]);
+  const [templatesLoading, setTemplatesLoading] = useState(false);
+  const [templatesLoaded, setTemplatesLoaded] = useState(false);
+  const [showTemplatesPanel, setShowTemplatesPanel] = useState(false);
+  const [appliedTemplateNotice, setAppliedTemplateNotice] = useState('');
   const [jobLanguage, setJobLanguage] = useState<LanguageCode>('en');
   const [jobTone, setJobTone] = useState<'professional' | 'startup' | 'executive'>('professional');
   const [reviewStatus, setReviewStatus] = useState<JobReviewStatus>('draft');
   const [openStudioSections, setOpenStudioSections] = useState<{
     basics: boolean;
+    working: boolean;
     requirements: boolean;
     compensation: boolean;
     company: boolean;
-  }>({ basics: true, requirements: true, compensation: false, company: false });
+    privacy: boolean;
+  }>({ basics: true, working: false, requirements: true, compensation: false, company: false, privacy: false });
   const [refineInstruction, setRefineInstruction] = useState('');
   const [refiningJob, setRefiningJob] = useState(false);
   const [refiningSection, setRefiningSection] = useState('');
-  const [jobPreviewMode, setJobPreviewMode] = useState<'edit' | 'review' | 'candidate'>('edit');
+  const [jobPreviewMode, setJobPreviewMode] = useState<'edit' | 'form' | 'customize' | 'review' | 'candidate'>('edit');
   const [previewViewport, setPreviewViewport] = useState<'desktop' | 'mobile'>('desktop');
   const [qualityReview, setQualityReview] = useState<JobQualityReview | null>(null);
   const [reviewLoading, setReviewLoading] = useState(false);
@@ -335,6 +381,7 @@ export const CompanyDashboard: React.FC<CompanyDashboardProps> = ({
     companyOverview?: string;
     summary: string;
     aboutTheRole?: string;
+    aboutTheTeam?: string;
     responsibilities: string[];
     requiredSkills: string[];
     preferredSkills?: string[];
@@ -342,9 +389,12 @@ export const CompanyDashboard: React.FC<CompanyDashboardProps> = ({
     qualifications: string[];
     preferredQualifications?: string[];
     workingEnvironment?: string;
+    careerGrowth?: string;
+    additionalInfo?: string;
     applicationInstructions?: string;
     semanticAliases?: string[];
     facebookPost: string;
+    linkedinPost?: string;
     rotatedSlot?: string;
     fallbackUsed?: boolean;
   } | null>(null);
@@ -1392,9 +1442,22 @@ export const CompanyDashboard: React.FC<CompanyDashboardProps> = ({
   };
 
   const buildEffectiveSalaryLabel = (): string => {
+    if (!salaryDisclosed) return 'Not disclosed';
     const raw = salaryRange.trim();
-    if (!salaryDisclosed || !raw || raw.toLowerCase() === 'not disclosed') return 'Not disclosed';
-    let label = raw;
+    const minN = salaryMin.trim() !== '' ? Number(salaryMin) : NaN;
+    const maxN = salaryMax.trim() !== '' ? Number(salaryMax) : NaN;
+    let base = raw && raw.toLowerCase() !== 'not disclosed' ? raw : '';
+    if (!base) {
+      if (Number.isFinite(minN) && minN >= 0 && Number.isFinite(maxN) && maxN >= minN) {
+        base = `${minN.toLocaleString()}-${maxN.toLocaleString()}`;
+      } else if (Number.isFinite(minN) && minN >= 0) {
+        base = `From ${minN.toLocaleString()}`;
+      } else if (Number.isFinite(maxN) && maxN >= 0) {
+        base = `Up to ${maxN.toLocaleString()}`;
+      }
+    }
+    if (!base) return salaryNegotiable ? 'Negotiable' : 'Not disclosed';
+    let label = base;
     const curr = salaryCurrency.trim();
     if (curr && !label.toLowerCase().includes(curr.toLowerCase())) {
       label = `${curr} ${label}`;
@@ -1407,6 +1470,9 @@ export const CompanyDashboard: React.FC<CompanyDashboardProps> = ({
         project: '/ project',
       };
       label = `${label} ${suffix[salaryPeriod]}`;
+    }
+    if (salaryNegotiable && !label.toLowerCase().includes('negotiable')) {
+      label = `${label} (Negotiable)`;
     }
     return label.slice(0, 80);
   };
@@ -1425,6 +1491,7 @@ export const CompanyDashboard: React.FC<CompanyDashboardProps> = ({
     if (preset === 'clear') {
       setRoleTitle('');
       setDepartment('');
+      setJobCategory('');
       setLocation('');
       setWorkArrangement('');
       setSeniorityLevel('mid');
@@ -1433,19 +1500,40 @@ export const CompanyDashboard: React.FC<CompanyDashboardProps> = ({
       setExperienceYearsMin('2');
       setExperienceYearsMax('4');
       setVacancies('1');
+      setPostingDate('');
       setApplicationDeadline('');
       setReportingTo('');
       setWorkSchedule('');
+      setWorkingDays('');
+      setWorkingHours('');
+      setShiftInfo('');
+      setProbationPeriod('');
+      setContractDuration('');
+      setWorkplaceLocation('');
+      setRemoteConditions('');
       setSalaryDisclosed(false);
       setSalaryRange('');
+      setSalaryMin('');
+      setSalaryMax('');
+      setSalaryNegotiable(false);
+      setPerformanceBonus('');
+      setOtherCompensation('');
       setBenefitsInput('');
+      setEducationMode('');
       setEducationRequired('');
       setEducationPreferred('');
+      setEducationNotes('');
       setSkillsInput('');
       setPreferredSkillsInput('');
       setSoftSkillsInput('');
       setCompanyOverviewInput('');
+      setAboutTheTeamInput('');
+      setCareerGrowthInput('');
+      setAdditionalInfoInput('');
       setJobNotes('');
+      setInternalNotes('');
+      setApplicationFields([]);
+      setAppliedTemplateNotice('');
       setQualityReview(null);
       return;
     }
@@ -1556,11 +1644,39 @@ export const CompanyDashboard: React.FC<CompanyDashboardProps> = ({
     setQualityReview(null);
   };
 
+  const loadJobTemplates = useCallback(async () => {
+    if (!user?.uid) return;
+    setTemplatesLoading(true);
+    try {
+      const snap = await getDocs(
+        query(collection(db, 'job_templates'), where('companyId', '==', user.uid), limit(50))
+      );
+      const rows: JobTemplate[] = snap.docs.map((d) => ({
+        id: d.id,
+        ...(d.data() as Omit<JobTemplate, 'id'>),
+      }));
+      setJobTemplates(rows);
+      setTemplatesLoaded(true);
+    } catch (err) {
+      console.error('Failed to load job templates:', err);
+    } finally {
+      setTemplatesLoading(false);
+    }
+  }, [user?.uid]);
+
+  useEffect(() => {
+    if (activeTab === 'jobs' && !templatesLoaded && !templatesLoading && user?.uid) {
+      void loadJobTemplates();
+    }
+  }, [activeTab, templatesLoaded, templatesLoading, user?.uid, loadJobTemplates]);
+
   const buildStudioRequestPayload = () => {
     const expLabel = buildExperienceLabel();
     const minN = experienceYearsMin.trim() !== '' ? Number(experienceYearsMin) : null;
     const maxN = experienceYearsMax.trim() !== '' ? Number(experienceYearsMax) : null;
     const vacN = vacancies.trim() !== '' ? Math.max(1, Math.min(500, Number(vacancies) || 1)) : null;
+    const salMinN = salaryMin.trim() !== '' ? Number(salaryMin) : null;
+    const salMaxN = salaryMax.trim() !== '' ? Number(salaryMax) : null;
     return {
       companyName: companyNameInput.trim() || 'Hiring Company',
       companyOverview: companyOverviewInput.trim() || buildFactualProfileOverview(),
@@ -1570,6 +1686,7 @@ export const CompanyDashboard: React.FC<CompanyDashboardProps> = ({
       companyWebsite: profile?.companyWebsite || '',
       roleTitle: roleTitle.trim(),
       department: department.trim() || 'General',
+      jobCategory: jobCategory.trim(),
       location: location.trim() || 'Unspecified',
       workArrangement,
       seniorityLevel,
@@ -1578,16 +1695,34 @@ export const CompanyDashboard: React.FC<CompanyDashboardProps> = ({
       experienceYearsMin: minN !== null && Number.isFinite(minN) ? minN : null,
       experienceYearsMax: maxN !== null && Number.isFinite(maxN) ? maxN : null,
       vacancies: vacN,
+      postingDate: postingDate.trim(),
       applicationDeadline: applicationDeadline.trim(),
       reportingTo: reportingTo.trim(),
       workSchedule: workSchedule.trim(),
+      workingDays: workingDays.trim(),
+      workingHours: workingHours.trim(),
+      shiftInfo: shiftInfo.trim(),
+      probationPeriod: probationPeriod.trim(),
+      contractDuration: contractDuration.trim(),
+      workplaceLocation: workplaceLocation.trim(),
+      remoteConditions: remoteConditions.trim(),
       salaryDisclosed,
       salaryRange: buildEffectiveSalaryLabel(),
+      salaryMin: salMinN !== null && Number.isFinite(salMinN) ? salMinN : null,
+      salaryMax: salMaxN !== null && Number.isFinite(salMaxN) ? salMaxN : null,
+      salaryNegotiable,
       salaryCurrency: salaryCurrency.trim(),
       salaryPeriod,
+      performanceBonus: performanceBonus.trim(),
+      otherCompensation: otherCompensation.trim(),
       benefits: parseCommaList(benefitsInput, 15),
+      educationMode,
       educationRequired: educationRequired.trim(),
       educationPreferred: educationPreferred.trim(),
+      educationNotes: educationNotes.trim(),
+      aboutTheTeam: aboutTheTeamInput.trim(),
+      careerGrowth: careerGrowthInput.trim(),
+      additionalInfo: additionalInfoInput.trim(),
       keySkills: parseCommaList(skillsInput, 15),
       preferredSkills: parseCommaList(preferredSkillsInput, 15),
       softSkills: parseCommaList(softSkillsInput, 10),
@@ -1607,16 +1742,32 @@ export const CompanyDashboard: React.FC<CompanyDashboardProps> = ({
     const expLabel = buildExperienceLabel();
     const salaryLabel = buildEffectiveSalaryLabel();
     const reqQuals = [`Relevant experience in ${cleanTitle} (${expLabel}).`];
-    if (educationRequired.trim()) reqQuals.push(`Mandatory education: ${educationRequired.trim()}.`);
+    if (educationMode === 'none') {
+      reqQuals.push('No specific academic degree required — relevant capability matters most.');
+    } else if (educationMode === 'equivalent') {
+      reqQuals.push(
+        educationRequired.trim()
+          ? `${educationRequired.trim()} (equivalent practical experience accepted).`
+          : 'Relevant degree or equivalent practical experience accepted.'
+      );
+    } else if (educationRequired.trim()) {
+      reqQuals.push(`Mandatory education: ${educationRequired.trim()}.`);
+    }
     const prefQuals: string[] = [];
     if (educationPreferred.trim()) prefQuals.push(`Preferred education: ${educationPreferred.trim()}.`);
+    const socialSummaryLines = [
+      `Location: ${location.trim() || 'Unspecified'} · Experience: ${expLabel}`,
+      salaryDisclosed && salaryLabel !== 'Not disclosed' ? `Compensation: ${salaryLabel}` : '',
+      applicationDeadline.trim() ? `Deadline: ${applicationDeadline.trim()}` : '',
+    ].filter(Boolean);
     setGeneratedDraft({
       companyOverview: companyOverviewInput.trim() || buildFactualProfileOverview(),
       summary: `${companyNameInput.trim() || 'Our Company'} is hiring a ${cleanTitle} (${expLabel}) in ${location.trim() || 'Unspecified'}.`,
       aboutTheRole: jobNotes.trim() || '',
+      aboutTheTeam: aboutTheTeamInput.trim(),
       responsibilities: [
-        `Take ownership of core ${department.trim() || cleanTitle} workflows with clear, measurable outcomes.`,
-        'Collaborate closely with cross-functional team members to deliver quarterly priorities on schedule.',
+        `Lead core ${department.trim() || cleanTitle} workflows with clear, measurable outcomes.`,
+        'Collaborate with cross-functional team members to deliver quarterly priorities on schedule.',
         'Maintain clear documentation and share concise progress updates with stakeholders.',
       ],
       requiredSkills: parsedSkills.length > 0 ? parsedSkills : [cleanTitle],
@@ -1626,11 +1777,13 @@ export const CompanyDashboard: React.FC<CompanyDashboardProps> = ({
       preferredQualifications: prefQuals,
       workingEnvironment: [
         workArrangement ? `Work arrangement: ${workArrangement.replace('_', '-')}.` : '',
-        workSchedule.trim() ? `Schedule: ${workSchedule.trim()}.` : '',
+        workingDays.trim() || workSchedule.trim() ? `Schedule: ${[workingDays.trim(), workingHours.trim() || workSchedule.trim()].filter(Boolean).join(', ')}.` : '',
         reportingTo.trim() ? `Reports to: ${reportingTo.trim()}.` : '',
       ]
         .filter(Boolean)
         .join(' '),
+      careerGrowth: careerGrowthInput.trim(),
+      additionalInfo: additionalInfoInput.trim(),
       applicationInstructions:
         'Upload your latest resume using the application form on this page — no account required.' +
         (applicationDeadline.trim() ? ` Application deadline: ${applicationDeadline.trim()}.` : ''),
@@ -1638,14 +1791,23 @@ export const CompanyDashboard: React.FC<CompanyDashboardProps> = ({
       facebookPost: [
         `We're Hiring: ${cleanTitle} at ${companyNameInput.trim() || 'Our Company'}`,
         '',
-        `Location: ${location.trim() || 'Unspecified'} · Experience: ${expLabel}`,
-        salaryDisclosed && salaryLabel !== 'Not disclosed' ? `Compensation: ${salaryLabel}` : '',
-        applicationDeadline.trim() ? `Deadline: ${applicationDeadline.trim()}` : '',
+        ...socialSummaryLines,
         '',
         'Apply directly with your CV:',
         '{{APPLY_LINK}}',
         '',
         '#Hiring #Careers #HireMe',
+      ].join('\n'),
+      linkedinPost: [
+        `We are hiring a ${cleanTitle} to join ${companyNameInput.trim() || 'our team'} (${department.trim() || 'General'}).`,
+        '',
+        ...socialSummaryLines,
+        parsedSkills.length > 0 ? `Core skills: ${parsedSkills.slice(0, 6).join(', ')}` : '',
+        '',
+        'Review full details and submit your CV:',
+        '{{APPLY_LINK}}',
+        '',
+        '#Hiring #Careers #Opportunities',
       ]
         .filter((line, i, arr) => !(line === '' && arr[i - 1] === ''))
         .join('\n'),
@@ -1679,6 +1841,7 @@ export const CompanyDashboard: React.FC<CompanyDashboardProps> = ({
         companyOverview: data.companyOverview ?? reqPayload.companyOverview ?? '',
         summary: data.summary,
         aboutTheRole: data.aboutTheRole || '',
+        aboutTheTeam: data.aboutTheTeam ?? reqPayload.aboutTheTeam ?? '',
         responsibilities: data.responsibilities,
         requiredSkills: data.requiredSkills,
         preferredSkills: data.preferredSkills || reqPayload.preferredSkills || [],
@@ -1686,9 +1849,12 @@ export const CompanyDashboard: React.FC<CompanyDashboardProps> = ({
         qualifications: data.qualifications,
         preferredQualifications: data.preferredQualifications || [],
         workingEnvironment: data.workingEnvironment || '',
+        careerGrowth: data.careerGrowth ?? reqPayload.careerGrowth ?? '',
+        additionalInfo: data.additionalInfo ?? reqPayload.additionalInfo ?? '',
         applicationInstructions: data.applicationInstructions || '',
         semanticAliases: data.semanticAliases || [],
         facebookPost: data.facebookPost,
+        linkedinPost: data.linkedinPost || '',
         rotatedSlot: data.meta?.rotatedSlot,
         fallbackUsed: data.meta?.fallbackUsed,
       });
@@ -1697,7 +1863,7 @@ export const CompanyDashboard: React.FC<CompanyDashboardProps> = ({
       showBanner(
         data.meta?.fallbackUsed
           ? 'Structured role draft ready (configure an AI key in Super Admin for custom LLM copy).'
-          : `Professional 11-section job ad drafted with AI (${data.meta?.model || data.meta?.rotatedSlot || 'active model'}).`
+          : `Professional job ad drafted with AI (${data.meta?.model || data.meta?.rotatedSlot || 'active model'}).`
       );
     } catch (err) {
       showBanner(err instanceof Error ? err.message : 'Failed to generate job post.', 'error');
@@ -1730,6 +1896,7 @@ export const CompanyDashboard: React.FC<CompanyDashboardProps> = ({
           companyOverview: generatedDraft.companyOverview || '',
           summary: generatedDraft.summary,
           aboutTheRole: generatedDraft.aboutTheRole || '',
+          aboutTheTeam: generatedDraft.aboutTheTeam || '',
           responsibilities: generatedDraft.responsibilities,
           requiredSkills: generatedDraft.requiredSkills,
           preferredSkills: generatedDraft.preferredSkills || [],
@@ -1737,9 +1904,12 @@ export const CompanyDashboard: React.FC<CompanyDashboardProps> = ({
           qualifications: generatedDraft.qualifications,
           preferredQualifications: generatedDraft.preferredQualifications || [],
           workingEnvironment: generatedDraft.workingEnvironment || '',
+          careerGrowth: generatedDraft.careerGrowth || '',
+          additionalInfo: generatedDraft.additionalInfo || '',
           applicationInstructions: generatedDraft.applicationInstructions || '',
           semanticAliases: generatedDraft.semanticAliases || [],
           facebookPost: generatedDraft.facebookPost,
+          linkedinPost: generatedDraft.linkedinPost || '',
         },
         applyUrl: `${window.location.origin}/apply/{{JOB_ID}}`,
       });
@@ -1747,6 +1917,7 @@ export const CompanyDashboard: React.FC<CompanyDashboardProps> = ({
         companyOverview: data.companyOverview ?? generatedDraft.companyOverview ?? '',
         summary: data.summary,
         aboutTheRole: data.aboutTheRole ?? generatedDraft.aboutTheRole ?? '',
+        aboutTheTeam: data.aboutTheTeam ?? generatedDraft.aboutTheTeam ?? '',
         responsibilities: data.responsibilities,
         requiredSkills: data.requiredSkills,
         preferredSkills: data.preferredSkills ?? generatedDraft.preferredSkills ?? [],
@@ -1755,10 +1926,13 @@ export const CompanyDashboard: React.FC<CompanyDashboardProps> = ({
         preferredQualifications:
           data.preferredQualifications ?? generatedDraft.preferredQualifications ?? [],
         workingEnvironment: data.workingEnvironment ?? generatedDraft.workingEnvironment ?? '',
+        careerGrowth: data.careerGrowth ?? generatedDraft.careerGrowth ?? '',
+        additionalInfo: data.additionalInfo ?? generatedDraft.additionalInfo ?? '',
         applicationInstructions:
           data.applicationInstructions ?? generatedDraft.applicationInstructions ?? '',
         semanticAliases: data.semanticAliases || generatedDraft.semanticAliases || [],
         facebookPost: data.facebookPost,
+        linkedinPost: data.linkedinPost ?? generatedDraft.linkedinPost ?? '',
         rotatedSlot: data.meta?.rotatedSlot,
         fallbackUsed: data.meta?.fallbackUsed,
       });
@@ -1790,6 +1964,7 @@ export const CompanyDashboard: React.FC<CompanyDashboardProps> = ({
         companyOverview: generatedDraft.companyOverview || '',
         summary: generatedDraft.summary,
         aboutTheRole: generatedDraft.aboutTheRole || '',
+        aboutTheTeam: generatedDraft.aboutTheTeam || '',
         responsibilities: generatedDraft.responsibilities,
         qualifications: generatedDraft.qualifications,
         preferredQualifications: generatedDraft.preferredQualifications || [],
@@ -1797,8 +1972,11 @@ export const CompanyDashboard: React.FC<CompanyDashboardProps> = ({
         preferredSkills: generatedDraft.preferredSkills || [],
         softSkills: generatedDraft.softSkills || [],
         workingEnvironment: generatedDraft.workingEnvironment || '',
+        careerGrowth: generatedDraft.careerGrowth || '',
+        additionalInfo: generatedDraft.additionalInfo || '',
         applicationInstructions: generatedDraft.applicationInstructions || '',
         facebookPost: generatedDraft.facebookPost,
+        linkedinPost: generatedDraft.linkedinPost || '',
       });
       setQualityReview(report);
     } catch (err) {
@@ -1808,10 +1986,12 @@ export const CompanyDashboard: React.FC<CompanyDashboardProps> = ({
     }
   };
 
-  const buildCurrentPostingDetails = (): JobPostingDetails => {
+  const buildCurrentPostingDetails = (publishingStateOverride?: JobPublishingState): JobPostingDetails => {
     const vacN = vacancies.trim() !== '' ? Math.max(1, Math.min(500, Math.round(Number(vacancies) || 1))) : undefined;
     const minN = experienceYearsMin.trim() !== '' ? Math.max(0, Math.min(40, Number(experienceYearsMin))) : undefined;
     const maxN = experienceYearsMax.trim() !== '' ? Math.max(0, Math.min(40, Number(experienceYearsMax))) : undefined;
+    const salMinN = salaryMin.trim() !== '' ? Math.max(0, Number(salaryMin)) : undefined;
+    const salMaxN = salaryMax.trim() !== '' ? Math.max(0, Number(salaryMax)) : undefined;
     const benefits = parseCommaList(benefitsInput, 15);
     const reqSkillsLower = new Set(
       (generatedDraft?.requiredSkills || []).map((s) => s.trim().toLowerCase()).filter(Boolean)
@@ -1825,20 +2005,54 @@ export const CompanyDashboard: React.FC<CompanyDashboardProps> = ({
       .map((q) => q.trim())
       .filter(Boolean)
       .slice(0, 10);
+    const safePageConfig: JobPageConfig = {
+      ...(pageConfig.sectionOrder?.length ? { sectionOrder: pageConfig.sectionOrder } : {}),
+      ...(pageConfig.hiddenSections?.length ? { hiddenSections: pageConfig.hiddenSections } : {}),
+      ...(pageConfig.brandColor ? { brandColor: pageConfig.brandColor.slice(0, 20) } : {}),
+      ...(pageConfig.companyLogoUrl?.trim() ? { companyLogoUrl: pageConfig.companyLogoUrl.trim().slice(0, 500) } : {}),
+      showSalary: pageConfig.showSalary !== false,
+      showReportingTo: pageConfig.showReportingTo !== false,
+      showDeadline: pageConfig.showDeadline !== false,
+      showVacancies: pageConfig.showVacancies !== false,
+    };
+    const safeFields = applicationFields.slice(0, 15).map((f) => ({
+      id: f.id.slice(0, 40),
+      label: f.label.trim().slice(0, 120),
+      type: f.type,
+      required: Boolean(f.required),
+      ...(f.description?.trim() ? { description: f.description.trim().slice(0, 240) } : {}),
+      ...(f.placeholder?.trim() ? { placeholder: f.placeholder.trim().slice(0, 120) } : {}),
+      ...(f.options?.length ? { options: f.options.map((o) => o.trim().slice(0, 80)).filter(Boolean).slice(0, 20) } : {}),
+    }));
 
     const details: JobPostingDetails = {
       salaryDisclosed,
       salaryCurrency: salaryCurrency.trim().slice(0, 10),
       salaryPeriod,
+      salaryNegotiable,
       reviewStatus,
+      ...(publishingStateOverride ? { publishingState: publishingStateOverride } : {}),
       ...(workArrangement ? { workArrangement } : {}),
       ...(seniorityLevel ? { seniorityLevel } : {}),
+      ...(jobCategory.trim() ? { jobCategory: jobCategory.trim().slice(0, 80) } : {}),
+      ...(postingDate.trim() ? { postingDate: postingDate.trim().slice(0, 20) } : {}),
       ...(vacN !== undefined ? { vacancies: vacN } : {}),
       ...(applicationDeadline.trim() ? { applicationDeadline: applicationDeadline.trim().slice(0, 20) } : {}),
       ...(reportingTo.trim() ? { reportingTo: reportingTo.trim().slice(0, 100) } : {}),
       ...(workSchedule.trim() ? { workSchedule: workSchedule.trim().slice(0, 140) } : {}),
+      ...(workingDays.trim() ? { workingDays: workingDays.trim().slice(0, 80) } : {}),
+      ...(workingHours.trim() ? { workingHours: workingHours.trim().slice(0, 80) } : {}),
+      ...(shiftInfo.trim() ? { shiftInfo: shiftInfo.trim().slice(0, 80) } : {}),
+      ...(probationPeriod.trim() ? { probationPeriod: probationPeriod.trim().slice(0, 80) } : {}),
+      ...(contractDuration.trim() ? { contractDuration: contractDuration.trim().slice(0, 80) } : {}),
+      ...(workplaceLocation.trim() ? { workplaceLocation: workplaceLocation.trim().slice(0, 160) } : {}),
+      ...(remoteConditions.trim() ? { remoteConditions: remoteConditions.trim().slice(0, 200) } : {}),
       ...(minN !== undefined && Number.isFinite(minN) ? { experienceYearsMin: minN } : {}),
       ...(maxN !== undefined && Number.isFinite(maxN) ? { experienceYearsMax: maxN } : {}),
+      ...(salMinN !== undefined && Number.isFinite(salMinN) ? { salaryMin: salMinN } : {}),
+      ...(salMaxN !== undefined && Number.isFinite(salMaxN) ? { salaryMax: salMaxN } : {}),
+      ...(performanceBonus.trim() ? { performanceBonus: performanceBonus.trim().slice(0, 160) } : {}),
+      ...(otherCompensation.trim() ? { otherCompensation: otherCompensation.trim().slice(0, 240) } : {}),
       ...(benefits.length > 0 ? { benefits } : {}),
       ...(generatedDraft?.companyOverview?.trim()
         ? { companyOverview: generatedDraft.companyOverview.trim().slice(0, 1200) }
@@ -1846,8 +2060,19 @@ export const CompanyDashboard: React.FC<CompanyDashboardProps> = ({
       ...(generatedDraft?.aboutTheRole?.trim()
         ? { aboutTheRole: generatedDraft.aboutTheRole.trim().slice(0, 1200) }
         : {}),
+      ...((generatedDraft?.aboutTheTeam ?? aboutTheTeamInput).trim()
+        ? { aboutTheTeam: (generatedDraft?.aboutTheTeam ?? aboutTheTeamInput).trim().slice(0, 800) }
+        : {}),
+      ...((generatedDraft?.careerGrowth ?? careerGrowthInput).trim()
+        ? { careerGrowth: (generatedDraft?.careerGrowth ?? careerGrowthInput).trim().slice(0, 800) }
+        : {}),
+      ...((generatedDraft?.additionalInfo ?? additionalInfoInput).trim()
+        ? { additionalInfo: (generatedDraft?.additionalInfo ?? additionalInfoInput).trim().slice(0, 800) }
+        : {}),
+      ...(educationMode ? { educationMode } : {}),
       ...(educationRequired.trim() ? { educationRequired: educationRequired.trim().slice(0, 240) } : {}),
       ...(educationPreferred.trim() ? { educationPreferred: educationPreferred.trim().slice(0, 240) } : {}),
+      ...(educationNotes.trim() ? { educationNotes: educationNotes.trim().slice(0, 300) } : {}),
       ...(prefQuals.length > 0 ? { preferredQualifications: prefQuals } : {}),
       ...(prefSkills.length > 0 ? { preferredSkills: prefSkills } : {}),
       ...(softSkills.length > 0 ? { softSkills } : {}),
@@ -1857,6 +2082,11 @@ export const CompanyDashboard: React.FC<CompanyDashboardProps> = ({
       ...(generatedDraft?.applicationInstructions?.trim()
         ? { applicationInstructions: generatedDraft.applicationInstructions.trim().slice(0, 600) }
         : {}),
+      ...(generatedDraft?.linkedinPost?.trim()
+        ? { linkedinPost: generatedDraft.linkedinPost.trim().slice(0, 3000) }
+        : {}),
+      pageConfig: safePageConfig,
+      ...(safeFields.length > 0 ? { applicationFields: safeFields } : {}),
     };
     return details;
   };
@@ -1877,6 +2107,9 @@ export const CompanyDashboard: React.FC<CompanyDashboardProps> = ({
     const finalFbPost = generatedDraft.facebookPost
       .replace(/\{\{JOB_ID\}\}/g, jobId)
       .replace(/\{\{APPLY_LINK\}\}/g, applyUrl);
+    const finalLiPost = (generatedDraft.linkedinPost || '')
+      .replace(/\{\{JOB_ID\}\}/g, jobId)
+      .replace(/\{\{APPLY_LINK\}\}/g, applyUrl);
 
     const safeResponsibilities =
       generatedDraft.responsibilities.map((r) => r.trim()).filter(Boolean).slice(0, 12);
@@ -1893,7 +2126,14 @@ export const CompanyDashboard: React.FC<CompanyDashboardProps> = ({
 
     const effectiveExp = buildExperienceLabel();
     const effectiveSalary = buildEffectiveSalaryLabel();
-    const postingDetails = buildCurrentPostingDetails();
+    const postingDetails = buildCurrentPostingDetails(
+      targetStatus === 'published' ? 'active' : 'paused'
+    );
+    if (finalLiPost.trim()) {
+      postingDetails.linkedinPost = finalLiPost.trim().slice(0, 3000);
+    } else {
+      delete postingDetails.linkedinPost;
+    }
 
     const basePayload = {
       companyName: (companyNameInput.trim() || 'Hiring Company').slice(0, 120),
@@ -1953,11 +2193,29 @@ export const CompanyDashboard: React.FC<CompanyDashboardProps> = ({
         }
       }
 
+      // Strictly private internal recruiter notes — NEVER stored in public jobs/{jobId}
+      if (internalNotes.trim() || editingJobId) {
+        try {
+          await setDoc(
+            doc(db, 'jobs', jobId, 'private_meta', 'recruiter'),
+            {
+              internalNotes: internalNotes.trim().slice(0, 1500),
+              updatedAt: serverTimestamp(),
+            },
+            { merge: true }
+          );
+        } catch (metaErr) {
+          console.warn('Could not save private recruiter meta:', metaErr);
+        }
+      }
+
       const wasEditing = Boolean(editingJobId);
       setGeneratedDraft(null);
       setEditingJobId(null);
       setRoleTitle('');
       setJobNotes('');
+      setInternalNotes('');
+      setAppliedTemplateNotice('');
       setRefineInstruction('');
       setQualityReview(null);
       setReviewStatus('draft');
@@ -1987,15 +2245,24 @@ export const CompanyDashboard: React.FC<CompanyDashboardProps> = ({
     setLastStudioJobId('');
     setRoleTitle(job.title);
     setDepartment(job.department);
+    setJobCategory(pd.jobCategory || '');
     setLocation(job.location);
     setEmploymentType(job.employmentType);
     setExperienceLevel(job.experienceLevel);
     setWorkArrangement(pd.workArrangement || '');
     setSeniorityLevel(pd.seniorityLevel || '');
     setVacancies(pd.vacancies ? String(pd.vacancies) : '1');
+    setPostingDate(pd.postingDate || '');
     setApplicationDeadline(pd.applicationDeadline || '');
     setReportingTo(pd.reportingTo || '');
     setWorkSchedule(pd.workSchedule || '');
+    setWorkingDays(pd.workingDays || '');
+    setWorkingHours(pd.workingHours || '');
+    setShiftInfo(pd.shiftInfo || '');
+    setProbationPeriod(pd.probationPeriod || '');
+    setContractDuration(pd.contractDuration || '');
+    setWorkplaceLocation(pd.workplaceLocation || '');
+    setRemoteConditions(pd.remoteConditions || '');
     setExperienceYearsMin(
       typeof pd.experienceYearsMin === 'number' ? String(pd.experienceYearsMin) : ''
     );
@@ -2010,13 +2277,38 @@ export const CompanyDashboard: React.FC<CompanyDashboardProps> = ({
     setSalaryCurrency(pd.salaryCurrency || 'BDT');
     setSalaryPeriod(pd.salaryPeriod || 'monthly');
     setSalaryRange(undisclosed ? '' : job.salaryRange);
+    setSalaryMin(typeof pd.salaryMin === 'number' ? String(pd.salaryMin) : '');
+    setSalaryMax(typeof pd.salaryMax === 'number' ? String(pd.salaryMax) : '');
+    setSalaryNegotiable(Boolean(pd.salaryNegotiable));
+    setPerformanceBonus(pd.performanceBonus || '');
+    setOtherCompensation(pd.otherCompensation || '');
     setBenefitsInput((pd.benefits || []).join(', '));
+    setEducationMode(pd.educationMode || '');
     setEducationRequired(pd.educationRequired || '');
     setEducationPreferred(pd.educationPreferred || '');
+    setEducationNotes(pd.educationNotes || '');
     setSkillsInput(job.requiredSkills.join(', '));
     setPreferredSkillsInput((pd.preferredSkills || []).join(', '));
     setSoftSkillsInput((pd.softSkills || []).join(', '));
     setCompanyOverviewInput(pd.companyOverview || '');
+    setAboutTheTeamInput(pd.aboutTheTeam || '');
+    setCareerGrowthInput(pd.careerGrowth || '');
+    setAdditionalInfoInput(pd.additionalInfo || '');
+    setPageConfig({
+      sectionOrder: pd.pageConfig?.sectionOrder?.length
+        ? [...pd.pageConfig.sectionOrder]
+        : [...DEFAULT_JOB_SECTION_ORDER],
+      hiddenSections: pd.pageConfig?.hiddenSections ? [...pd.pageConfig.hiddenSections] : [],
+      brandColor: pd.pageConfig?.brandColor || '#09090b',
+      companyLogoUrl: pd.pageConfig?.companyLogoUrl || '',
+      showSalary: pd.pageConfig?.showSalary !== false,
+      showReportingTo: pd.pageConfig?.showReportingTo !== false,
+      showDeadline: pd.pageConfig?.showDeadline !== false,
+      showVacancies: pd.pageConfig?.showVacancies !== false,
+    });
+    setApplicationFields(pd.applicationFields ? pd.applicationFields.map((f) => ({ ...f })) : []);
+    setInternalNotes('');
+    setAppliedTemplateNotice('');
     setJobLanguage(job.language || 'en');
     setReviewStatus(pd.reviewStatus || 'draft');
     setJobNotes(pd.aboutTheRole || '');
@@ -2027,6 +2319,7 @@ export const CompanyDashboard: React.FC<CompanyDashboardProps> = ({
       companyOverview: pd.companyOverview || '',
       summary: job.summary,
       aboutTheRole: pd.aboutTheRole || '',
+      aboutTheTeam: pd.aboutTheTeam || '',
       responsibilities: [...job.responsibilities],
       requiredSkills: [...job.requiredSkills],
       preferredSkills: [...(pd.preferredSkills || [])],
@@ -2034,10 +2327,26 @@ export const CompanyDashboard: React.FC<CompanyDashboardProps> = ({
       qualifications: [...job.qualifications],
       preferredQualifications: [...(pd.preferredQualifications || [])],
       workingEnvironment: pd.workingEnvironment || '',
+      careerGrowth: pd.careerGrowth || '',
+      additionalInfo: pd.additionalInfo || '',
       applicationInstructions: pd.applicationInstructions || '',
       semanticAliases: [...mergedAliases],
       facebookPost: job.facebookPost,
+      linkedinPost: pd.linkedinPost || '',
     });
+    // Best-effort load of strictly private internal recruiter notes
+    void getDoc(doc(db, 'jobs', job.id, 'private_meta', 'recruiter'))
+      .then((snap) => {
+        if (snap.exists()) {
+          const data = snap.data() as { internalNotes?: string };
+          if (typeof data.internalNotes === 'string') {
+            setInternalNotes(data.internalNotes);
+          }
+        }
+      })
+      .catch(() => {
+        // Ignore gracefully if no private meta exists yet
+      });
     setActiveTab('jobs');
     window.scrollTo({ top: 0, behavior: 'smooth' });
   };
@@ -2048,25 +2357,170 @@ export const CompanyDashboard: React.FC<CompanyDashboardProps> = ({
     setGeneratedDraft(null);
     setRoleTitle('');
     setJobNotes('');
+    setInternalNotes('');
+    setAppliedTemplateNotice('');
     setRefineInstruction('');
     setQualityReview(null);
     setReviewStatus('draft');
   };
 
+  const handleSaveJobTemplate = async (templateName: string) => {
+    if (!user?.uid) return;
+    if (!roleTitle.trim() && !generatedDraft) {
+      showBanner('Enter a role title or draft content before saving a template.', 'error');
+      return;
+    }
+    const tplId = generateSafeId('tpl');
+    const cleanPd = buildCurrentPostingDetails();
+    // Never bake stale time-sensitive fields into reusable templates
+    delete cleanPd.applicationDeadline;
+    delete cleanPd.postingDate;
+    delete cleanPd.salaryMin;
+    delete cleanPd.salaryMax;
+    delete cleanPd.publishingState;
+    try {
+      await setDoc(doc(db, 'job_templates', tplId), {
+        companyId: user.uid,
+        name: templateName.slice(0, 80),
+        category: jobCategory.trim().slice(0, 80),
+        roleTitle: (roleTitle.trim() || 'Untitled Template').slice(0, 140),
+        department: (department.trim() || 'General').slice(0, 80),
+        location: (location.trim() || 'Unspecified').slice(0, 120),
+        employmentType: (employmentType.trim() || 'Full-time').slice(0, 40),
+        experienceLevel: buildExperienceLabel(),
+        summary: (generatedDraft?.summary || '').slice(0, 1500),
+        responsibilities: (generatedDraft?.responsibilities || []).map((r) => r.trim()).filter(Boolean).slice(0, 12),
+        requiredSkills: (generatedDraft?.requiredSkills?.length ? generatedDraft.requiredSkills : parseCommaList(skillsInput, 15)).slice(0, 15),
+        qualifications: (generatedDraft?.qualifications || []).map((q) => q.trim()).filter(Boolean).slice(0, 10),
+        language: jobLanguage,
+        postingDetails: cleanPd,
+        createdAt: serverTimestamp(),
+        updatedAt: serverTimestamp(),
+      });
+      await loadJobTemplates();
+      showBanner(`Saved reusable template "${templateName}".`);
+    } catch (err) {
+      showBanner(err instanceof Error ? err.message : 'Unable to save template.', 'error');
+    }
+  };
+
+  const handleApplyJobTemplate = (tpl: JobTemplate) => {
+    const pd = tpl.postingDetails || {};
+    setEditingJobId(null);
+    setLastStudioJobId('');
+    setRoleTitle(tpl.roleTitle || '');
+    setDepartment(tpl.department || '');
+    setJobCategory(tpl.category || pd.jobCategory || '');
+    setLocation(tpl.location || '');
+    setEmploymentType(tpl.employmentType || 'Full-time');
+    setExperienceLevel(tpl.experienceLevel || 'Mid-Level (2-4 years)');
+    setWorkArrangement(pd.workArrangement || '');
+    setSeniorityLevel(pd.seniorityLevel || '');
+    setWorkingDays(pd.workingDays || '');
+    setWorkingHours(pd.workingHours || '');
+    setWorkSchedule(pd.workSchedule || '');
+    setShiftInfo(pd.shiftInfo || '');
+    setProbationPeriod(pd.probationPeriod || '');
+    setContractDuration(pd.contractDuration || '');
+    setWorkplaceLocation(pd.workplaceLocation || '');
+    setRemoteConditions(pd.remoteConditions || '');
+    setReportingTo(pd.reportingTo || '');
+    setBenefitsInput((pd.benefits || []).join(', '));
+    setPerformanceBonus(pd.performanceBonus || '');
+    setOtherCompensation(pd.otherCompensation || '');
+    setEducationMode(pd.educationMode || '');
+    setEducationRequired(pd.educationRequired || '');
+    setEducationPreferred(pd.educationPreferred || '');
+    setEducationNotes(pd.educationNotes || '');
+    setSkillsInput((tpl.requiredSkills || []).join(', '));
+    setPreferredSkillsInput((pd.preferredSkills || []).join(', '));
+    setSoftSkillsInput((pd.softSkills || []).join(', '));
+    setCompanyOverviewInput(pd.companyOverview || '');
+    setAboutTheTeamInput(pd.aboutTheTeam || '');
+    setCareerGrowthInput(pd.careerGrowth || '');
+    setAdditionalInfoInput(pd.additionalInfo || '');
+    if (pd.pageConfig) {
+      setPageConfig({
+        sectionOrder: pd.pageConfig.sectionOrder?.length
+          ? [...pd.pageConfig.sectionOrder]
+          : [...DEFAULT_JOB_SECTION_ORDER],
+        hiddenSections: pd.pageConfig.hiddenSections ? [...pd.pageConfig.hiddenSections] : [],
+        brandColor: pd.pageConfig.brandColor || '#09090b',
+        companyLogoUrl: pd.pageConfig.companyLogoUrl || '',
+        showSalary: pd.pageConfig.showSalary !== false,
+        showReportingTo: pd.pageConfig.showReportingTo !== false,
+        showDeadline: pd.pageConfig.showDeadline !== false,
+        showVacancies: pd.pageConfig.showVacancies !== false,
+      });
+    }
+    setApplicationFields(pd.applicationFields ? pd.applicationFields.map((f) => ({ ...f })) : []);
+    setJobLanguage(tpl.language || 'en');
+    // Explicitly clear stale time-sensitive fields so outdated numbers are never published by mistake
+    setSalaryDisclosed(false);
+    setSalaryRange('');
+    setSalaryMin('');
+    setSalaryMax('');
+    setSalaryNegotiable(false);
+    setApplicationDeadline('');
+    setPostingDate('');
+    setVacancies('1');
+    setInternalNotes('');
+    setQualityReview(null);
+    setAppliedTemplateNotice(
+      `Applied "${tpl.name}". Salary range, application deadline, and vacancies were cleared — please verify before publishing.`
+    );
+    showBanner(`Template "${tpl.name}" applied. Verify salary, deadline, and vacancies before publishing.`);
+    if (tpl.summary || tpl.responsibilities?.length) {
+      setGeneratedDraft({
+        companyOverview: pd.companyOverview || '',
+        summary: tpl.summary || `${tpl.roleTitle} opening.`,
+        aboutTheRole: pd.aboutTheRole || '',
+        aboutTheTeam: pd.aboutTheTeam || '',
+        responsibilities: tpl.responsibilities?.length ? [...tpl.responsibilities] : [],
+        requiredSkills: tpl.requiredSkills?.length ? [...tpl.requiredSkills] : [],
+        preferredSkills: pd.preferredSkills ? [...pd.preferredSkills] : [],
+        softSkills: pd.softSkills ? [...pd.softSkills] : [],
+        qualifications: tpl.qualifications?.length ? [...tpl.qualifications] : [],
+        preferredQualifications: pd.preferredQualifications ? [...pd.preferredQualifications] : [],
+        workingEnvironment: pd.workingEnvironment || '',
+        careerGrowth: pd.careerGrowth || '',
+        additionalInfo: pd.additionalInfo || '',
+        applicationInstructions: pd.applicationInstructions || '',
+        semanticAliases: [],
+        facebookPost: `We're Hiring: ${tpl.roleTitle}\n\nApply with your CV:\n{{APPLY_LINK}}`,
+        linkedinPost: pd.linkedinPost || '',
+      });
+      setJobPreviewMode('edit');
+    }
+    setShowTemplatesPanel(false);
+  };
+
+  const handleDeleteJobTemplate = async (templateId: string) => {
+    try {
+      await deleteDoc(doc(db, 'job_templates', templateId));
+      await loadJobTemplates();
+      showBanner('Template deleted.');
+    } catch (err) {
+      showBanner(err instanceof Error ? err.message : 'Unable to delete template.', 'error');
+    }
+  };
+
   const handleToggleJobPublish = async (job: JobPost) => {
     if (!isJobEditable(job.status)) return;
     const nextStatus = job.status === 'published' ? 'draft' : 'published';
+    const nextState: JobPublishingState = nextStatus === 'published' ? 'active' : 'paused';
     setBusyJobId(job.id);
     try {
       await updateDoc(doc(db, 'jobs', job.id), {
         status: nextStatus,
+        'postingDetails.publishingState': nextState,
         updatedAt: serverTimestamp(),
       });
       await loadWorkspaceData();
       showBanner(
         nextStatus === 'published'
-          ? `"${job.title}" is now live (Step 2) and accepting CVs.`
-          : `"${job.title}" moved to draft (public CV portal paused).`
+          ? `"${job.title}" is now live and accepting applications.`
+          : `"${job.title}" is paused — public application intake is closed.`
       );
     } catch (err) {
       showBanner(err instanceof Error ? err.message : 'Unable to change job visibility.', 'error');
@@ -4541,7 +4995,7 @@ export const CompanyDashboard: React.FC<CompanyDashboardProps> = ({
                                             onClick={() => void handleToggleJobPublish(job)}
                                             className="hover:text-zinc-950 transition-colors"
                                           >
-                                            {job.status === 'published' ? 'Unpublish' : 'Publish'}
+                                            {job.status === 'published' ? 'Pause' : job.postingDetails?.publishingState === 'paused' ? 'Reopen' : 'Publish'}
                                           </button>
                                         </>
                                       )}
@@ -4647,10 +5101,19 @@ export const CompanyDashboard: React.FC<CompanyDashboardProps> = ({
                         </div>
                       </div>
 
-                      <div>
-                        <p className="text-[11px] font-medium text-zinc-500 mb-1.5">
-                          Quick Role Starters
-                        </p>
+                      <div className="space-y-2.5">
+                        <div className="flex items-center justify-between gap-2">
+                          <p className="text-[11px] font-medium text-zinc-500">
+                            Quick Role Starters
+                          </p>
+                          <button
+                            type="button"
+                            onClick={() => setShowTemplatesPanel((prev) => !prev)}
+                            className="text-[11px] font-medium text-zinc-700 hover:text-zinc-950 underline"
+                          >
+                            {showTemplatesPanel ? 'Hide Saved Templates' : `Saved Templates (${jobTemplates.length})`}
+                          </button>
+                        </div>
                         <div className="flex flex-wrap items-center gap-1.5">
                           {(
                             [
@@ -4676,6 +5139,30 @@ export const CompanyDashboard: React.FC<CompanyDashboardProps> = ({
                             </button>
                           ))}
                         </div>
+                        {showTemplatesPanel && (
+                          <div className="rounded-xl border border-zinc-950/[0.08] bg-zinc-50/70 p-3.5">
+                            <JobTemplatesPanel
+                              templates={jobTemplates}
+                              loading={templatesLoading}
+                              canSaveCurrent={Boolean(roleTitle.trim() || generatedDraft)}
+                              onSaveTemplate={handleSaveJobTemplate}
+                              onApplyTemplate={handleApplyJobTemplate}
+                              onDeleteTemplate={handleDeleteJobTemplate}
+                            />
+                          </div>
+                        )}
+                        {appliedTemplateNotice && (
+                          <div className="rounded-lg border border-amber-200 bg-amber-50 px-3 py-2 text-[11px] text-amber-900 flex items-start justify-between gap-2">
+                            <span>{appliedTemplateNotice}</span>
+                            <button
+                              type="button"
+                              onClick={() => setAppliedTemplateNotice('')}
+                              className="font-semibold underline shrink-0"
+                            >
+                              Dismiss
+                            </button>
+                          </div>
+                        )}
                       </div>
 
                       {/* Section 1: Role Basics */}
@@ -4824,6 +5311,136 @@ export const CompanyDashboard: React.FC<CompanyDashboardProps> = ({
                                 </select>
                               </div>
                             </div>
+                            <div className="grid grid-cols-2 gap-3">
+                              <div>
+                                <label className="block text-xs font-medium text-zinc-600 mb-1">Job Category (optional)</label>
+                                <input
+                                  type="text"
+                                  maxLength={80}
+                                  value={jobCategory}
+                                  onChange={(e) => setJobCategory(e.target.value)}
+                                  placeholder="e.g. Software, B2B Sales"
+                                  className="saas-input"
+                                />
+                              </div>
+                              <div>
+                                <label className="block text-xs font-medium text-zinc-600 mb-1">Posting Date (optional)</label>
+                                <input
+                                  type="date"
+                                  value={postingDate}
+                                  onChange={(e) => setPostingDate(e.target.value)}
+                                  className="saas-input font-mono text-xs"
+                                />
+                              </div>
+                            </div>
+                          </div>
+                        )}
+                      </div>
+
+                      {/* Section 1B: Working Conditions */}
+                      <div className="pt-3 border-t border-zinc-950/[0.08] space-y-3.5">
+                        <button
+                          type="button"
+                          onClick={() =>
+                            setOpenStudioSections((s) => ({ ...s, working: !s.working }))
+                          }
+                          className="w-full flex items-center justify-between text-left"
+                        >
+                          <div>
+                            <p className="text-xs font-semibold text-zinc-950">Working Conditions (optional)</p>
+                            <p className="text-[11px] text-zinc-500">Days, hours, shift, probation, contract &amp; remote terms</p>
+                          </div>
+                          {openStudioSections.working ? (
+                            <ChevronUp className="w-4 h-4 text-zinc-400 shrink-0" />
+                          ) : (
+                            <ChevronDown className="w-4 h-4 text-zinc-400 shrink-0" />
+                          )}
+                        </button>
+                        {openStudioSections.working && (
+                          <div className="space-y-3 pt-1">
+                            <div className="grid grid-cols-2 gap-3">
+                              <div>
+                                <label className="block text-xs font-medium text-zinc-600 mb-1">Working Days</label>
+                                <input
+                                  type="text"
+                                  maxLength={80}
+                                  value={workingDays}
+                                  onChange={(e) => setWorkingDays(e.target.value)}
+                                  placeholder="e.g. Sun–Thu"
+                                  className="saas-input text-xs"
+                                />
+                              </div>
+                              <div>
+                                <label className="block text-xs font-medium text-zinc-600 mb-1">Working Hours</label>
+                                <input
+                                  type="text"
+                                  maxLength={80}
+                                  value={workingHours}
+                                  onChange={(e) => setWorkingHours(e.target.value)}
+                                  placeholder="e.g. 9:00 AM–6:00 PM"
+                                  className="saas-input text-xs"
+                                />
+                              </div>
+                            </div>
+                            <div className="grid grid-cols-2 gap-3">
+                              <div>
+                                <label className="block text-xs font-medium text-zinc-600 mb-1">Shift Info</label>
+                                <input
+                                  type="text"
+                                  maxLength={80}
+                                  value={shiftInfo}
+                                  onChange={(e) => setShiftInfo(e.target.value)}
+                                  placeholder="e.g. Day shift"
+                                  className="saas-input text-xs"
+                                />
+                              </div>
+                              <div>
+                                <label className="block text-xs font-medium text-zinc-600 mb-1">Probation Period</label>
+                                <input
+                                  type="text"
+                                  maxLength={80}
+                                  value={probationPeriod}
+                                  onChange={(e) => setProbationPeriod(e.target.value)}
+                                  placeholder="e.g. 3 months"
+                                  className="saas-input text-xs"
+                                />
+                              </div>
+                            </div>
+                            <div className="grid grid-cols-2 gap-3">
+                              <div>
+                                <label className="block text-xs font-medium text-zinc-600 mb-1">Contract Duration</label>
+                                <input
+                                  type="text"
+                                  maxLength={80}
+                                  value={contractDuration}
+                                  onChange={(e) => setContractDuration(e.target.value)}
+                                  placeholder="e.g. Permanent / 12 months"
+                                  className="saas-input text-xs"
+                                />
+                              </div>
+                              <div>
+                                <label className="block text-xs font-medium text-zinc-600 mb-1">Workplace / Office</label>
+                                <input
+                                  type="text"
+                                  maxLength={160}
+                                  value={workplaceLocation}
+                                  onChange={(e) => setWorkplaceLocation(e.target.value)}
+                                  placeholder="e.g. Banani, Dhaka"
+                                  className="saas-input text-xs"
+                                />
+                              </div>
+                            </div>
+                            <div>
+                              <label className="block text-xs font-medium text-zinc-600 mb-1">Remote Work Conditions</label>
+                              <input
+                                type="text"
+                                maxLength={200}
+                                value={remoteConditions}
+                                onChange={(e) => setRemoteConditions(e.target.value)}
+                                placeholder="e.g. 2 days remote/week after probation"
+                                className="saas-input text-xs"
+                              />
+                            </div>
                           </div>
                         )}
                       </div>
@@ -4913,6 +5530,23 @@ export const CompanyDashboard: React.FC<CompanyDashboardProps> = ({
                             </div>
                             <div>
                               <label className="block text-xs font-medium text-zinc-600 mb-1">
+                                Education Requirement Policy
+                              </label>
+                              <select
+                                value={educationMode}
+                                onChange={(e) => setEducationMode(e.target.value as EducationMode | '')}
+                                className="saas-input text-xs"
+                              >
+                                <option value="">Unspecified (optional)</option>
+                                <option value="mandatory">Mandatory Degree</option>
+                                <option value="preferred">Preferred Degree</option>
+                                <option value="equivalent">Equivalent Experience Accepted</option>
+                                <option value="none">No Specific Degree Required</option>
+                                <option value="custom">Custom Requirement</option>
+                              </select>
+                            </div>
+                            <div>
+                              <label className="block text-xs font-medium text-zinc-600 mb-1">
                                 Mandatory Education (Optional — leave blank if open)
                               </label>
                               <input
@@ -4935,6 +5569,19 @@ export const CompanyDashboard: React.FC<CompanyDashboardProps> = ({
                                 onChange={(e) => setEducationPreferred(e.target.value)}
                                 placeholder="e.g. MBA or relevant certification"
                                 className="saas-input"
+                              />
+                            </div>
+                            <div>
+                              <label className="block text-xs font-medium text-zinc-600 mb-1">
+                                Education Notes (optional)
+                              </label>
+                              <input
+                                type="text"
+                                maxLength={300}
+                                value={educationNotes}
+                                onChange={(e) => setEducationNotes(e.target.value)}
+                                placeholder="e.g. Strong portfolio or industry certification valued equally"
+                                className="saas-input text-xs"
                               />
                             </div>
                           </div>
@@ -4972,41 +5619,100 @@ export const CompanyDashboard: React.FC<CompanyDashboardProps> = ({
                               <span>Disclose salary publicly on job ad</span>
                             </label>
                             {salaryDisclosed && (
-                              <div className="grid grid-cols-3 gap-2.5">
-                                <div>
-                                  <label className="block text-[11px] font-medium text-zinc-600 mb-1">Currency</label>
-                                  <input
-                                    type="text"
-                                    maxLength={10}
-                                    value={salaryCurrency}
-                                    onChange={(e) => setSalaryCurrency(e.target.value)}
-                                    placeholder="BDT"
-                                    className="saas-input font-mono text-xs"
-                                  />
+                              <div className="space-y-2.5">
+                                <div className="grid grid-cols-3 gap-2.5">
+                                  <div>
+                                    <label className="block text-[11px] font-medium text-zinc-600 mb-1">Currency</label>
+                                    <input
+                                      type="text"
+                                      maxLength={10}
+                                      value={salaryCurrency}
+                                      onChange={(e) => setSalaryCurrency(e.target.value)}
+                                      placeholder="BDT"
+                                      className="saas-input font-mono text-xs"
+                                    />
+                                  </div>
+                                  <div>
+                                    <label className="block text-[11px] font-medium text-zinc-600 mb-1">Min Salary</label>
+                                    <input
+                                      type="number"
+                                      min={0}
+                                      value={salaryMin}
+                                      onChange={(e) => setSalaryMin(e.target.value)}
+                                      placeholder="60000"
+                                      className="saas-input font-mono text-xs tabular-nums"
+                                    />
+                                  </div>
+                                  <div>
+                                    <label className="block text-[11px] font-medium text-zinc-600 mb-1">Max Salary</label>
+                                    <input
+                                      type="number"
+                                      min={0}
+                                      value={salaryMax}
+                                      onChange={(e) => setSalaryMax(e.target.value)}
+                                      placeholder="85000"
+                                      className="saas-input font-mono text-xs tabular-nums"
+                                    />
+                                  </div>
                                 </div>
-                                <div>
-                                  <label className="block text-[11px] font-medium text-zinc-600 mb-1">Range</label>
-                                  <input
-                                    type="text"
-                                    maxLength={60}
-                                    value={salaryRange}
-                                    onChange={(e) => setSalaryRange(e.target.value)}
-                                    placeholder="60,000-85,000"
-                                    className="saas-input font-mono text-xs"
-                                  />
+                                <div className="grid grid-cols-2 gap-2.5">
+                                  <div>
+                                    <label className="block text-[11px] font-medium text-zinc-600 mb-1">Custom Range Text (optional)</label>
+                                    <input
+                                      type="text"
+                                      maxLength={60}
+                                      value={salaryRange}
+                                      onChange={(e) => setSalaryRange(e.target.value)}
+                                      placeholder="60,000-85,000"
+                                      className="saas-input font-mono text-xs"
+                                    />
+                                  </div>
+                                  <div>
+                                    <label className="block text-[11px] font-medium text-zinc-600 mb-1">Period</label>
+                                    <select
+                                      value={salaryPeriod}
+                                      onChange={(e) => setSalaryPeriod(e.target.value as SalaryPeriod)}
+                                      className="saas-input text-xs"
+                                    >
+                                      <option value="monthly">Monthly</option>
+                                      <option value="annual">Annual</option>
+                                      <option value="hourly">Hourly</option>
+                                      <option value="project">Project</option>
+                                    </select>
+                                  </div>
                                 </div>
-                                <div>
-                                  <label className="block text-[11px] font-medium text-zinc-600 mb-1">Period</label>
-                                  <select
-                                    value={salaryPeriod}
-                                    onChange={(e) => setSalaryPeriod(e.target.value as SalaryPeriod)}
-                                    className="saas-input text-xs"
-                                  >
-                                    <option value="monthly">Monthly</option>
-                                    <option value="annual">Annual</option>
-                                    <option value="hourly">Hourly</option>
-                                    <option value="project">Project</option>
-                                  </select>
+                                <label className="flex items-center gap-2 text-xs text-zinc-700 cursor-pointer">
+                                  <input
+                                    type="checkbox"
+                                    checked={salaryNegotiable}
+                                    onChange={(e) => setSalaryNegotiable(e.target.checked)}
+                                    className="rounded border-zinc-300 text-zinc-950 focus:ring-zinc-900"
+                                  />
+                                  <span>Salary is negotiable</span>
+                                </label>
+                                <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
+                                  <div>
+                                    <label className="block text-[11px] font-medium text-zinc-600 mb-1">Performance Bonuses</label>
+                                    <input
+                                      type="text"
+                                      maxLength={160}
+                                      value={performanceBonus}
+                                      onChange={(e) => setPerformanceBonus(e.target.value)}
+                                      placeholder="e.g. Quarterly KPI bonus"
+                                      className="saas-input text-xs"
+                                    />
+                                  </div>
+                                  <div>
+                                    <label className="block text-[11px] font-medium text-zinc-600 mb-1">Other Compensation</label>
+                                    <input
+                                      type="text"
+                                      maxLength={240}
+                                      value={otherCompensation}
+                                      onChange={(e) => setOtherCompensation(e.target.value)}
+                                      placeholder="e.g. Equity, commission"
+                                      className="saas-input text-xs"
+                                    />
+                                  </div>
                                 </div>
                               </div>
                             )}
@@ -5024,10 +5730,14 @@ export const CompanyDashboard: React.FC<CompanyDashboardProps> = ({
                               <div className="flex flex-wrap gap-1.5 mt-1.5">
                                 {[
                                   'Festival Bonus',
+                                  'Annual Bonus',
                                   'Health Insurance',
+                                  'Provident Fund',
                                   'Paid Leave',
-                                  'Performance Bonus',
-                                  'Learning Budget',
+                                  'Transport Allowance',
+                                  'Food Allowance',
+                                  'Remote Work Benefits',
+                                  'Professional Development',
                                 ].map((perk) => (
                                   <button
                                     key={perk}
@@ -5131,6 +5841,84 @@ export const CompanyDashboard: React.FC<CompanyDashboardProps> = ({
                                 className="saas-input text-xs leading-relaxed"
                               />
                             </div>
+                            <div>
+                              <label className="block text-xs font-medium text-zinc-600 mb-1">
+                                About the Team (optional)
+                              </label>
+                              <textarea
+                                rows={2}
+                                maxLength={800}
+                                value={aboutTheTeamInput}
+                                onChange={(e) => setAboutTheTeamInput(e.target.value)}
+                                placeholder="Team size, collaboration style, or who this role works with..."
+                                className="saas-input text-xs leading-relaxed"
+                              />
+                            </div>
+                            <div>
+                              <label className="block text-xs font-medium text-zinc-600 mb-1">
+                                Career Growth &amp; Learning (optional)
+                              </label>
+                              <textarea
+                                rows={2}
+                                maxLength={800}
+                                value={careerGrowthInput}
+                                onChange={(e) => setCareerGrowthInput(e.target.value)}
+                                placeholder="Mentorship, promotion path, or training opportunities..."
+                                className="saas-input text-xs leading-relaxed"
+                              />
+                            </div>
+                            <div>
+                              <label className="block text-xs font-medium text-zinc-600 mb-1">
+                                Additional Public Information (optional)
+                              </label>
+                              <textarea
+                                rows={2}
+                                maxLength={800}
+                                value={additionalInfoInput}
+                                onChange={(e) => setAdditionalInfoInput(e.target.value)}
+                                placeholder="Any extra public context candidates should know..."
+                                className="saas-input text-xs leading-relaxed"
+                              />
+                            </div>
+                          </div>
+                        )}
+                      </div>
+
+                      {/* Section 5: Strictly Private Internal Notes */}
+                      <div className="pt-3 border-t border-zinc-950/[0.08] space-y-3.5">
+                        <button
+                          type="button"
+                          onClick={() =>
+                            setOpenStudioSections((s) => ({ ...s, privacy: !s.privacy }))
+                          }
+                          className="w-full flex items-center justify-between text-left"
+                        >
+                          <div>
+                            <p className="text-xs font-semibold text-zinc-950 flex items-center gap-1.5">
+                              <Lock className="w-3.5 h-3.5 text-zinc-500" />
+                              <span>Internal Recruiter Notes (Private)</span>
+                            </p>
+                            <p className="text-[11px] text-zinc-500">Stored privately — never shown on the public job page</p>
+                          </div>
+                          {openStudioSections.privacy ? (
+                            <ChevronUp className="w-4 h-4 text-zinc-400 shrink-0" />
+                          ) : (
+                            <ChevronDown className="w-4 h-4 text-zinc-400 shrink-0" />
+                          )}
+                        </button>
+                        {openStudioSections.privacy && (
+                          <div className="pt-1">
+                            <textarea
+                              rows={3}
+                              maxLength={1500}
+                              value={internalNotes}
+                              onChange={(e) => setInternalNotes(e.target.value)}
+                              placeholder="Confidential hiring manager budget notes, interview panel names, or internal deadlines..."
+                              className="saas-input text-xs leading-relaxed bg-zinc-50"
+                            />
+                            <p className="text-[11px] text-zinc-400 mt-1">
+                              Protected by Firestore access rules: only your company account and admins can read this note.
+                            </p>
                           </div>
                         )}
                       </div>
@@ -5249,8 +6037,23 @@ export const CompanyDashboard: React.FC<CompanyDashboardProps> = ({
                                           className="saas-btn-secondary px-3 py-1.5"
                                         >
                                           {copiedId === `pub-post-${studioJob.id}` ? <Check className="w-3.5 h-3.5 text-zinc-950" /> : <Copy className="w-3.5 h-3.5" />}
-                                          <span>{copiedId === `pub-post-${studioJob.id}` ? 'Social Post Copied' : 'Copy Social Post'}</span>
+                                          <span>{copiedId === `pub-post-${studioJob.id}` ? 'Facebook Copied' : 'Copy Facebook Post'}</span>
                                         </button>
+                                        {studioJob.postingDetails?.linkedinPost && (
+                                          <button
+                                            type="button"
+                                            onClick={() =>
+                                              void copyToClipboard(
+                                                studioJob.postingDetails?.linkedinPost || '',
+                                                `pub-li-${studioJob.id}`
+                                              )
+                                            }
+                                            className="saas-btn-secondary px-3 py-1.5"
+                                          >
+                                            {copiedId === `pub-li-${studioJob.id}` ? <Check className="w-3.5 h-3.5 text-zinc-950" /> : <Copy className="w-3.5 h-3.5" />}
+                                            <span>{copiedId === `pub-li-${studioJob.id}` ? 'LinkedIn Copied' : 'Copy LinkedIn Post'}</span>
+                                          </button>
+                                        )}
                                         <a
                                           href={getFacebookShareHref(studioJob)}
                                           target="_blank"
@@ -5268,6 +6071,14 @@ export const CompanyDashboard: React.FC<CompanyDashboardProps> = ({
                                         >
                                           LinkedIn
                                         </a>
+                                        <button
+                                          type="button"
+                                          disabled={busyJobId === studioJob.id}
+                                          onClick={() => void handleToggleJobPublish(studioJob)}
+                                          className="saas-btn-secondary px-3 py-1.5"
+                                        >
+                                          <span>Pause Intake</span>
+                                        </button>
                                       </>
                                     )}
                                     <button
@@ -5367,7 +6178,7 @@ export const CompanyDashboard: React.FC<CompanyDashboardProps> = ({
                             </div>
 
                             <div className="flex flex-wrap items-center justify-between gap-2">
-                              <div className="flex items-center p-0.5 bg-zinc-100 rounded-lg text-xs">
+                              <div className="flex flex-wrap items-center p-0.5 bg-zinc-100 rounded-lg text-xs">
                                 <button
                                   type="button"
                                   onClick={() => setJobPreviewMode('edit')}
@@ -5376,6 +6187,24 @@ export const CompanyDashboard: React.FC<CompanyDashboardProps> = ({
                                   }`}
                                 >
                                   Edit Sections
+                                </button>
+                                <button
+                                  type="button"
+                                  onClick={() => setJobPreviewMode('form')}
+                                  className={`px-3 py-1.5 rounded-md font-medium transition-colors whitespace-nowrap ${
+                                    jobPreviewMode === 'form' ? 'bg-white text-zinc-950 shadow-2xs' : 'text-zinc-600 hover:text-zinc-900'
+                                  }`}
+                                >
+                                  Form Builder{applicationFields.length > 0 ? ` (${applicationFields.length})` : ''}
+                                </button>
+                                <button
+                                  type="button"
+                                  onClick={() => setJobPreviewMode('customize')}
+                                  className={`px-3 py-1.5 rounded-md font-medium transition-colors whitespace-nowrap ${
+                                    jobPreviewMode === 'customize' ? 'bg-white text-zinc-950 shadow-2xs' : 'text-zinc-600 hover:text-zinc-900'
+                                  }`}
+                                >
+                                  Page &amp; Branding
                                 </button>
                                 <button
                                   type="button"
@@ -5469,7 +6298,9 @@ export const CompanyDashboard: React.FC<CompanyDashboardProps> = ({
                                   ['Make responsibilities outcome-focused with concrete contributions', 'responsibilities', 'Outcome-Focused'],
                                   ['Tighten the job summary into 2-3 compelling, mobile-scannable sentences', 'summary', 'Improve Summary'],
                                   ['Refine the company overview using only verified company facts', 'companyOverview', 'Improve Company Intro'],
-                                  ['Write a fresh, engaging, accurate social hiring post', 'facebookPost', 'Improve Social Copy'],
+                                  ['Refine career growth opportunities strictly from provided facts without inventing promises', 'careerGrowth', 'Career Growth'],
+                                  ['Write a crisp, factual LinkedIn hiring post with {{APPLY_LINK}}', 'linkedinPost', 'Improve LinkedIn Copy'],
+                                  ['Write a fresh, engaging, accurate Facebook hiring post with {{APPLY_LINK}}', 'facebookPost', 'Improve Facebook Copy'],
                                 ] as const
                               ).map(([promptText, target, label]) => (
                                 <button
@@ -5533,6 +6364,27 @@ export const CompanyDashboard: React.FC<CompanyDashboardProps> = ({
                                   qualifications: generatedDraft.qualifications,
                                   postingDetails: buildCurrentPostingDetails(),
                                 }}
+                              />
+                            </div>
+                          )}
+
+                          {/* MODE: CUSTOM APPLICATION FORM BUILDER */}
+                          {jobPreviewMode === 'form' && (
+                            <div className="rounded-xl border border-zinc-950/[0.08] bg-white p-4 sm:p-5">
+                              <ApplicationFormBuilder
+                                fields={applicationFields}
+                                onChange={setApplicationFields}
+                              />
+                            </div>
+                          )}
+
+                          {/* MODE: PAGE & BRANDING CUSTOMIZER */}
+                          {jobPreviewMode === 'customize' && (
+                            <div className="rounded-xl border border-zinc-950/[0.08] bg-white p-4 sm:p-5">
+                              <JobPageCustomizer
+                                value={pageConfig}
+                                companyName={companyNameInput.trim() || 'Hiring Company'}
+                                onChange={setPageConfig}
                               />
                             </div>
                           )}
@@ -5795,32 +6647,112 @@ export const CompanyDashboard: React.FC<CompanyDashboardProps> = ({
                                 )}
                               </div>
 
-                              <div className="pt-3 border-t border-zinc-950/[0.08]">
-                                <div className="flex items-center justify-between gap-2 mb-1.5">
-                                  <label className="text-xs font-medium text-zinc-700">
-                                    11. Social Share Post Copy (Application URL auto-inserted on Publish)
+                              <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+                                <div>
+                                  <label className="block text-xs font-medium text-zinc-600 mb-1">
+                                    About the Team (optional)
                                   </label>
-                                  <div className="flex items-center gap-3 text-[11px] text-zinc-500">
-                                    <span className="font-mono tabular-nums">{generatedDraft.facebookPost.length}/3000</span>
-                                    <button
-                                      type="button"
-                                      onClick={() => void copyToClipboard(generatedDraft.facebookPost, 'draft-social-copy')}
-                                      className="inline-flex items-center gap-1 font-medium text-zinc-900 hover:text-zinc-950 hover:underline"
-                                    >
-                                      {copiedId === 'draft-social-copy' ? <Check className="w-3 h-3 text-zinc-950" /> : <Copy className="w-3 h-3" />}
-                                      <span>{copiedId === 'draft-social-copy' ? 'Copied' : 'Copy Post Text'}</span>
-                                    </button>
-                                  </div>
+                                  <textarea
+                                    rows={2}
+                                    maxLength={800}
+                                    value={generatedDraft.aboutTheTeam || ''}
+                                    onChange={(e) => {
+                                      setGeneratedDraft({ ...generatedDraft, aboutTheTeam: e.target.value });
+                                      setAboutTheTeamInput(e.target.value);
+                                    }}
+                                    className="saas-input text-xs leading-relaxed"
+                                  />
                                 </div>
+                                <div>
+                                  <label className="block text-xs font-medium text-zinc-600 mb-1">
+                                    Career Growth (optional)
+                                  </label>
+                                  <textarea
+                                    rows={2}
+                                    maxLength={800}
+                                    value={generatedDraft.careerGrowth || ''}
+                                    onChange={(e) => {
+                                      setGeneratedDraft({ ...generatedDraft, careerGrowth: e.target.value });
+                                      setCareerGrowthInput(e.target.value);
+                                    }}
+                                    className="saas-input text-xs leading-relaxed"
+                                  />
+                                </div>
+                              </div>
+
+                              <div>
+                                <label className="block text-xs font-medium text-zinc-600 mb-1">
+                                  Additional Public Information (optional)
+                                </label>
                                 <textarea
-                                  rows={5}
-                                  maxLength={3000}
-                                  value={generatedDraft.facebookPost}
-                                  onChange={(e) =>
-                                    setGeneratedDraft({ ...generatedDraft, facebookPost: e.target.value })
-                                  }
+                                  rows={2}
+                                  maxLength={800}
+                                  value={generatedDraft.additionalInfo || ''}
+                                  onChange={(e) => {
+                                    setGeneratedDraft({ ...generatedDraft, additionalInfo: e.target.value });
+                                    setAdditionalInfoInput(e.target.value);
+                                  }}
                                   className="saas-input text-xs leading-relaxed"
                                 />
+                              </div>
+
+                              <div className="pt-3 border-t border-zinc-950/[0.08] space-y-4">
+                                <div>
+                                  <div className="flex items-center justify-between gap-2 mb-1.5">
+                                    <label className="text-xs font-medium text-zinc-700">
+                                      11. Facebook Post Copy (Application URL auto-inserted on Publish)
+                                    </label>
+                                    <div className="flex items-center gap-3 text-[11px] text-zinc-500">
+                                      <span className="font-mono tabular-nums">{generatedDraft.facebookPost.length}/3000</span>
+                                      <button
+                                        type="button"
+                                        onClick={() => void copyToClipboard(generatedDraft.facebookPost, 'draft-social-copy')}
+                                        className="inline-flex items-center gap-1 font-medium text-zinc-900 hover:text-zinc-950 hover:underline"
+                                      >
+                                        {copiedId === 'draft-social-copy' ? <Check className="w-3 h-3 text-zinc-950" /> : <Copy className="w-3 h-3" />}
+                                        <span>{copiedId === 'draft-social-copy' ? 'Copied' : 'Copy Facebook'}</span>
+                                      </button>
+                                    </div>
+                                  </div>
+                                  <textarea
+                                    rows={4}
+                                    maxLength={3000}
+                                    value={generatedDraft.facebookPost}
+                                    onChange={(e) =>
+                                      setGeneratedDraft({ ...generatedDraft, facebookPost: e.target.value })
+                                    }
+                                    className="saas-input text-xs leading-relaxed"
+                                  />
+                                </div>
+
+                                <div>
+                                  <div className="flex items-center justify-between gap-2 mb-1.5">
+                                    <label className="text-xs font-medium text-zinc-700">
+                                      12. LinkedIn Post Copy (Professional format · optional)
+                                    </label>
+                                    <div className="flex items-center gap-3 text-[11px] text-zinc-500">
+                                      <span className="font-mono tabular-nums">{(generatedDraft.linkedinPost || '').length}/3000</span>
+                                      <button
+                                        type="button"
+                                        onClick={() => void copyToClipboard(generatedDraft.linkedinPost || '', 'draft-linkedin-copy')}
+                                        className="inline-flex items-center gap-1 font-medium text-zinc-900 hover:text-zinc-950 hover:underline"
+                                      >
+                                        {copiedId === 'draft-linkedin-copy' ? <Check className="w-3 h-3 text-zinc-950" /> : <Copy className="w-3 h-3" />}
+                                        <span>{copiedId === 'draft-linkedin-copy' ? 'Copied' : 'Copy LinkedIn'}</span>
+                                      </button>
+                                    </div>
+                                  </div>
+                                  <textarea
+                                    rows={4}
+                                    maxLength={3000}
+                                    value={generatedDraft.linkedinPost || ''}
+                                    onChange={(e) =>
+                                      setGeneratedDraft({ ...generatedDraft, linkedinPost: e.target.value })
+                                    }
+                                    placeholder="Optional tailored LinkedIn post copy with {{APPLY_LINK}}..."
+                                    className="saas-input text-xs leading-relaxed"
+                                  />
+                                </div>
                               </div>
                             </div>
                           )}
@@ -7635,6 +8567,113 @@ export const CompanyDashboard: React.FC<CompanyDashboardProps> = ({
                   {inspectedApp.skills.length > 0 ? inspectedApp.skills.join(' · ') : 'No skills extracted'}
                 </p>
               </div>
+
+              {inspectedApp.candidateProfile && (
+                <div className="rounded-xl border border-zinc-950/[0.08] bg-zinc-50/70 p-4 space-y-3 text-xs">
+                  <p className="font-semibold text-zinc-900">Structured Candidate Profile</p>
+                  {(inspectedApp.candidateProfile.githubUrl ||
+                    inspectedApp.candidateProfile.portfolioUrl ||
+                    (inspectedApp.candidateProfile.otherLinks || []).length > 0) && (
+                    <div className="flex flex-wrap items-center gap-3">
+                      {inspectedApp.candidateProfile.githubUrl && /^https?:\/\//i.test(inspectedApp.candidateProfile.githubUrl) && (
+                        <a
+                          href={inspectedApp.candidateProfile.githubUrl}
+                          target="_blank"
+                          rel="noopener noreferrer"
+                          className="inline-flex items-center gap-1 font-medium text-zinc-900 underline"
+                        >
+                          <ExternalLink className="w-3 h-3" />
+                          <span>GitHub</span>
+                        </a>
+                      )}
+                      {inspectedApp.candidateProfile.portfolioUrl && /^https?:\/\//i.test(inspectedApp.candidateProfile.portfolioUrl) && (
+                        <a
+                          href={inspectedApp.candidateProfile.portfolioUrl}
+                          target="_blank"
+                          rel="noopener noreferrer"
+                          className="inline-flex items-center gap-1 font-medium text-zinc-900 underline"
+                        >
+                          <ExternalLink className="w-3 h-3" />
+                          <span>Portfolio</span>
+                        </a>
+                      )}
+                      {(inspectedApp.candidateProfile.otherLinks || [])
+                        .filter((url) => /^https?:\/\//i.test(url))
+                        .slice(0, 5)
+                        .map((url, idx) => (
+                          <a
+                            key={`${url}-${idx}`}
+                            href={url}
+                            target="_blank"
+                            rel="noopener noreferrer"
+                            className="inline-flex items-center gap-1 font-medium text-zinc-700 underline truncate max-w-[200px]"
+                          >
+                            <ExternalLink className="w-3 h-3 shrink-0" />
+                            <span className="truncate">{url.replace(/^https?:\/\//i, '')}</span>
+                          </a>
+                        ))}
+                    </div>
+                  )}
+                  {(inspectedApp.candidateProfile.workExperience || []).length > 0 && (
+                    <div>
+                      <p className="font-medium text-zinc-600 mb-1">Work Experience</p>
+                      <ul className="list-disc pl-4 space-y-1 text-zinc-800 leading-relaxed">
+                        {inspectedApp.candidateProfile.workExperience!.slice(0, 8).map((item, idx) => (
+                          <li key={idx}>{item}</li>
+                        ))}
+                      </ul>
+                    </div>
+                  )}
+                  {(inspectedApp.candidateProfile.projects || []).length > 0 && (
+                    <div>
+                      <p className="font-medium text-zinc-600 mb-1">Projects</p>
+                      <ul className="list-disc pl-4 space-y-1 text-zinc-800 leading-relaxed">
+                        {inspectedApp.candidateProfile.projects!.slice(0, 8).map((item, idx) => (
+                          <li key={idx}>{item}</li>
+                        ))}
+                      </ul>
+                    </div>
+                  )}
+                  {(inspectedApp.candidateProfile.certifications || []).length > 0 && (
+                    <div>
+                      <p className="font-medium text-zinc-600 mb-1">Certifications</p>
+                      <ul className="list-disc pl-4 space-y-1 text-zinc-800 leading-relaxed">
+                        {inspectedApp.candidateProfile.certifications!.slice(0, 8).map((item, idx) => (
+                          <li key={idx}>{item}</li>
+                        ))}
+                      </ul>
+                    </div>
+                  )}
+                </div>
+              )}
+
+              {inspectedApp.customResponses && inspectedApp.customResponses.length > 0 && (
+                <div className="rounded-xl border border-zinc-950/[0.08] bg-white p-4 space-y-2.5 text-xs">
+                  <p className="font-semibold text-zinc-900">Application Form Responses</p>
+                  <div className="divide-y divide-zinc-950/[0.06]">
+                    {inspectedApp.customResponses.map((resp, idx) => (
+                      <div key={`${resp.fieldId}-${idx}`} className="py-2 first:pt-0 last:pb-0">
+                        <p className="text-[11px] font-medium text-zinc-500">{resp.label}</p>
+                        {resp.type === 'url' && /^https?:\/\//i.test(resp.value) ? (
+                          <a
+                            href={resp.value}
+                            target="_blank"
+                            rel="noopener noreferrer"
+                            className="inline-flex items-center gap-1 text-zinc-900 font-medium underline mt-0.5 break-all"
+                          >
+                            <ExternalLink className="w-3 h-3 shrink-0" />
+                            <span>{resp.value}</span>
+                          </a>
+                        ) : (
+                          <p className="text-zinc-800 mt-0.5 whitespace-pre-wrap break-words">
+                            {resp.value || '—'}
+                          </p>
+                        )}
+                      </div>
+                    ))}
+                  </div>
+                </div>
+              )}
 
               {inspectedApp.aiScore > 0 && (
                 <div className="grid grid-cols-1 sm:grid-cols-2 gap-4 text-xs">

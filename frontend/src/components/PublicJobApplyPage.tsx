@@ -4,7 +4,7 @@ import { Upload, CheckCircle2, FileText, ArrowLeft, Loader2, ChevronDown, X, Cop
 import { db, generateSafeId, handleFirestoreError, OperationType } from '../lib/firebase';
 import { apiExtractCv, apiPrepareApplication, apiRollbackPrepareApplication, ApiError } from '../lib/api';
 import { JobPostingPreview } from './JobPostingPreview';
-import type { JobPost } from '../types';
+import type { CandidateStructuredProfile, CustomApplicationField, CustomFieldResponse, JobPost } from '../types';
 
 interface PublicJobApplyPageProps {
   jobId: string;
@@ -118,6 +118,14 @@ export const PublicJobApplyPage: React.FC<PublicJobApplyPageProps> = ({ jobId, o
   const [summary, setSummary] = useState('');
   const [cvText, setCvText] = useState('');
   const [cvFileName, setCvFileName] = useState('');
+  const [showStructuredDetails, setShowStructuredDetails] = useState(false);
+  const [githubUrl, setGithubUrl] = useState('');
+  const [portfolioUrl, setPortfolioUrl] = useState('');
+  const [otherLinksText, setOtherLinksText] = useState('');
+  const [workExpText, setWorkExpText] = useState('');
+  const [projectsText, setProjectsText] = useState('');
+  const [certificationsText, setCertificationsText] = useState('');
+  const [customValues, setCustomValues] = useState<Record<string, string>>({});
 
   const turnstileSiteKey = ((import.meta.env.VITE_TURNSTILE_SITE_KEY as string | undefined) || '').trim();
   const turnstileRef = useRef<HTMLDivElement | null>(null);
@@ -199,12 +207,15 @@ export const PublicJobApplyPage: React.FC<PublicJobApplyPageProps> = ({ jobId, o
           setLoadError('This job posting could not be found or has been archived.');
         } else {
           const data = { id: snap.id, ...(snap.data() as Omit<JobPost, 'id'>) };
-          if (data.status !== 'published') {
+          const pubState = data.postingDetails?.publishingState;
+          if (data.status !== 'published' || (pubState && pubState !== 'active')) {
             setJob((prev) => (prev && submittedRef ? prev : null));
             setLoadError(
-              data.status === 'screening' || data.status === 'mock_interview' || data.status === 'final_interview'
-                ? 'Applications are now closed — the hiring team has moved to screening and interviews.'
-                : 'This position is no longer accepting new applications.'
+              pubState === 'paused'
+                ? 'Applications are temporarily paused for this role. Please check back later.'
+                : data.status === 'screening' || data.status === 'mock_interview' || data.status === 'final_interview'
+                  ? 'Applications are now closed — the hiring team has moved to screening and interviews.'
+                  : 'This position is no longer accepting new applications.'
             );
           } else {
             setLoadError('');
@@ -252,6 +263,24 @@ export const PublicJobApplyPage: React.FC<PublicJobApplyPageProps> = ({ jobId, o
       setSummary(data.summary || '');
       setCvText(data.cvText || compressCvTextClient(pastedCv));
       setCvFileName(data.cvFileName || fileToUse?.name || 'pasted-cv.txt');
+      const sp = data.structuredProfile;
+      if (sp) {
+        if (sp.githubUrl) setGithubUrl(sp.githubUrl);
+        if (sp.portfolioUrl) setPortfolioUrl(sp.portfolioUrl);
+        if (sp.otherLinks?.length) setOtherLinksText(sp.otherLinks.join('\n'));
+        if (sp.workExperience?.length) setWorkExpText(sp.workExperience.join('\n'));
+        if (sp.projects?.length) setProjectsText(sp.projects.join('\n'));
+        if (sp.certifications?.length) setCertificationsText(sp.certifications.join('\n'));
+        if (
+          sp.githubUrl ||
+          sp.portfolioUrl ||
+          sp.workExperience?.length ||
+          sp.projects?.length ||
+          sp.certifications?.length
+        ) {
+          setShowStructuredDetails(true);
+        }
+      }
 
       if (data.meta?.fallbackUsed) {
         if (data.meta.fallbackReason === 'pdf_requires_ocr' || data.meta.fallbackReason === 'pdf_requires_gemini') {
@@ -268,8 +297,10 @@ export const PublicJobApplyPage: React.FC<PublicJobApplyPageProps> = ({ jobId, o
         setExtractNotice(`OCR applied (${ocrLabel}) — review extracted details below before submitting.`);
       } else if ((data.meta?.compressionSavedPct ?? 0) >= 15) {
         setExtractNotice(
-          `CV parsed & compressed (~${data.meta.compressionSavedPct}% smaller) for fast review and minimal storage.`
+          `Details auto-filled and separated into structured fields (~${data.meta.compressionSavedPct}% smaller). Please review before submitting.`
         );
+      } else {
+        setExtractNotice('Details auto-filled from your CV. Please verify each section before submitting.');
       }
     } catch (err) {
       setExtractError(err instanceof Error ? err.message : 'CV extraction failed.');
@@ -370,6 +401,53 @@ export const PublicJobApplyPage: React.FC<PublicJobApplyPageProps> = ({ jobId, o
       .filter(Boolean)
       .slice(0, 20);
 
+    const customFields: CustomApplicationField[] = (job.postingDetails?.applicationFields || []).slice(0, 15);
+    for (const field of customFields) {
+      const rawVal = (customValues[field.id] || '').trim();
+      if (field.required && !rawVal) {
+        setSubmitError(`Please complete required field: ${field.label}.`);
+        return;
+      }
+      if (rawVal && field.type === 'url' && !/^https?:\/\//i.test(rawVal)) {
+        setSubmitError(`Please enter a valid http(s) URL for: ${field.label}.`);
+        return;
+      }
+    }
+
+    const customResponses: CustomFieldResponse[] = customFields
+      .map((field) => ({
+        fieldId: field.id,
+        label: field.label.slice(0, 100),
+        type: field.type,
+        value: (customValues[field.id] || '').trim().slice(0, 600),
+      }))
+      .filter((r) => r.value.length > 0);
+
+    const safeLines = (raw: string, limit: number, maxLen = 200) =>
+      raw
+        .split('\n')
+        .map((s) => s.trim().slice(0, maxLen))
+        .filter(Boolean)
+        .slice(0, limit);
+    const safeUrl = (raw: string) => {
+      const trimmed = raw.trim().slice(0, 200);
+      return /^https?:\/\//i.test(trimmed) ? trimmed : '';
+    };
+
+    const candidateProfile: CandidateStructuredProfile = {
+      ...(safeLines(workExpText, 8).length > 0 ? { workExperience: safeLines(workExpText, 8) } : {}),
+      ...(safeLines(projectsText, 6).length > 0 ? { projects: safeLines(projectsText, 6) } : {}),
+      ...(safeLines(certificationsText, 6, 160).length > 0
+        ? { certifications: safeLines(certificationsText, 6, 160) }
+        : {}),
+      ...(safeUrl(githubUrl) ? { githubUrl: safeUrl(githubUrl) } : {}),
+      ...(safeUrl(portfolioUrl) ? { portfolioUrl: safeUrl(portfolioUrl) } : {}),
+      ...(safeLines(otherLinksText, 6).filter((u) => /^https?:\/\//i.test(u)).length > 0
+        ? { otherLinks: safeLines(otherLinksText, 6).filter((u) => /^https?:\/\//i.test(u)) }
+        : {}),
+    };
+    const hasProfileData = Object.keys(candidateProfile).length > 0;
+
     const appId = generateSafeId('app');
     const path = `jobs/${job.id}/applications/${appId}`;
     setSubmitting(true);
@@ -410,6 +488,8 @@ export const PublicJobApplyPage: React.FC<PublicJobApplyPageProps> = ({ jobId, o
         reviewerNote: '',
         manualOverride: 'none',
         statusToken: prep.statusToken,
+        ...(hasProfileData ? { candidateProfile } : {}),
+        ...(customResponses.length > 0 ? { customResponses } : {}),
         createdAt: serverTimestamp(),
         updatedAt: serverTimestamp(),
       });
@@ -886,6 +966,223 @@ export const PublicJobApplyPage: React.FC<PublicJobApplyPageProps> = ({ jobId, o
                   />
                 </div>
 
+                {/* Structured Editable CV Details (Projects, Experience, Certifications, Links) */}
+                <div className="pt-3 border-t border-zinc-950/[0.08] space-y-3">
+                  <button
+                    type="button"
+                    onClick={() => setShowStructuredDetails((v) => !v)}
+                    className="w-full flex items-center justify-between text-left"
+                  >
+                    <div>
+                      <p className="text-xs font-semibold text-zinc-900">
+                        Links, Experience &amp; Projects ({applyCopy.optional})
+                      </p>
+                      <p className="text-[11px] text-zinc-500">
+                        Separate from your summary — review or add GitHub, portfolio, certifications, and roles.
+                      </p>
+                    </div>
+                    <ChevronDown
+                      className={`w-4 h-4 text-zinc-400 shrink-0 transition-transform ${
+                        showStructuredDetails ? 'rotate-180' : ''
+                      }`}
+                    />
+                  </button>
+                  {showStructuredDetails && (
+                    <div className="space-y-3 pt-1">
+                      <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                        <div>
+                          <label className="block text-[11px] font-medium text-zinc-600 mb-1">
+                            GitHub URL
+                          </label>
+                          <input
+                            type="url"
+                            value={githubUrl}
+                            onChange={(e) => setGithubUrl(e.target.value)}
+                            placeholder="https://github.com/username"
+                            className="saas-input text-xs"
+                          />
+                        </div>
+                        <div>
+                          <label className="block text-[11px] font-medium text-zinc-600 mb-1">
+                            Portfolio URL
+                          </label>
+                          <input
+                            type="url"
+                            value={portfolioUrl}
+                            onChange={(e) => setPortfolioUrl(e.target.value)}
+                            placeholder="https://yourportfolio.com"
+                            className="saas-input text-xs"
+                          />
+                        </div>
+                      </div>
+                      <div>
+                        <label className="block text-[11px] font-medium text-zinc-600 mb-1">
+                          Other Links (one URL per line)
+                        </label>
+                        <textarea
+                          rows={2}
+                          value={otherLinksText}
+                          onChange={(e) => setOtherLinksText(e.target.value)}
+                          placeholder="https://linkedin.com/in/..."
+                          className="saas-input text-xs"
+                        />
+                      </div>
+                      <div>
+                        <label className="block text-[11px] font-medium text-zinc-600 mb-1">
+                          Work Experience Highlights (one per line)
+                        </label>
+                        <textarea
+                          rows={3}
+                          value={workExpText}
+                          onChange={(e) => setWorkExpText(e.target.value)}
+                          placeholder="Role — Company (Years)"
+                          className="saas-input text-xs"
+                        />
+                      </div>
+                      <div>
+                        <label className="block text-[11px] font-medium text-zinc-600 mb-1">
+                          Projects (one per line)
+                        </label>
+                        <textarea
+                          rows={2}
+                          value={projectsText}
+                          onChange={(e) => setProjectsText(e.target.value)}
+                          placeholder="Project Name — short outcome"
+                          className="saas-input text-xs"
+                        />
+                      </div>
+                      <div>
+                        <label className="block text-[11px] font-medium text-zinc-600 mb-1">
+                          Certifications (one per line)
+                        </label>
+                        <textarea
+                          rows={2}
+                          value={certificationsText}
+                          onChange={(e) => setCertificationsText(e.target.value)}
+                          placeholder="Certificate Name — Issuer"
+                          className="saas-input text-xs"
+                        />
+                      </div>
+                    </div>
+                  )}
+                </div>
+
+                {/* Job-Specific Custom Application Form Fields */}
+                {(job.postingDetails?.applicationFields || []).length > 0 && (
+                  <div className="pt-4 border-t border-zinc-950/[0.08] space-y-4">
+                    <div>
+                      <p className="text-xs font-semibold text-zinc-950">Additional Questions</p>
+                      <p className="text-[11px] text-zinc-500 mt-0.5">
+                        Requested by {job.companyName} for this position.
+                      </p>
+                    </div>
+                    {(job.postingDetails?.applicationFields || []).slice(0, 15).map((field) => {
+                      const val = customValues[field.id] || '';
+                      const setVal = (nextVal: string) =>
+                        setCustomValues((prev) => ({ ...prev, [field.id]: nextVal }));
+                      return (
+                        <div key={field.id} className="space-y-1">
+                          <label className="block text-xs font-medium text-zinc-700">
+                            {field.label}
+                            {field.required && <span className="text-zinc-400 ml-0.5">*</span>}
+                          </label>
+                          {field.description && (
+                            <p className="text-[11px] text-zinc-500">{field.description}</p>
+                          )}
+                          {field.type === 'long_text' ? (
+                            <textarea
+                              rows={3}
+                              required={field.required}
+                              maxLength={600}
+                              value={val}
+                              onChange={(e) => setVal(e.target.value)}
+                              placeholder={field.placeholder || ''}
+                              className="saas-input text-sm leading-relaxed"
+                            />
+                          ) : field.type === 'dropdown' ? (
+                            <select
+                              required={field.required}
+                              value={val}
+                              onChange={(e) => setVal(e.target.value)}
+                              className="saas-input text-sm min-h-[44px]"
+                            >
+                              <option value="">Select an option...</option>
+                              {(field.options || []).map((opt, idx) => (
+                                <option key={idx} value={opt}>
+                                  {opt}
+                                </option>
+                              ))}
+                            </select>
+                          ) : field.type === 'multiple_choice' ? (
+                            <div className="flex flex-wrap gap-3 pt-1">
+                              {(field.options || []).map((opt, idx) => (
+                                <label
+                                  key={idx}
+                                  className="inline-flex items-center gap-2 text-xs text-zinc-800 cursor-pointer"
+                                >
+                                  <input
+                                    type="radio"
+                                    name={`custom_${field.id}`}
+                                    checked={val === opt}
+                                    onChange={() => setVal(opt)}
+                                    className="text-zinc-950 focus:ring-zinc-900"
+                                  />
+                                  <span>{opt}</span>
+                                </label>
+                              ))}
+                            </div>
+                          ) : field.type === 'yes_no' ? (
+                            <div className="flex items-center gap-5 pt-1">
+                              {['Yes', 'No'].map((choice) => (
+                                <label
+                                  key={choice}
+                                  className="inline-flex items-center gap-2 text-xs text-zinc-800 cursor-pointer"
+                                >
+                                  <input
+                                    type="radio"
+                                    name={`custom_${field.id}`}
+                                    checked={val === choice}
+                                    onChange={() => setVal(choice)}
+                                    className="text-zinc-950 focus:ring-zinc-900"
+                                  />
+                                  <span>{choice}</span>
+                                </label>
+                              ))}
+                            </div>
+                          ) : field.type === 'file' ? (
+                            <div className="space-y-1">
+                              <input
+                                type="file"
+                                accept=".pdf,.doc,.docx,.txt,.png,.jpg,.jpeg"
+                                onChange={(e) => {
+                                  const f = e.target.files?.[0];
+                                  if (f) {
+                                    setVal(`${f.name} (${formatFileSize(f.size)})`);
+                                  }
+                                }}
+                                className="block w-full text-xs text-zinc-600 file:mr-3 file:py-1.5 file:px-3 file:rounded-md file:border file:border-zinc-300 file:text-xs file:font-medium file:bg-white file:text-zinc-800 hover:file:bg-zinc-50"
+                              />
+                              {val && (
+                                <p className="text-[11px] text-zinc-500">Selected: {val}</p>
+                              )}
+                            </div>
+                          ) : (
+                            <input
+                              type={field.type === 'url' ? 'url' : field.type}
+                              required={field.required}
+                              maxLength={240}
+                              value={val}
+                              onChange={(e) => setVal(e.target.value)}
+                              placeholder={field.placeholder || ''}
+                              className="saas-input min-h-[44px] px-3.5 py-2.5 text-[16px] sm:text-sm"
+                            />
+                          )}
+                        </div>
+                      );
+                    })}
+                  </div>
+                )}
+
                 {cvText && (
                   <div className="flex items-center gap-2 text-xs text-zinc-600 pt-0.5">
                     <FileText className="w-3.5 h-3.5 text-zinc-500 shrink-0" />
@@ -917,7 +1214,14 @@ export const PublicJobApplyPage: React.FC<PublicJobApplyPageProps> = ({ jobId, o
                   <button
                     type="submit"
                     disabled={submitting || extracting || (Boolean(turnstileSiteKey) && !turnstileToken)}
-                    className="saas-btn-primary w-full sm:w-auto min-h-[46px] px-6 py-3 text-sm whitespace-nowrap shrink-0"
+                    className="w-full sm:w-auto min-h-[46px] px-6 py-3 rounded-lg text-white text-sm font-semibold whitespace-nowrap shrink-0 disabled:opacity-50 transition-opacity hover:opacity-90"
+                    style={{
+                      backgroundColor:
+                        job.postingDetails?.pageConfig?.brandColor &&
+                        /^#[0-9a-fA-F]{6}$/.test(job.postingDetails.pageConfig.brandColor)
+                          ? job.postingDetails.pageConfig.brandColor
+                          : '#09090b',
+                    }}
                   >
                     {submitting ? applyCopy.submittingBtn : applyCopy.submitBtn}
                   </button>
