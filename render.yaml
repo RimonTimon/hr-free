@@ -27,7 +27,7 @@ services:
       - key: CRON_SECRET
         sync: false
       - key: FRONTEND_ORIGIN
-        sync: false
+        value: https://hireme-app.onrender.com
       - key: TURNSTILE_SECRET_KEY
         sync: false
       - key: VITE_TURNSTILE_SITE_KEY
@@ -36,4 +36,4 @@ services:
       # GROQ_API_KEY_2..5, OPENROUTER_API_KEY (sk-or-...), OPENAI_API_KEY, OPENAI_BASE_URL=https://openrouter.ai/api/v1
       # APPS_SCRIPT_URL, APPS_SCRIPT_SECRET (recommended HTTPS Gmail relay)
       # SMTP_HOST=smtp.gmail.com, SMTP_PORT=587, SMTP_USER, SMTP_PASS, SMTP_FROM, SMTP_SENDER_NAME
-      # NOTE: On plan: free, configure an external cron to POST /api/cron/run-retention with X-Cron-Secret hourly.
+      # NOTE: On plan: free, configure an external cron to POST https://hireme-app.onrender.com/api/cron/run-retention with header X-Cron-Secret hourly.

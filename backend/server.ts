@@ -3816,61 +3816,74 @@ async function runAutomatedRetentionPurge() {
           continue;
         }
 
-        const [apps, interviews, dispatches, locks] = await Promise.all([
+        const [apps, interviews, dispatches, locks, existingHistories] = await Promise.all([
           listServiceAccountSubcollection(`jobs/${jobId}/applications`, 1000),
           queryServiceAccountCollection('interviews', [{ field: 'jobId', op: 'EQUAL', value: jobId }], 500),
           queryServiceAccountCollection('email_dispatches', [{ field: 'jobId', op: 'EQUAL', value: jobId }], 500),
           queryServiceAccountCollection('application_locks', [{ field: 'jobId', op: 'EQUAL', value: jobId }], 1000),
+          queryServiceAccountCollection('hiring_histories', [{ field: 'jobId', op: 'EQUAL', value: jobId }], 10),
         ]);
 
-        const plan = await runPythonAgent<{
-          compactHistory: {
-            jobId: string;
-            jobTitle: string;
-            companyName: string;
-            department: string;
-            totalApplicants: number;
-            shortlistedCount: number;
-            interviewedCount: number;
-            invitedTopCount: number;
-            invitedCandidateNames: string[];
-            retentionHours: number;
-            completedAtIso: string;
-            purgeAfterIso: string;
-          };
-        }>('build_retention_plan', {
-          job: {
-            id: jobId,
-            title: jData.title || '',
-            companyName: jData.companyName || '',
-            department: jData.department || '',
-            completedAtIso: completedIso || new Date(purgeMs - retentionHours * 3600_000).toISOString(),
-          },
-          applications: apps.map((a) => ({ id: a.id, ...a.data })),
-          interviews: interviews.map((i) => ({ id: i.id, ...i.data })),
-          retentionHours,
-        });
+        if (existingHistories.length > 0) {
+          for (const histDoc of existingHistories) {
+            if (histDoc.data.retentionStatus !== 'purged') {
+              await patchServiceAccountDoc(
+                `hiring_histories/${histDoc.id}`,
+                { retentionStatus: 'purged' },
+                ['purgedAt']
+              );
+            }
+          }
+        } else {
+          const plan = await runPythonAgent<{
+            compactHistory: {
+              jobId: string;
+              jobTitle: string;
+              companyName: string;
+              department: string;
+              totalApplicants: number;
+              shortlistedCount: number;
+              interviewedCount: number;
+              invitedTopCount: number;
+              invitedCandidateNames: string[];
+              retentionHours: number;
+              completedAtIso: string;
+              purgeAfterIso: string;
+            };
+          }>('build_retention_plan', {
+            job: {
+              id: jobId,
+              title: jData.title || '',
+              companyName: jData.companyName || '',
+              department: jData.department || '',
+              completedAtIso: completedIso || new Date(purgeMs - retentionHours * 3600_000).toISOString(),
+            },
+            applications: apps.map((a) => ({ id: a.id, ...a.data })),
+            interviews: interviews.map((i) => ({ id: i.id, ...i.data })),
+            retentionHours,
+          });
 
-        await setServiceAccountDoc(
-          `hiring_histories/${jobId}`,
-          {
-            jobId,
-            companyId: String(jData.companyId || ''),
-            jobTitle: plan.compactHistory.jobTitle,
-            companyName: plan.compactHistory.companyName,
-            department: plan.compactHistory.department,
-            totalApplicants: plan.compactHistory.totalApplicants,
-            shortlistedCount: plan.compactHistory.shortlistedCount,
-            interviewedCount: plan.compactHistory.interviewedCount,
-            invitedTopCount: plan.compactHistory.invitedTopCount,
-            invitedCandidateNames: plan.compactHistory.invitedCandidateNames,
-            retentionHours: plan.compactHistory.retentionHours,
-            retentionStatus: 'purged',
-            completedAt: { __timestampIso: plan.compactHistory.completedAtIso },
-            purgeAfterAt: { __timestampIso: plan.compactHistory.purgeAfterIso },
-          },
-          ['purgedAt', 'createdAt']
-        );
+          await setServiceAccountDoc(
+            `hiring_histories/${jobId}`,
+            {
+              jobId,
+              companyId: String(jData.companyId || ''),
+              jobTitle: plan.compactHistory.jobTitle,
+              companyName: plan.compactHistory.companyName,
+              department: plan.compactHistory.department,
+              totalApplicants: plan.compactHistory.totalApplicants,
+              shortlistedCount: plan.compactHistory.shortlistedCount,
+              interviewedCount: plan.compactHistory.interviewedCount,
+              invitedTopCount: plan.compactHistory.invitedTopCount,
+              invitedCandidateNames: plan.compactHistory.invitedCandidateNames,
+              retentionHours: plan.compactHistory.retentionHours,
+              retentionStatus: 'purged',
+              completedAt: { __timestampIso: plan.compactHistory.completedAtIso },
+              purgeAfterAt: { __timestampIso: plan.compactHistory.purgeAfterIso },
+            },
+            ['purgedAt', 'createdAt']
+          );
+        }
 
         const statusPaths = apps
           .map((a) => String(a.data.statusToken || '').trim())
