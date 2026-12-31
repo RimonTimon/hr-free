@@ -76,6 +76,7 @@ import { ApplicationFormBuilder } from './ApplicationFormBuilder';
 import { JobTemplatesPanel } from './JobTemplatesPanel';
 import { CompanyProfileStudio } from './CompanyProfileStudio';
 import { VerifiedCompanyBadge } from './VerifiedCompanyBadge';
+import { VERIFICATION_STATUS_META } from '../lib/companyProfile';
 import { t } from '../lib/i18n';
 import {
   HIRING_WORKFLOW_STEPS,
@@ -516,12 +517,13 @@ export const CompanyDashboard: React.FC<CompanyDashboardProps> = ({
   const isPendingReview = !isSuperAdmin && profile?.verificationStatus === 'pending_review';
 
   useEffect(() => {
-    if (profile?.companyName) {
-      setCompanyNameInput(profile.companyName);
+    const resolvedCompanyName = companyDoc?.companyName || profile?.companyName;
+    if (resolvedCompanyName) {
+      setCompanyNameInput(resolvedCompanyName);
     }
     setHrReplyToInput(profile?.hrReplyToEmail || '');
     setEmailSignatureInput(profile?.emailSignature || '');
-  }, [profile?.companyName, profile?.hrReplyToEmail, profile?.emailSignature]);
+  }, [companyDoc?.companyName, profile?.companyName, profile?.hrReplyToEmail, profile?.emailSignature]);
 
   useEffect(() => {
     setInspectedNoteInput(inspectedApp?.reviewerNote || '');
@@ -1377,24 +1379,6 @@ export const CompanyDashboard: React.FC<CompanyDashboardProps> = ({
     },
     []
   );
-
-  const handleSaveCompanyName = async () => {
-    const clean = companyNameInput.trim().slice(0, 120);
-    if (!clean) return;
-    try {
-      await updateDoc(doc(db, 'users', user.uid), {
-        companyName: clean,
-        updatedAt: serverTimestamp(),
-      });
-      if (profile) {
-        onProfileUpdate({ ...profile, companyName: clean });
-      }
-      showBanner('Company name updated.');
-    } catch (err) {
-      console.error('Failed to update company name:', err);
-      showBanner(err instanceof Error ? err.message : 'Unable to update company name.', 'error');
-    }
-  };
 
   const handleSaveHrEmailSettings = async () => {
     const cleanReplyTo = hrReplyToInput.trim().slice(0, 140);
@@ -4887,135 +4871,79 @@ export const CompanyDashboard: React.FC<CompanyDashboardProps> = ({
                     </div>
                   </div>
 
-                  {/* Company Profile & Verification Summary Bar */}
-                  <div className="saas-surface rounded-2xl p-5 sm:p-6 space-y-4">
-                    <div className="grid grid-cols-1 lg:grid-cols-2 gap-5">
-                      <div>
-                        <label className="block text-xs font-medium text-zinc-600 mb-1.5">
-                          {t('companyNameLabel')}
-                        </label>
-                        <div className="flex items-center gap-2">
-                          <input
-                            type="text"
-                            maxLength={120}
-                            value={companyNameInput}
-                            onChange={(e) => setCompanyNameInput(e.target.value)}
-                            className="saas-input"
-                          />
-                          <button
-                            type="button"
-                            onClick={() => void handleSaveCompanyName()}
-                            className="saas-btn-secondary px-3.5 py-2 text-xs whitespace-nowrap shrink-0"
-                          >
-                            {t('save')}
-                          </button>
-                        </div>
-                      </div>
-
-                      <div>
-                        <label className="block text-xs font-medium text-zinc-600 mb-1.5">
-                          HR Reply-To Email (Candidate Replies)
-                        </label>
-                        <input
-                          type="email"
-                          maxLength={140}
-                          value={hrReplyToInput}
-                          onChange={(e) => setHrReplyToInput(e.target.value)}
-                          placeholder="hr@yourcompany.com"
-                          className="saas-input"
-                        />
-                      </div>
-                    </div>
-
-                    <div className="flex flex-col sm:flex-row sm:items-end justify-between gap-3">
-                      <div className="flex-1">
-                        <label className="block text-xs font-medium text-zinc-600 mb-1.5">
-                          Default Email Signature (Assessment &amp; Finalist Invites)
-                        </label>
-                        <textarea
-                          rows={2}
-                          maxLength={300}
-                          value={emailSignatureInput}
-                          onChange={(e) => setEmailSignatureInput(e.target.value)}
-                          placeholder="e.g. Talent Team · Hiring Desk"
-                          className="saas-input text-xs"
-                        />
-                      </div>
-                      <button
-                        type="button"
-                        disabled={savingHrEmailSettings}
-                        onClick={() => void handleSaveHrEmailSettings()}
-                        className="saas-btn-primary px-4 py-2 text-xs whitespace-nowrap shrink-0"
-                      >
-                        {savingHrEmailSettings ? 'Saving...' : 'Save Mail Preferences'}
-                      </button>
-                    </div>
-
-                    <div className="pt-3 border-t border-zinc-950/[0.06] flex flex-wrap items-center justify-between gap-3 text-xs text-zinc-500">
-                      <div className="flex flex-wrap items-center gap-x-3 gap-y-1">
-                        <span
-                          className={`font-semibold ${
-                            profile?.verificationStatus === 'domain_verified'
-                              ? 'text-zinc-950'
-                              : profile?.verificationStatus === 'website_verified'
-                                ? 'text-zinc-800'
-                                : profile?.verificationStatus === 'pending_review'
-                                  ? 'text-zinc-700'
-                                  : 'text-zinc-700'
-                          }`}
-                        >
-                          {profile?.verificationStatus === 'domain_verified'
-                            ? 'Domain Verified'
-                            : profile?.verificationStatus === 'website_verified'
-                              ? 'Website Verified'
-                              : profile?.verificationStatus === 'pending_review'
-                                ? 'Pending Review'
-                                : 'Verified Workspace'}
+                  {/* Compact Read-Only Workspace Identity Strip (Edit inside Company Profile tab) */}
+                  <div className="saas-surface rounded-2xl px-5 py-4 flex flex-col sm:flex-row sm:items-center justify-between gap-4">
+                    <div className="min-w-0 space-y-1">
+                      <div className="flex flex-wrap items-center gap-2">
+                        <span className="font-display text-sm font-bold text-zinc-950 truncate">
+                          {companyDoc?.companyName || profile?.companyName || companyNameInput}
                         </span>
-                        {companyDoc?.companyVerificationStatus === 'verified' && (
+                        {companyDoc?.companyVerificationStatus === 'verified' ? (
                           <VerifiedCompanyBadge size="sm" />
-                        )}
-                        <button
-                          type="button"
-                          onClick={() => setActiveTab('profile')}
-                          className="text-[11px] font-medium text-zinc-600 hover:text-zinc-950 underline cursor-pointer"
-                        >
-                          {companyDoc ? `Profile ${companyDoc.profileCompletion}%` : 'Complete Company Profile'}
-                        </button>
-                        {profile?.country && (
-                          <>
-                            <span aria-hidden="true">·</span>
-                            <span>{profile.country}</span>
-                          </>
-                        )}
-                        {profile?.industry && (
-                          <>
-                            <span aria-hidden="true">·</span>
-                            <span>{profile.industry}</span>
-                          </>
-                        )}
-                        {profile?.companySize && (
-                          <>
-                            <span aria-hidden="true">·</span>
-                            <span>{profile.companySize} employees</span>
-                          </>
+                        ) : companyDoc?.companyVerificationStatus ? (
+                          <span
+                            className={`inline-flex items-center border px-2 py-0.5 text-[11px] font-medium ${VERIFICATION_STATUS_META[companyDoc.companyVerificationStatus].toneClass}`}
+                          >
+                            {VERIFICATION_STATUS_META[companyDoc.companyVerificationStatus].label}
+                          </span>
+                        ) : (
+                          <span className="text-[11px] font-medium text-zinc-600">
+                            {profile?.verificationStatus === 'domain_verified'
+                              ? 'Domain Verified'
+                              : profile?.verificationStatus === 'website_verified'
+                                ? 'Website Verified'
+                                : profile?.verificationStatus === 'pending_review'
+                                  ? 'Pending Review'
+                                  : 'Profile Setup Needed'}
+                          </span>
                         )}
                       </div>
-
-                      {profile?.companyWebsite && /^https?:\/\//i.test(profile.companyWebsite) && (
-                        <a
-                          href={profile.companyWebsite}
-                          target="_blank"
-                          rel="noopener noreferrer"
-                          className="inline-flex items-center gap-1 text-zinc-600 hover:text-zinc-950 transition-colors"
-                        >
-                          <span className="truncate max-w-[220px]">
-                            {profile.companyWebsite.replace(/^https?:\/\//i, '')}
-                          </span>
-                          <ExternalLink className="w-3 h-3 shrink-0" />
-                        </a>
-                      )}
+                      <div className="flex flex-wrap items-center gap-x-2.5 gap-y-1 text-xs text-zinc-500">
+                        <span>{companyDoc ? `Profile ${companyDoc.profileCompletion}% complete` : 'Profile not started'}</span>
+                        {(companyDoc?.country || profile?.country) && (
+                          <>
+                            <span aria-hidden="true">·</span>
+                            <span>{companyDoc?.country || profile?.country}</span>
+                          </>
+                        )}
+                        {(companyDoc?.industry || profile?.industry) && (
+                          <>
+                            <span aria-hidden="true">·</span>
+                            <span>{companyDoc?.industry || profile?.industry}</span>
+                          </>
+                        )}
+                        {(companyDoc?.companySize || profile?.companySize) && (
+                          <>
+                            <span aria-hidden="true">·</span>
+                            <span>{companyDoc?.companySize || profile?.companySize} employees</span>
+                          </>
+                        )}
+                        {(companyDoc?.website || profile?.companyWebsite) &&
+                          /^https?:\/\//i.test((companyDoc?.website || profile?.companyWebsite) as string) && (
+                            <>
+                              <span aria-hidden="true">·</span>
+                              <a
+                                href={(companyDoc?.website || profile?.companyWebsite) as string}
+                                target="_blank"
+                                rel="noopener noreferrer"
+                                className="inline-flex items-center gap-1 text-zinc-700 hover:text-zinc-950 transition-colors"
+                              >
+                                <span className="truncate max-w-[200px]">
+                                  {((companyDoc?.website || profile?.companyWebsite) as string).replace(/^https?:\/\//i, '')}
+                                </span>
+                                <ExternalLink className="w-3 h-3 shrink-0" />
+                              </a>
+                            </>
+                          )}
+                      </div>
                     </div>
+                    <button
+                      type="button"
+                      onClick={() => setActiveTab('profile')}
+                      className="saas-btn-secondary px-3.5 py-2 text-xs whitespace-nowrap shrink-0"
+                    >
+                      Manage Company Profile
+                    </button>
                   </div>
 
                   {/* Jobs Ledger Table */}
@@ -8664,6 +8592,55 @@ export const CompanyDashboard: React.FC<CompanyDashboardProps> = ({
                         </div>
                       </div>
                     )}
+                    {/* Outbound Email Preferences (Scoped inside Finalist Invitations) */}
+                    <div className="saas-surface rounded-2xl p-5 space-y-4">
+                      <div>
+                        <h3 className="font-display text-sm font-bold text-zinc-950">
+                          Outbound Email Preferences
+                        </h3>
+                        <p className="mt-0.5 text-xs text-zinc-500">
+                          Applied to candidate assessment invites, finalist invitations, and status updates.
+                        </p>
+                      </div>
+                      <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+                        <div className="sm:col-span-2">
+                          <label className="block text-xs font-medium text-zinc-600 mb-1.5">
+                            HR Reply-To Email (Candidate Replies)
+                          </label>
+                          <input
+                            type="email"
+                            maxLength={140}
+                            value={hrReplyToInput}
+                            onChange={(e) => setHrReplyToInput(e.target.value)}
+                            placeholder="hr@yourcompany.com"
+                            className="saas-input"
+                          />
+                        </div>
+                        <div className="sm:col-span-2">
+                          <label className="block text-xs font-medium text-zinc-600 mb-1.5">
+                            Default Email Signature
+                          </label>
+                          <textarea
+                            rows={2}
+                            maxLength={300}
+                            value={emailSignatureInput}
+                            onChange={(e) => setEmailSignatureInput(e.target.value)}
+                            placeholder="e.g. Talent Team · Hiring Desk"
+                            className="saas-input text-xs"
+                          />
+                        </div>
+                      </div>
+                      <div className="flex justify-end">
+                        <button
+                          type="button"
+                          disabled={savingHrEmailSettings}
+                          onClick={() => void handleSaveHrEmailSettings()}
+                          className="saas-btn-primary px-4 py-2 text-xs whitespace-nowrap"
+                        >
+                          {savingHrEmailSettings ? 'Saving...' : 'Save Mail Preferences'}
+                        </button>
+                      </div>
+                    </div>
                   </div>
                   </div>
                 </div>
@@ -8808,6 +8785,11 @@ export const CompanyDashboard: React.FC<CompanyDashboardProps> = ({
                   userEmail={user.email || profile?.email || ''}
                   userProfile={profile}
                   companyDoc={companyDoc}
+                  onProfileSync={(updated) => {
+                    if (profile) {
+                      onProfileUpdate({ ...profile, ...updated });
+                    }
+                  }}
                 />
               )}
             </>

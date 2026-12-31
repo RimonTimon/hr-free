@@ -341,22 +341,9 @@ export const SuperAdminPanel: React.FC<SuperAdminPanelProps> = ({
     }
     setLoading(true);
     try {
-      const [
-        statusData,
-        usersSnap,
-        jobsSnap,
-        histSnap,
-        settingsSnap,
-        adminsSnap,
-        invitesSnap,
-      ] = await Promise.all([
+      const [statusData, settingsSnap] = await Promise.all([
         isAdminUser ? apiGetAdminAgentStatus() : Promise.resolve(null),
-        getDocs(query(collection(db, 'users'), limit(150))),
-        getDocs(query(collection(db, 'jobs'), limit(150))),
-        getDocs(query(collection(db, 'hiring_histories'), limit(100))),
         getDoc(doc(db, 'system_settings', 'global')),
-        isAdminUser ? getDocs(query(collection(db, 'admins'), limit(100))) : Promise.resolve(null),
-        isAdminUser ? getDocs(query(collection(db, 'role_invites'), limit(100))) : Promise.resolve(null),
       ]);
 
       setAgentStatus(statusData);
@@ -388,44 +375,6 @@ export const SuperAdminPanel: React.FC<SuperAdminPanelProps> = ({
           setEmailSenderNameInput(ec.senderName || 'HireMe');
         }
       }
-
-      if (adminsSnap) {
-        setAdminsList(
-          adminsSnap.docs.map((d) => d.data() as AdminMemberRecord)
-        );
-      } else {
-        setAdminsList([]);
-      }
-
-      if (invitesSnap) {
-        setRoleInvites(
-          invitesSnap.docs
-            .map((d) => ({ id: d.id, ...(d.data() as Omit<RoleInviteRecord, 'id'>) }))
-            .sort((a, b) => (b.updatedAt?.toMillis?.() || 0) - (a.updatedAt?.toMillis?.() || 0))
-        );
-      } else {
-        setRoleInvites([]);
-      }
-
-      setUsersList(
-        usersSnap.docs
-          .map((d) => d.data() as UserProfile)
-          .sort((a, b) => {
-            if (a.verificationStatus === 'pending_review' && b.verificationStatus !== 'pending_review') return -1;
-            if (b.verificationStatus === 'pending_review' && a.verificationStatus !== 'pending_review') return 1;
-            return (b.createdAt?.toMillis?.() || 0) - (a.createdAt?.toMillis?.() || 0);
-          })
-      );
-      setAllJobs(
-        jobsSnap.docs
-          .map((d) => ({ id: d.id, ...(d.data() as Omit<JobPost, 'id'>) }))
-          .sort((a, b) => (b.createdAt?.toMillis?.() || 0) - (a.createdAt?.toMillis?.() || 0))
-      );
-      setAllHistories(
-        histSnap.docs
-          .map((d) => ({ id: d.id, ...(d.data() as Omit<HiringHistoryRecord, 'id'>) }))
-          .sort((a, b) => (b.createdAt?.toMillis?.() || 0) - (a.createdAt?.toMillis?.() || 0))
-      );
 
       let resolvedProvider: AIProvider =
         statusData?.keyRotation.provider === 'openai_compatible' ? 'openai_compatible' : 'groq';

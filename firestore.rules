@@ -837,7 +837,8 @@ service cloud.firestore {
         existing().status == 'published' ||
         (isSignedIn() && (existing().companyId == request.auth.uid || isStaff()))
       );
-      allow list: if isSignedIn() && (existing().companyId == request.auth.uid || isStaff());
+      allow list: if existing().status == 'published'
+        || (isSignedIn() && (existing().companyId == request.auth.uid || isStaff()));
       allow create: if isValidId(jobId)
         && isVerifiedUser()
         && isValidJob(incoming())

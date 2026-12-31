@@ -65,6 +65,7 @@ interface CompanyProfileStudioProps {
   companyDoc: CompanyProfileDoc | null;
   workspaceRole?: CompanyWorkspaceRole;
   onSaved?: () => void;
+  onProfileSync?: (updated: Partial<UserProfile>) => void;
 }
 
 const STEPS: Array<{
@@ -149,6 +150,7 @@ export const CompanyProfileStudio: React.FC<CompanyProfileStudioProps> = ({
   companyDoc,
   workspaceRole = 'owner',
   onSaved,
+  onProfileSync,
 }) => {
   const isOwner = workspaceRole === 'owner';
   const canEditProfile = workspaceRole === 'owner' || workspaceRole === 'hr_manager';
@@ -266,6 +268,14 @@ export const CompanyProfileStudio: React.FC<CompanyProfileStudioProps> = ({
   };
 
   const persistProfile = async (requestVerificationAfter = false) => {
+    if (!canEditProfile) {
+      setBanner({ type: 'err', text: 'Only the workspace Owner or HR Manager can edit the company profile.' });
+      return;
+    }
+    if (requestVerificationAfter && !isOwner) {
+      setBanner({ type: 'err', text: 'Only the workspace Owner can submit the profile for verification.' });
+      return;
+    }
     setBanner(null);
     if (requestVerificationAfter) setRequesting(true);
     else setSaving(true);
@@ -363,20 +373,40 @@ export const CompanyProfileStudio: React.FC<CompanyProfileStudioProps> = ({
         });
       }
 
-      // Ensure owner exists in members subcollection foundation
-      const ownerMemberRef = doc(db, 'companies', userUid, 'members', userUid);
-      const ownerMemberSnap = await getDoc(ownerMemberRef);
-      if (!ownerMemberSnap.exists()) {
-        await setDoc(ownerMemberRef, {
-          uid: userUid,
-          companyId: userUid,
-          email: userEmail.toLowerCase(),
-          displayName: userProfile?.displayName || norm.contactPersonName || '',
-          role: 'owner',
-          addedByUid: userUid,
-          createdAt: serverTimestamp(),
+      // Sync safe summary fields to users/{uid} so dashboard header, overview & job studio share one source of truth
+      if (isOwner) {
+        const userSyncPayload: Partial<UserProfile> = {
+          companyName: norm.companyName,
+          ...(norm.website ? { companyWebsite: norm.website.slice(0, 200) } : {}),
+          ...(norm.country ? { country: norm.country.slice(0, 80) } : {}),
+          ...(norm.companySize ? { companySize: norm.companySize } : {}),
+          ...(norm.industry ? { industry: norm.industry.slice(0, 80) } : {}),
+          ...(norm.linkedInUrl ? { linkedInUrl: norm.linkedInUrl.slice(0, 240) } : {}),
+        };
+        await updateDoc(doc(db, 'users', userUid), {
+          ...userSyncPayload,
           updatedAt: serverTimestamp(),
         }).catch(() => undefined);
+        onProfileSync?.(userSyncPayload);
+      }
+
+      // Ensure owner exists in members subcollection foundation
+      const normalizedOwnerEmail = (userEmail || '').trim().toLowerCase();
+      if (normalizedOwnerEmail.length >= 5) {
+        const ownerMemberRef = doc(db, 'companies', userUid, 'members', userUid);
+        const ownerMemberSnap = await getDoc(ownerMemberRef);
+        if (!ownerMemberSnap.exists()) {
+          await setDoc(ownerMemberRef, {
+            uid: userUid,
+            companyId: userUid,
+            email: normalizedOwnerEmail,
+            displayName: userProfile?.displayName || norm.contactPersonName || '',
+            role: 'owner',
+            addedByUid: userUid,
+            createdAt: serverTimestamp(),
+            updatedAt: serverTimestamp(),
+          }).catch(() => undefined);
+        }
       }
 
       if (includeRequestTs) {
@@ -415,6 +445,10 @@ export const CompanyProfileStudio: React.FC<CompanyProfileStudioProps> = ({
 
   const handleAddDoc = async (e: React.FormEvent) => {
     e.preventDefault();
+    if (!isOwner) {
+      setBanner({ type: 'err', text: 'Only the workspace Owner can upload verification records.' });
+      return;
+    }
     const label = docLabel.trim().slice(0, 120);
     const refNote = docRef.trim().slice(0, 400);
     const url = docUrl.trim();
@@ -450,6 +484,7 @@ export const CompanyProfileStudio: React.FC<CompanyProfileStudioProps> = ({
   };
 
   const handleDeleteDoc = async (docId: string) => {
+    if (!isOwner) return;
     try {
       await deleteDoc(doc(db, 'companies', userUid, 'private_docs', docId));
     } catch (err) {
