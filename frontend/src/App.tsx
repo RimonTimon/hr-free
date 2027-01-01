@@ -75,6 +75,8 @@ function AppShell() {
   const [profile, setProfile] = useState<UserProfile | null>(null);
   const [staffRole, setStaffRole] = useState<StaffRole | null>(null);
   const [authReady, setAuthReady] = useState(false);
+  const [workspaceLoading, setWorkspaceLoading] = useState(false);
+  const [profileLoadError, setProfileLoadError] = useState('');
   const [signupBlocked, setSignupBlocked] = useState(false);
   const [authError, setAuthError] = useState('');
   const [editingOnboarding, setEditingOnboarding] = useState(false);
@@ -91,6 +93,7 @@ function AppShell() {
     text: string;
   } | null>(null);
   const autoSentVerificationUidsRef = useRef<Set<string>>(new Set());
+  const syncSeqRef = useRef(0);
 
   const navigate = useCallback((nextPath: string) => {
     if (window.location.pathname !== nextPath) {
@@ -107,42 +110,49 @@ function AppShell() {
   }, []);
 
   const syncUserWorkspaceState = useCallback(async (firebaseUser: User | null) => {
+    const seq = ++syncSeqRef.current;
     setSignupBlocked(false);
     setVerificationFeedback(null);
     setApprovalFeedback(null);
+    setProfileLoadError('');
 
     if (!firebaseUser) {
       setUser(null);
       setProfile(null);
       setStaffRole(null);
       setEditingOnboarding(false);
+      setWorkspaceLoading(false);
       return;
     }
 
-    // Attempt silent token refresh if mobile/cached Google session still shows unverified
-    if (!isUserEmailEffectivelyVerified(firebaseUser)) {
-      try {
-        await firebaseUser.reload();
-        await firebaseUser.getIdToken(true);
-      } catch {
-        // Ignore transient reload failures; user can retry from verification card
-      }
-    }
-
-    const activeUser = auth.currentUser || firebaseUser;
-    setUser(activeUser);
-
-    if (!isUserEmailEffectivelyVerified(activeUser)) {
-      setStaffRole(null);
-      setProfile(null);
-      return;
-    }
-
+    setWorkspaceLoading(true);
+    setAuthError('');
     try {
+      // Attempt silent token refresh if mobile/cached Google session still shows unverified
+      if (!isUserEmailEffectivelyVerified(firebaseUser)) {
+        try {
+          await firebaseUser.reload();
+          await firebaseUser.getIdToken(true);
+        } catch {
+          // Ignore transient reload failures; user can retry from verification card
+        }
+      }
+      if (seq !== syncSeqRef.current) return;
+
+      const activeUser = auth.currentUser || firebaseUser;
+      setUser(activeUser);
+
+      if (!isUserEmailEffectivelyVerified(activeUser)) {
+        setStaffRole(null);
+        setProfile(null);
+        return;
+      }
+
       const [resolvedRole, snap] = await Promise.all([
         resolveUserStaffRole(activeUser),
         getDoc(doc(db, 'users', activeUser.uid)),
       ]);
+      if (seq !== syncSeqRef.current) return;
       setStaffRole(resolvedRole);
 
       const activeEmail = getEffectiveUserEmail(activeUser);
@@ -164,6 +174,7 @@ function AppShell() {
             // Default allow if settings doc is missing
           }
         }
+        if (seq !== syncSeqRef.current) return;
 
         if (!allowSignups) {
           setSignupBlocked(true);
@@ -173,13 +184,19 @@ function AppShell() {
         setProfile(null);
       }
     } catch (err) {
+      if (seq !== syncSeqRef.current) return;
       console.error('Auth profile check failed:', err);
-      setAuthError(
+      const message =
         err instanceof Error
           ? err.message
-          : 'Unable to load workspace permissions right now. Please refresh.'
-      );
+          : 'Unable to load workspace permissions right now. Please refresh.';
+      setProfileLoadError(message);
+      setAuthError(message);
       setProfile(null);
+    } finally {
+      if (seq === syncSeqRef.current) {
+        setWorkspaceLoading(false);
+      }
     }
   }, []);
 
@@ -215,13 +232,17 @@ function AppShell() {
   const handleSignIn = async () => {
     setAuthError('');
     try {
-      await signInWithGoogle();
+      const cred = await signInWithGoogle();
+      if (cred?.user) {
+        await syncUserWorkspaceState(cred.user);
+      }
     } catch (err: unknown) {
       const code = (err as { code?: string })?.code || '';
+      const currentHost =
+        typeof window !== 'undefined' ? window.location.hostname : 'this domain';
       let message = err instanceof Error ? err.message : 'Unable to sign in right now.';
       if (code === 'auth/unauthorized-domain') {
-        message =
-          'This custom domain is not yet authorized in Firebase Authentication. Add your domain in Firebase Console → Authentication → Settings → Authorized domains.';
+        message = `This domain (${currentHost}) is not authorized in Firebase Authentication. Add "${currentHost}" in Firebase Console → Authentication → Settings → Authorized domains.`;
       } else if (code === 'auth/popup-closed-by-user') {
         message = 'Google sign-in popup was closed before finishing. Please try again.';
       } else if (code === 'auth/popup-blocked') {
@@ -234,6 +255,7 @@ function AppShell() {
 
   const handleSignOut = async () => {
     setAuthError('');
+    setProfileLoadError('');
     setEditingOnboarding(false);
     await signOutUser();
     navigate('/');
@@ -241,6 +263,8 @@ function AppShell() {
 
   const formatVerificationError = (err: unknown): string => {
     const code = (err as { code?: string })?.code || '';
+    const currentHost =
+      typeof window !== 'undefined' ? window.location.hostname : 'this domain';
     if (code === 'auth/missing-email') {
       return 'Your sign-in session did not expose an email address (often caused by "Create multiple accounts for each identity provider" in Firebase Authentication). Sign out and switch to another Google account, or enable "Link accounts that use the same email" in Firebase Console.';
     }
@@ -248,7 +272,7 @@ function AppShell() {
       return 'Too many verification requests. Please wait a few minutes and check your Inbox, Spam, or Updates folder before trying again.';
     }
     if (code === 'auth/unauthorized-continue-uri') {
-      return 'Add this domain to Firebase Console → Authentication → Settings → Authorized domains, then tap Send Verification Email again.';
+      return `Add "${currentHost}" to Firebase Console → Authentication → Settings → Authorized domains, then tap Send Verification Email again.`;
     }
     return err instanceof Error
       ? err.message
@@ -468,6 +492,9 @@ function AppShell() {
 
   // Super Admin / Moderator Control Panel (/admin)
   if (pathname.startsWith('/admin')) {
+    if (workspaceLoading) {
+      return <RouteLoader />;
+    }
     if (!user) {
       return (
         <Suspense fallback={<RouteLoader />}>
@@ -498,6 +525,9 @@ function AppShell() {
 
   // Company Workspace Dashboard (/dashboard)
   if (pathname.startsWith('/dashboard')) {
+    if (workspaceLoading) {
+      return <RouteLoader />;
+    }
     if (!user) {
       return (
         <Suspense fallback={<RouteLoader />}>
@@ -513,6 +543,35 @@ function AppShell() {
     }
     if (!isUserEmailEffectivelyVerified(user)) {
       return renderEmailVerificationCard();
+    }
+    if (profileLoadError) {
+      return (
+        <div className="min-h-screen bg-[#FAFAFA] flex items-center justify-center p-6">
+          <div className="max-w-md w-full saas-surface rounded-2xl p-8 text-center space-y-4">
+            <h1 className="font-display text-xl font-bold tracking-tight text-zinc-950">
+              Unable to Load Account
+            </h1>
+            <p className="text-sm text-zinc-600 leading-relaxed">{profileLoadError}</p>
+            <div className="flex flex-col sm:flex-row gap-2.5 pt-1">
+              <button
+                type="button"
+                onClick={() => void syncUserWorkspaceState(user)}
+                className="flex-1 saas-btn-primary px-4 py-2.5 text-sm"
+              >
+                <RefreshCw className="w-4 h-4" />
+                <span>Retry</span>
+              </button>
+              <button
+                type="button"
+                onClick={() => void handleSignOut()}
+                className="saas-btn-secondary px-4 py-2.5 text-sm"
+              >
+                Sign Out
+              </button>
+            </div>
+          </div>
+        </div>
+      );
     }
     if (signupBlocked) {
       return (

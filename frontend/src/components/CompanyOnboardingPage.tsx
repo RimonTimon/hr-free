@@ -168,7 +168,7 @@ export const CompanyOnboardingPage: React.FC<CompanyOnboardingPageProps> = ({
       return;
     }
 
-    const resolvedAccountEmail = (detectedEmail || contactEmail).trim().slice(0, 140);
+    let resolvedAccountEmail = (detectedEmail || contactEmail).trim().slice(0, 140);
     if (!resolvedAccountEmail || !resolvedAccountEmail.includes('@')) {
       setErrorMsg('Please enter a valid company or Gmail contact address.');
       return;
@@ -176,6 +176,23 @@ export const CompanyOnboardingPage: React.FC<CompanyOnboardingPageProps> = ({
 
     setSubmitting(true);
     try {
+      // Ensure new profile creation matches the signed-in Firebase ID token email required by Firestore rules
+      if (!existingProfile) {
+        const tokenResult = await user.getIdTokenResult();
+        const tokenEmail =
+          typeof tokenResult.claims?.email === 'string'
+            ? tokenResult.claims.email.trim()
+            : '';
+        if (!tokenEmail) {
+          setErrorMsg(
+            'Your Google sign-in token did not include an email address. Enable "Link accounts that use the same email" in Firebase Console → Authentication → Settings → User account linking, then sign out and sign in again.'
+          );
+          setSubmitting(false);
+          return;
+        }
+        resolvedAccountEmail = tokenEmail.slice(0, 140);
+      }
+
       const result = await apiVerifyCompanyOnboarding({
         companyName: companyName.trim(),
         companyWebsite: companyWebsite.trim(),
@@ -190,7 +207,7 @@ export const CompanyOnboardingPage: React.FC<CompanyOnboardingPageProps> = ({
       });
 
       const userRef = doc(db, 'users', user.uid);
-      const displayName = (user.displayName || 'Recruiter').slice(0, 120);
+      const displayName = (user.displayName || '').trim().slice(0, 120) || 'Recruiter';
 
       const isResubmittingRejected = existingProfile?.verificationStatus === 'rejected';
       if (existingProfile) {
@@ -322,11 +339,24 @@ export const CompanyOnboardingPage: React.FC<CompanyOnboardingPageProps> = ({
         } as unknown as UserProfile);
       }
     } catch (err) {
-      setErrorMsg(
-        err instanceof Error
-          ? err.message
-          : 'Unable to verify your company workspace. Please check your website URL and try again.'
-      );
+      const code = (err as { code?: string })?.code || '';
+      const rawMsg = err instanceof Error ? err.message : '';
+      if (code === 'permission-denied' || /insufficient permissions/i.test(rawMsg)) {
+        if (existingProfile?.verificationStatus === 'rejected') {
+          setErrorMsg(
+            'Unable to resubmit just yet. Please wait 10 seconds after the last update and try again.'
+          );
+        } else {
+          setErrorMsg(
+            'Account creation was blocked by database permissions. Confirm public signups are enabled in /admin, your Google account provides an email address, and Firestore rules are deployed.'
+          );
+        }
+      } else {
+        setErrorMsg(
+          rawMsg ||
+            'Unable to verify your company workspace. Please check your website URL and try again.'
+        );
+      }
     } finally {
       setSubmitting(false);
     }
