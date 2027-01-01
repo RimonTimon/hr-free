@@ -562,10 +562,15 @@ export const SuperAdminPanel: React.FC<SuperAdminPanelProps> = ({
     let rejected = 0;
     let admins = 0;
     for (const u of usersList) {
-      if (u.status === 'active') active += 1;
-      else if (u.status === 'suspended') suspended += 1;
-      if (u.verificationStatus === 'pending_review') pending_review += 1;
-      if (u.verificationStatus === 'rejected') rejected += 1;
+      if (u.verificationStatus === 'pending_review') {
+        pending_review += 1;
+      } else if (u.verificationStatus === 'rejected') {
+        rejected += 1;
+      } else if (u.status === 'suspended') {
+        suspended += 1;
+      } else {
+        active += 1;
+      }
       if (getUserStaffBadge(u)) admins += 1;
     }
     return { all: usersList.length, active, suspended, pending_review, rejected, admins };
@@ -593,10 +598,13 @@ export const SuperAdminPanel: React.FC<SuperAdminPanelProps> = ({
   const filteredUsers = useMemo(() => {
     const q = userSearch.trim().toLowerCase();
     return usersList.filter((u) => {
-      if (userFilter === 'active' && u.status !== 'active') return false;
-      if (userFilter === 'suspended' && u.status !== 'suspended') return false;
-      if (userFilter === 'pending_review' && u.verificationStatus !== 'pending_review') return false;
-      if (userFilter === 'rejected' && u.verificationStatus !== 'rejected') return false;
+      const isPending = u.verificationStatus === 'pending_review';
+      const isRejected = u.verificationStatus === 'rejected';
+      const isApproved = !isPending && !isRejected;
+      if (userFilter === 'pending_review' && !isPending) return false;
+      if (userFilter === 'rejected' && !isRejected) return false;
+      if (userFilter === 'active' && !(isApproved && u.status === 'active')) return false;
+      if (userFilter === 'suspended' && !(isApproved && u.status === 'suspended')) return false;
       if (userFilter === 'admins' && !getUserStaffBadge(u)) return false;
       if (!q) return true;
       return (userSearchIndex.get(u.uid) || '').includes(q);
@@ -1606,13 +1614,20 @@ export const SuperAdminPanel: React.FC<SuperAdminPanelProps> = ({
         verificationStatus: nextVerification,
         status: 'active',
         rejectionReason: '',
+        suspensionReason: '',
         updatedAt: serverTimestamp(),
       });
       await apiClearUserAuthCache(target.uid).catch(() => undefined);
       setUsersList((prev) =>
         prev.map((u) =>
           u.uid === target.uid
-            ? { ...u, verificationStatus: nextVerification, status: 'active', rejectionReason: '' }
+            ? {
+                ...u,
+                verificationStatus: nextVerification,
+                status: 'active',
+                rejectionReason: '',
+                suspensionReason: '',
+              }
             : u
         )
       );
@@ -1622,6 +1637,7 @@ export const SuperAdminPanel: React.FC<SuperAdminPanelProps> = ({
           verificationStatus: nextVerification,
           status: 'active',
           rejectionReason: '',
+          suspensionReason: '',
         });
       }
       let emailNote = '';
@@ -2366,10 +2382,10 @@ export const SuperAdminPanel: React.FC<SuperAdminPanelProps> = ({
                     {(
                       [
                         ['all', `All (${userCounts.all})`],
-                        ['active', `Active (${userCounts.active})`],
                         ['pending_review', `Pending (${userCounts.pending_review})`],
-                        ['rejected', `Rejected (${userCounts.rejected})`],
+                        ['active', `Active (${userCounts.active})`],
                         ['suspended', `Suspended (${userCounts.suspended})`],
+                        ['rejected', `Rejected (${userCounts.rejected})`],
                         ['admins', `Admins (${userCounts.admins})`],
                       ] as const
                     ).map(([val, label]) => (
@@ -2402,8 +2418,10 @@ export const SuperAdminPanel: React.FC<SuperAdminPanelProps> = ({
                     const userStaffBadge = getUserStaffBadge(u);
                     const isAdminAccount = userStaffBadge === 'admin' || isBootstrapAdminEmail(u.email);
                     const canModifyTarget = !isSelf && (isAdminUser || !isAdminAccount);
-                    const isSuspended = u.status === 'suspended';
-                    const needsApproval = vStatus === 'pending_review' || isSuspended;
+                    const isPending = vStatus === 'pending_review';
+                    const isRejected = vStatus === 'rejected';
+                    const isApproved = !isPending && !isRejected;
+                    const isSuspended = isApproved && u.status === 'suspended';
                     const rowBusy = busyUserUid === u.uid;
                     const confirmingDelete = confirmRemoveUid === u.uid;
                     const userJobsCount = jobCountByCompanyId.get(u.uid) || 0;
@@ -2425,33 +2443,29 @@ export const SuperAdminPanel: React.FC<SuperAdminPanelProps> = ({
                             >
                               {u.companyName || 'Unnamed Company'}
                             </button>
-                            <span
-                              className={`text-[11px] font-medium ${
-                                isSuspended ? 'text-zinc-500 line-through' : 'text-zinc-950'
-                              }`}
-                            >
-                              {isSuspended ? 'Suspended' : 'Active'}
-                            </span>
-                            <span className="text-zinc-300">·</span>
-                            <span
-                              className={`text-[11px] font-medium ${
-                                vStatus === 'pending_review'
-                                  ? 'text-zinc-900 font-semibold'
-                                  : vStatus === 'rejected'
-                                    ? 'text-red-700 font-semibold'
-                                    : 'text-zinc-500'
-                              }`}
-                            >
-                              {vStatus === 'domain_verified'
-                                ? 'Domain Verified'
-                                : vStatus === 'website_verified'
-                                  ? 'Approved'
-                                  : vStatus === 'pending_review'
-                                    ? 'Pending Approval'
-                                    : vStatus === 'rejected'
-                                      ? 'Rejected'
-                                      : 'Approved'}
-                            </span>
+                            {isPending ? (
+                              <span className="text-[11px] font-semibold text-amber-800">
+                                Pending Approval
+                              </span>
+                            ) : isRejected ? (
+                              <span className="text-[11px] font-semibold text-red-700">
+                                Rejected
+                              </span>
+                            ) : (
+                              <>
+                                <span
+                                  className={`text-[11px] font-medium ${
+                                    isSuspended ? 'text-amber-800 font-semibold' : 'text-emerald-700 font-semibold'
+                                  }`}
+                                >
+                                  {isSuspended ? 'Suspended' : 'Active'}
+                                </span>
+                                <span className="text-zinc-300">·</span>
+                                <span className="text-[11px] font-medium text-zinc-500">
+                                  {vStatus === 'domain_verified' ? 'Domain Verified' : 'Approved'}
+                                </span>
+                              </>
+                            )}
                             {userStaffBadge && (
                               <>
                                 <span className="text-zinc-300">·</span>
@@ -2483,7 +2497,7 @@ export const SuperAdminPanel: React.FC<SuperAdminPanelProps> = ({
                               Rejection reason: {u.rejectionReason}
                             </p>
                           )}
-                          {isSuspended && vStatus !== 'rejected' && u.suspensionReason && (
+                          {isSuspended && u.suspensionReason && (
                             <p className="text-[11px] text-amber-800 line-clamp-1">
                               Suspension reason: {u.suspensionReason}
                             </p>
@@ -2524,7 +2538,27 @@ export const SuperAdminPanel: React.FC<SuperAdminPanelProps> = ({
                             <span className="text-[11px] font-mono text-zinc-400 pl-1">Protected Admin</span>
                           ) : (
                             <>
-                              {needsApproval && (
+                              {isPending && (
+                                <>
+                                  <button
+                                    type="button"
+                                    disabled={rowBusy}
+                                    onClick={() => void handleApproveUser(u)}
+                                    className="px-3 py-1.5 rounded-lg bg-emerald-700 text-white font-medium hover:bg-emerald-800 disabled:opacity-50 transition-colors whitespace-nowrap"
+                                  >
+                                    Approve
+                                  </button>
+                                  <button
+                                    type="button"
+                                    disabled={rowBusy}
+                                    onClick={() => openRejectUserModal(u)}
+                                    className="px-2.5 py-1.5 rounded-lg border border-red-200 bg-red-50 text-red-800 font-medium hover:bg-red-100 disabled:opacity-50 transition-colors whitespace-nowrap"
+                                  >
+                                    Reject
+                                  </button>
+                                </>
+                              )}
+                              {isRejected && (
                                 <button
                                   type="button"
                                   disabled={rowBusy}
@@ -2534,38 +2568,32 @@ export const SuperAdminPanel: React.FC<SuperAdminPanelProps> = ({
                                   Approve
                                 </button>
                               )}
-                              {vStatus !== 'rejected' && (
-                                <button
-                                  type="button"
-                                  disabled={rowBusy}
-                                  onClick={() => openRejectUserModal(u)}
-                                  className="px-2.5 py-1.5 rounded-lg border border-red-200 bg-red-50 text-red-800 font-medium hover:bg-red-100 disabled:opacity-50 transition-colors whitespace-nowrap"
-                                >
-                                  Reject
-                                </button>
+                              {isApproved && (
+                                <>
+                                  {!isSuspended && (
+                                    <button
+                                      type="button"
+                                      disabled={rowBusy}
+                                      onClick={() => void handleFlagPendingUser(u)}
+                                      className="px-2.5 py-1.5 rounded-lg border border-zinc-950/[0.1] text-zinc-600 hover:text-zinc-950 hover:bg-zinc-50 disabled:opacity-50 transition-colors whitespace-nowrap"
+                                    >
+                                      Mark Pending
+                                    </button>
+                                  )}
+                                  <button
+                                    type="button"
+                                    disabled={rowBusy}
+                                    onClick={() => openStatusModal(u, isSuspended ? 'reactivate' : 'suspend')}
+                                    className={`px-3 py-1.5 rounded-lg font-medium border transition-colors disabled:opacity-50 whitespace-nowrap ${
+                                      isSuspended
+                                        ? 'border-emerald-700 bg-emerald-700 text-white hover:bg-emerald-800'
+                                        : 'border-amber-300 bg-amber-50 text-amber-900 hover:bg-amber-100'
+                                    }`}
+                                  >
+                                    {isSuspended ? 'Unsuspend' : 'Suspend'}
+                                  </button>
+                                </>
                               )}
-                              {!isSuspended && vStatus !== 'pending_review' && vStatus !== 'rejected' && (
-                                <button
-                                  type="button"
-                                  disabled={rowBusy}
-                                  onClick={() => void handleFlagPendingUser(u)}
-                                  className="px-2.5 py-1.5 rounded-lg border border-zinc-950/[0.1] text-zinc-600 hover:text-zinc-950 hover:bg-zinc-50 disabled:opacity-50 transition-colors whitespace-nowrap"
-                                >
-                                  Mark Pending
-                                </button>
-                              )}
-                              <button
-                                type="button"
-                                disabled={rowBusy}
-                                onClick={() => openStatusModal(u, isSuspended ? 'reactivate' : 'suspend')}
-                                className={`px-3 py-1.5 rounded-lg font-medium border transition-colors disabled:opacity-50 whitespace-nowrap ${
-                                  isSuspended
-                                    ? 'border-emerald-700 bg-emerald-700 text-white hover:bg-emerald-800'
-                                    : 'border-amber-300 bg-amber-50 text-amber-900 hover:bg-amber-100'
-                                }`}
-                              >
-                                {isSuspended ? 'Unsuspend' : 'Suspend'}
-                              </button>
                               {isAdminUser && (
                                 confirmingDelete ? (
                                   <span className="inline-flex items-center gap-2 pl-1">
@@ -4814,9 +4842,26 @@ export const SuperAdminPanel: React.FC<SuperAdminPanelProps> = ({
               {(isAdminUser || (!userIsAdmin(inspectedUser) && inspectedUser.uid !== user.uid)) &&
                 inspectedUser.uid !== user.uid && (
                   <div className="rounded-xl bg-zinc-50 p-3.5 flex flex-wrap items-center gap-2">
-                    {(inspectedUser.verificationStatus === 'pending_review' ||
-                      inspectedUser.verificationStatus === 'rejected' ||
-                      inspectedUser.status === 'suspended') && (
+                    {inspectedUser.verificationStatus === 'pending_review' ? (
+                      <>
+                        <button
+                          type="button"
+                          disabled={busyUserUid === inspectedUser.uid}
+                          onClick={() => void handleApproveUser(inspectedUser)}
+                          className="flex-1 px-3 py-2 rounded-lg bg-emerald-700 text-white font-medium hover:bg-emerald-800 disabled:opacity-50 transition-colors"
+                        >
+                          Approve &amp; Activate Account
+                        </button>
+                        <button
+                          type="button"
+                          disabled={busyUserUid === inspectedUser.uid}
+                          onClick={() => openRejectUserModal(inspectedUser)}
+                          className="px-3 py-2 rounded-lg border border-red-200 bg-red-50 text-red-800 font-medium hover:bg-red-100 disabled:opacity-50 transition-colors"
+                        >
+                          Reject with Reason
+                        </button>
+                      </>
+                    ) : inspectedUser.verificationStatus === 'rejected' ? (
                       <button
                         type="button"
                         disabled={busyUserUid === inspectedUser.uid}
@@ -4825,46 +4870,37 @@ export const SuperAdminPanel: React.FC<SuperAdminPanelProps> = ({
                       >
                         Approve &amp; Activate Account
                       </button>
-                    )}
-                    {inspectedUser.verificationStatus !== 'rejected' && (
-                      <button
-                        type="button"
-                        disabled={busyUserUid === inspectedUser.uid}
-                        onClick={() => openRejectUserModal(inspectedUser)}
-                        className="px-3 py-2 rounded-lg border border-red-200 bg-red-50 text-red-800 font-medium hover:bg-red-100 disabled:opacity-50 transition-colors"
-                      >
-                        Reject with Reason
-                      </button>
-                    )}
-                    {inspectedUser.status === 'active' &&
-                      inspectedUser.verificationStatus !== 'pending_review' &&
-                      inspectedUser.verificationStatus !== 'rejected' && (
+                    ) : (
+                      <>
+                        {inspectedUser.status === 'active' && (
+                          <button
+                            type="button"
+                            disabled={busyUserUid === inspectedUser.uid}
+                            onClick={() => void handleFlagPendingUser(inspectedUser)}
+                            className="saas-btn-secondary px-3 py-2 text-xs"
+                          >
+                            Mark Pending
+                          </button>
+                        )}
                         <button
                           type="button"
                           disabled={busyUserUid === inspectedUser.uid}
-                          onClick={() => void handleFlagPendingUser(inspectedUser)}
-                          className="saas-btn-secondary px-3 py-2 text-xs"
+                          onClick={() =>
+                            openStatusModal(
+                              inspectedUser,
+                              inspectedUser.status === 'suspended' ? 'reactivate' : 'suspend'
+                            )
+                          }
+                          className={`flex-1 px-3 py-2 rounded-lg font-medium border transition-colors disabled:opacity-50 ${
+                            inspectedUser.status === 'suspended'
+                              ? 'border-emerald-700 bg-emerald-700 text-white hover:bg-emerald-800'
+                              : 'border-amber-300 bg-amber-50 text-amber-900 hover:bg-amber-100'
+                          }`}
                         >
-                          Mark Pending
+                          {inspectedUser.status === 'suspended' ? 'Unsuspend with Reason' : 'Suspend with Reason'}
                         </button>
-                      )}
-                    <button
-                      type="button"
-                      disabled={busyUserUid === inspectedUser.uid}
-                      onClick={() =>
-                        openStatusModal(
-                          inspectedUser,
-                          inspectedUser.status === 'suspended' ? 'reactivate' : 'suspend'
-                        )
-                      }
-                      className={`px-3 py-2 rounded-lg font-medium border transition-colors disabled:opacity-50 ${
-                        inspectedUser.status === 'suspended'
-                          ? 'border-emerald-700 bg-emerald-700 text-white hover:bg-emerald-800'
-                          : 'border-amber-300 bg-amber-50 text-amber-900 hover:bg-amber-100'
-                      }`}
-                    >
-                      {inspectedUser.status === 'suspended' ? 'Unsuspend with Reason' : 'Suspend with Reason'}
-                    </button>
+                      </>
+                    )}
                   </div>
                 )}
 
@@ -4895,22 +4931,38 @@ export const SuperAdminPanel: React.FC<SuperAdminPanelProps> = ({
                 <div>
                   <p className="text-zinc-400">Account Status</p>
                   <p
-                    className={`font-medium mt-0.5 ${
-                      inspectedUser.status === 'suspended' ? 'text-zinc-500 line-through' : 'text-zinc-950 font-semibold'
+                    className={`mt-0.5 font-semibold ${
+                      inspectedUser.verificationStatus === 'pending_review'
+                        ? 'text-amber-800'
+                        : inspectedUser.verificationStatus === 'rejected'
+                          ? 'text-red-700'
+                          : inspectedUser.status === 'suspended'
+                            ? 'text-amber-800'
+                            : 'text-emerald-700'
                     }`}
                   >
-                    {inspectedUser.status === 'suspended' ? 'Suspended' : 'Active'}
+                    {inspectedUser.verificationStatus === 'pending_review'
+                      ? 'Pending Approval'
+                      : inspectedUser.verificationStatus === 'rejected'
+                        ? 'Rejected'
+                        : inspectedUser.status === 'suspended'
+                          ? 'Suspended'
+                          : 'Active'}
                   </p>
                 </div>
                 <div>
                   <p className="text-zinc-400">Verification</p>
                   <p
                     className={`font-medium mt-0.5 ${
-                      inspectedUser.verificationStatus === 'rejected' ? 'text-red-700 font-semibold' : 'text-zinc-900'
+                      inspectedUser.verificationStatus === 'rejected'
+                        ? 'text-red-700 font-semibold'
+                        : inspectedUser.verificationStatus === 'pending_review'
+                          ? 'text-amber-800 font-semibold'
+                          : 'text-zinc-900'
                     }`}
                   >
                     {inspectedUser.verificationStatus === 'pending_review'
-                      ? 'Pending Approval'
+                      ? 'Awaiting Review'
                       : inspectedUser.verificationStatus === 'rejected'
                         ? 'Rejected'
                         : inspectedUser.verificationStatus === 'website_verified'
