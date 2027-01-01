@@ -212,9 +212,9 @@
         "accessMode": { "type": "string", "enum": ["token_link"] },
         "status": { "type": "string", "enum": ["pending", "in_progress", "submitted", "evaluated"] },
         "questions": { "type": "array", "description": "Up to 12 planned interview questions (3 unscored warm-up + 6 locked core scored)" },
-        "answers": { "type": "array", "description": "Up to 20 candidate turn responses including adaptive follow-ups and pivots" },
+        "answers": { "type": "array", "description": "Up to 30 candidate turn responses including adaptive follow-ups, clarifications, and pivots" },
         "securityTelemetry": { "type": "object" },
-        "turnTimings": { "type": "array", "description": "Up to 20 answer turn timing entries" },
+        "turnTimings": { "type": "array", "description": "Up to 30 answer turn timing entries" },
         "aiReport": { "type": "object" },
         "scheduledAtTs": { "type": "string", "format": "date-time" },
         "expiresAt": { "type": "string", "format": "date-time" },
@@ -228,6 +228,18 @@
         "jobTitle", "companyName", "accessMode", "status",
         "questions", "answers", "securityTelemetry", "createdAt", "updatedAt"
       ]
+    },
+    "InterviewPrivateRubrics": {
+      "title": "InterviewPrivateRubrics",
+      "description": "Company/admin-only grading rubrics and pivot guidance stripped from public token-gated interview documents",
+      "type": "object",
+      "properties": {
+        "interviewId": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "companyId": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "rubrics": { "type": "array", "description": "Up to 12 private question rubric and pivotGuidance entries" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["interviewId", "companyId", "rubrics", "updatedAt"]
     },
     "HiringHistory": {
       "title": "HiringHistory",
@@ -616,7 +628,11 @@
     },
     "/interviews/{interviewId}": {
       "schema": { "$ref": "#/entities/Interview" },
-      "description": "Token-gated AI mock interview exam sessions and security reports"
+      "description": "Token-gated AI mock interview exam sessions and security reports (grading rubrics stored separately)"
+    },
+    "/interviews/{interviewId}/private_meta/{docId}": {
+      "schema": { "$ref": "#/entities/InterviewPrivateRubrics" },
+      "description": "Private grading rubrics and pivot guidance restricted strictly to job owner and admins"
     },
     "/hiring_histories/{historyId}": {
       "schema": { "$ref": "#/entities/HiringHistory" },

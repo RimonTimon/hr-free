@@ -384,6 +384,8 @@ export async function apiScreenCandidates(payload: {
 
 export async function apiGenerateInterview(payload: {
   jobTitle: string;
+  department?: string;
+  experienceLevel?: string;
   responsibilities: string[];
   requiredSkills: string[];
   candidateSummary?: string;
@@ -479,6 +481,8 @@ export async function apiEvaluateInterview(payload: {
   interviewId?: string;
   jobId?: string;
   jobTitle: string;
+  department?: string;
+  experienceLevel?: string;
   questions: Array<Record<string, unknown>>;
   answers: Array<Record<string, unknown>>;
   securityTelemetry: Record<string, unknown>;

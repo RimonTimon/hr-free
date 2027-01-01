@@ -421,6 +421,9 @@ export interface InterviewAIReport {
   technicalScore: number;
   communicationScore: number;
   integrityScore: number;
+  integrityDecoupled?: boolean;
+  fallbackUsed?: boolean;
+  scoringSource?: 'ai' | 'ai_partial_fallback' | 'heuristic_fallback';
   riskLevel: 'Low Risk' | 'Moderate Risk' | 'High Risk';
   securityFlags: string[];
   verdict: 'Strong Hire' | 'Recommended' | 'Not Recommended' | 'Flagged for Review';

@@ -3255,6 +3255,8 @@ export const CompanyDashboard: React.FC<CompanyDashboardProps> = ({
     try {
       await deleteDoc(doc(db, 'jobs', app.jobId, 'applications', app.id));
       if (app.interviewId) {
+        // Delete private rubrics subdoc before parent so Firestore rule exists() check passes
+        await deleteDoc(doc(db, 'interviews', app.interviewId, 'private_meta', 'rubrics')).catch(() => undefined);
         await deleteDoc(doc(db, 'interviews', app.interviewId)).catch(() => undefined);
       }
       if (app.statusToken && VALID_STATUS_TOKEN_RE.test(app.statusToken)) {
@@ -3303,6 +3305,7 @@ export const CompanyDashboard: React.FC<CompanyDashboardProps> = ({
   const handleResetInterview = async (session: MockInterviewSession) => {
     setBusyResetInterviewId(session.id);
     try {
+      await deleteDoc(doc(db, 'interviews', session.id, 'private_meta', 'rubrics')).catch(() => undefined);
       await deleteDoc(doc(db, 'interviews', session.id));
       await updateDoc(doc(db, 'jobs', session.jobId, 'applications', session.applicationId), {
         interviewId: '',
@@ -3466,6 +3469,8 @@ export const CompanyDashboard: React.FC<CompanyDashboardProps> = ({
 
     const genCore = await apiGenerateInterview({
       jobTitle: job.title,
+      department: job.department,
+      experienceLevel: job.experienceLevel,
       responsibilities: job.responsibilities,
       requiredSkills: job.requiredSkills,
       mode: 'core_only',
@@ -3538,6 +3543,8 @@ export const CompanyDashboard: React.FC<CompanyDashboardProps> = ({
   ): Promise<InterviewQuestion[]> => {
     const warmGen = await apiGenerateInterview({
       jobTitle: job.title,
+      department: job.department,
+      experienceLevel: job.experienceLevel,
       responsibilities: job.responsibilities,
       requiredSkills: job.requiredSkills,
       candidateSummary: `${app.summary || ''} ${app.education ? `Education: ${app.education}.` : ''}`.trim(),
@@ -3556,6 +3563,63 @@ export const CompanyDashboard: React.FC<CompanyDashboardProps> = ({
       scored: false,
     }));
     return [...warmUps, ...coreQuestions];
+  };
+
+  // Strip grading rubrics & pivot guidance out of candidate-readable interview docs
+  const splitInterviewQuestionsForPrivacy = (
+    questions: InterviewQuestion[],
+    interviewId: string,
+    companyId: string
+  ) => {
+    const publicQuestions: InterviewQuestion[] = questions.map((q) => {
+      const { pivotGuidance: _pg, rubric: _r, ...rest } = q;
+      return { ...rest, rubric: '' };
+    });
+    const privateRubricDoc = {
+      interviewId,
+      companyId,
+      rubrics: questions.slice(0, 12).map((q) => ({
+        id: q.id,
+        rubric: (q.rubric || '').slice(0, 1200),
+        pivotGuidance: (q.pivotGuidance || '').slice(0, 800),
+      })),
+      updatedAt: serverTimestamp(),
+    };
+    return { publicQuestions, privateRubricDoc };
+  };
+
+  // Merge private rubrics back onto questions for company-initiated evaluation (legacy-safe fallback)
+  const loadInterviewQuestionsWithRubrics = async (
+    session: MockInterviewSession
+  ): Promise<Array<Record<string, unknown>>> => {
+    try {
+      const privSnap = await getDoc(doc(db, 'interviews', session.id, 'private_meta', 'rubrics'));
+      if (privSnap.exists()) {
+        const data = privSnap.data() as { rubrics?: Array<{ id?: string; rubric?: string; pivotGuidance?: string }> };
+        if (Array.isArray(data?.rubrics)) {
+          const byId = new Map<string, { rubric?: string; pivotGuidance?: string }>();
+          for (const entry of data.rubrics) {
+            if (entry?.id) byId.set(entry.id, entry);
+          }
+          return session.questions.map((q) => {
+            const priv = byId.get(q.id);
+            return priv
+              ? ({
+                  ...q,
+                  rubric: typeof priv.rubric === 'string' && priv.rubric ? priv.rubric : q.rubric || '',
+                  pivotGuidance:
+                    typeof priv.pivotGuidance === 'string' && priv.pivotGuidance
+                      ? priv.pivotGuidance
+                      : q.pivotGuidance || '',
+                } as unknown as Record<string, unknown>)
+              : (q as unknown as Record<string, unknown>);
+          });
+        }
+      }
+    } catch {
+      // Fall back to inline questions for legacy interviews or transient read errors
+    }
+    return session.questions as unknown as Array<Record<string, unknown>>;
   };
 
   // Generate Dedicated AI Mock Interview Link for a single candidate (Atomic CV-Lock + Blueprint-Lock Batch)
@@ -3599,6 +3663,12 @@ export const CompanyDashboard: React.FC<CompanyDashboardProps> = ({
         });
       }
 
+      const { publicQuestions, privateRubricDoc } = splitInterviewQuestionsForPrivacy(
+        fullNineQuestions,
+        interviewId,
+        user.uid
+      );
+
       batch.set(doc(db, 'interviews', interviewId), {
         jobId: selectedJob.id,
         companyId: user.uid,
@@ -3608,7 +3678,7 @@ export const CompanyDashboard: React.FC<CompanyDashboardProps> = ({
         companyName: selectedJob.companyName,
         accessMode: 'token_link',
         status: 'pending',
-        questions: fullNineQuestions,
+        questions: publicQuestions,
         answers: [],
         scheduledAtTs,
         expiresAt,
@@ -3631,6 +3701,8 @@ export const CompanyDashboard: React.FC<CompanyDashboardProps> = ({
         createdAt: serverTimestamp(),
         updatedAt: serverTimestamp(),
       });
+
+      batch.set(doc(db, 'interviews', interviewId, 'private_meta', 'rubrics'), privateRubricDoc);
 
       batch.update(doc(db, 'jobs', selectedJob.id, 'applications', app.id), {
         interviewId,
@@ -3776,8 +3848,8 @@ export const CompanyDashboard: React.FC<CompanyDashboardProps> = ({
         });
       }
 
-      // Commit in <=400-op Firestore chunks (2 ops/candidate). Job status lock goes in chunk 0.
-      const CANDIDATES_PER_BATCH = 180;
+      // Commit in <=400-op Firestore chunks (3 ops/candidate: interview + private_meta/rubrics + app update). Job status lock goes in chunk 0.
+      const CANDIDATES_PER_BATCH = 120;
       for (let i = 0; i < preparedSessions.length; i += CANDIDATES_PER_BATCH) {
         const chunk = preparedSessions.slice(i, i + CANDIDATES_PER_BATCH);
         const batch = writeBatch(db);
@@ -3788,6 +3860,11 @@ export const CompanyDashboard: React.FC<CompanyDashboardProps> = ({
           });
         }
         for (const { app, interviewId, fullNineQuestions } of chunk) {
+          const { publicQuestions, privateRubricDoc } = splitInterviewQuestionsForPrivacy(
+            fullNineQuestions,
+            interviewId,
+            user.uid
+          );
           batch.set(doc(db, 'interviews', interviewId), {
             jobId: selectedJob.id,
             companyId: user.uid,
@@ -3800,7 +3877,7 @@ export const CompanyDashboard: React.FC<CompanyDashboardProps> = ({
             companyName: selectedJob.companyName,
             accessMode: 'token_link',
             status: 'pending',
-            questions: fullNineQuestions,
+            questions: publicQuestions,
             answers: [],
             scheduledAtTs,
             expiresAt,
@@ -3823,6 +3900,7 @@ export const CompanyDashboard: React.FC<CompanyDashboardProps> = ({
             createdAt: serverTimestamp(),
             updatedAt: serverTimestamp(),
           });
+          batch.set(doc(db, 'interviews', interviewId, 'private_meta', 'rubrics'), privateRubricDoc);
           batch.update(doc(db, 'jobs', selectedJob.id, 'applications', app.id), {
             interviewId,
             status: 'interview_sent',
@@ -3894,16 +3972,20 @@ export const CompanyDashboard: React.FC<CompanyDashboardProps> = ({
     setEvaluatingInterviewId(session.id);
     setBannerMsg(null);
     try {
+      const sessionJob = jobs.find((j) => j.id === session.jobId) || selectedJob;
+      const questionsWithRubrics = await loadInterviewQuestionsWithRubrics(session);
       const { report, meta } = await apiEvaluateInterview({
         interviewId: session.id,
         jobId: session.jobId,
         jobTitle: session.jobTitle,
-        questions: session.questions as unknown as Array<Record<string, unknown>>,
+        department: sessionJob?.department,
+        experienceLevel: sessionJob?.experienceLevel,
+        questions: questionsWithRubrics,
         answers: session.answers as unknown as Array<Record<string, unknown>>,
         securityTelemetry: session.securityTelemetry as unknown as Record<string, unknown>,
         turnTimings: session.turnTimings,
-        requiredSkills: session.securityTelemetry?.requiredSkills || selectedJob?.requiredSkills || [],
-        responsibilities: session.securityTelemetry?.responsibilities || selectedJob?.responsibilities || [],
+        requiredSkills: session.securityTelemetry?.requiredSkills || sessionJob?.requiredSkills || [],
+        responsibilities: session.securityTelemetry?.responsibilities || sessionJob?.responsibilities || [],
       });
 
       await updateDoc(doc(db, 'interviews', session.id), {
@@ -4046,16 +4128,20 @@ export const CompanyDashboard: React.FC<CompanyDashboardProps> = ({
         const session = submitted[i];
         setBatchProgressText(`Grading ${i + 1} / ${submitted.length}...`);
         try {
+          const sessionJob = jobs.find((j) => j.id === session.jobId) || selectedJob;
+          const questionsWithRubrics = await loadInterviewQuestionsWithRubrics(session);
           const { report, meta } = await apiEvaluateInterview({
             interviewId: session.id,
             jobId: session.jobId,
             jobTitle: session.jobTitle,
-            questions: session.questions as unknown as Array<Record<string, unknown>>,
+            department: sessionJob?.department,
+            experienceLevel: sessionJob?.experienceLevel,
+            questions: questionsWithRubrics,
             answers: session.answers as unknown as Array<Record<string, unknown>>,
             securityTelemetry: session.securityTelemetry as unknown as Record<string, unknown>,
             turnTimings: session.turnTimings,
-            requiredSkills: session.securityTelemetry?.requiredSkills || selectedJob?.requiredSkills || [],
-            responsibilities: session.securityTelemetry?.responsibilities || selectedJob?.responsibilities || [],
+            requiredSkills: session.securityTelemetry?.requiredSkills || sessionJob?.requiredSkills || [],
+            responsibilities: session.securityTelemetry?.responsibilities || sessionJob?.responsibilities || [],
           });
           await updateDoc(doc(db, 'interviews', session.id), {
             aiReport: report,
@@ -7901,7 +7987,7 @@ export const CompanyDashboard: React.FC<CompanyDashboardProps> = ({
                             <tr className="border-b border-zinc-950/[0.08] text-xs font-medium text-zinc-500">
                               <th className="py-2.5 px-5">Candidate & Role</th>
                               <th className="py-2.5 px-4">Exam Status</th>
-                              <th className="py-2.5 px-4 text-right">Overall / Integrity</th>
+                              <th className="py-2.5 px-4 text-right">Score / Integrity</th>
                               <th className="py-2.5 px-4">Proctoring Signals</th>
                               <th className="py-2.5 px-5 text-right">Actions</th>
                             </tr>
@@ -7931,9 +8017,18 @@ export const CompanyDashboard: React.FC<CompanyDashboardProps> = ({
                                 </td>
                                 <td className="py-3.5 px-4 text-right font-mono text-xs tabular-nums">
                                   {item.aiReport ? (
-                                    <span className="font-semibold text-zinc-950">
-                                      {item.aiReport.overallScore}% / {item.aiReport.integrityScore}%
-                                    </span>
+                                    <div className="inline-flex flex-col items-end">
+                                      <span className="font-semibold text-zinc-950">
+                                        {item.aiReport.overallScore}% / {item.aiReport.integrityScore}%
+                                      </span>
+                                      {item.aiReport.fallbackUsed && (
+                                        <span className="font-sans text-[10px] font-medium text-amber-800">
+                                          {item.aiReport.scoringSource === 'ai_partial_fallback'
+                                            ? 'Partial fallback'
+                                            : 'Heuristic fallback'}
+                                        </span>
+                                      )}
+                                    </div>
                                   ) : (
                                     <span className="text-zinc-400">Pending</span>
                                   )}
@@ -9275,6 +9370,13 @@ export const CompanyDashboard: React.FC<CompanyDashboardProps> = ({
                   >
                     {selectedInterviewReport.aiReport.riskLevel}
                   </span>
+                  {selectedInterviewReport.aiReport.fallbackUsed && (
+                    <span className="ml-2 text-amber-800 font-medium">
+                      · {selectedInterviewReport.aiReport.scoringSource === 'ai_partial_fallback'
+                        ? 'Partial heuristic fallback — review recommended'
+                        : 'Heuristic fallback — AI unavailable'}
+                    </span>
+                  )}
                 </p>
               </div>
               <button
@@ -9290,9 +9392,14 @@ export const CompanyDashboard: React.FC<CompanyDashboardProps> = ({
             <div className="flex-1 overflow-y-auto p-6 space-y-6">
               <div className="saas-grid-frame rounded-xl overflow-hidden grid grid-cols-2 sm:grid-cols-4 gap-px">
                 <div className="bg-zinc-50 p-4">
-                  <p className="text-[11px] text-zinc-500">Overall</p>
+                  <p className="text-[11px] text-zinc-500">Overall Score</p>
                   <p className="font-mono text-xl font-bold text-zinc-950 tabular-nums mt-1">
                     {selectedInterviewReport.aiReport.overallScore}%
+                  </p>
+                  <p className="text-[10px] text-zinc-500 mt-0.5">
+                    {selectedInterviewReport.aiReport.integrityDecoupled
+                      ? '70% Tech · 30% Comm'
+                      : 'Legacy blended score'}
                   </p>
                 </div>
                 <div className="bg-zinc-50 p-4">
@@ -9311,11 +9418,15 @@ export const CompanyDashboard: React.FC<CompanyDashboardProps> = ({
                   <p className="font-mono text-xl font-bold text-zinc-950 tabular-nums mt-1">
                     {selectedInterviewReport.aiReport.communicationScore}%
                   </p>
+                  <p className="text-[10px] text-zinc-500 mt-0.5">Core turns only</p>
                 </div>
                 <div className="bg-zinc-50 p-4">
-                  <p className="text-[11px] text-zinc-500">Integrity</p>
+                  <p className="text-[11px] text-zinc-500">Integrity (Separate)</p>
                   <p className="font-mono text-xl font-bold text-zinc-950 tabular-nums mt-1">
                     {selectedInterviewReport.aiReport.integrityScore}%
+                  </p>
+                  <p className="text-[10px] text-zinc-500 mt-0.5">
+                    {selectedInterviewReport.aiReport.riskLevel} · Not in Overall
                   </p>
                 </div>
               </div>
@@ -9419,7 +9530,7 @@ export const CompanyDashboard: React.FC<CompanyDashboardProps> = ({
                 <div className="pt-4 border-t border-zinc-950/[0.08] space-y-3">
                   <div>
                     <p className="text-xs font-semibold text-zinc-950">
-                      Warm-Up &amp; Background Context ({selectedInterviewReport.aiReport.unscoredWarmUpCount || selectedInterviewReport.aiReport.warmUpContext.notes.length} Unscored — Excluded from Technical Score)
+                      Warm-Up &amp; Background Context ({selectedInterviewReport.aiReport.unscoredWarmUpCount || selectedInterviewReport.aiReport.warmUpContext.notes.length} Unscored — Excluded from Technical &amp; Communication Scores)
                     </p>
                     <p className="text-xs text-zinc-600 mt-1 leading-relaxed">
                       {selectedInterviewReport.aiReport.warmUpContext.summary}

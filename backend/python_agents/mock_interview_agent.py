@@ -34,10 +34,9 @@ DONT_KNOW_PATTERNS = [
     r"\bcan'?t\s+(?:answer|recall|remember|explain)\b",
     r"\bcannot\s+(?:answer|recall|remember|explain)\b",
     r"\bunable\s+to\s+answer\b",
-    r"\b(?:skip|pass)\s*(?:this|question|please)?\b",
+    r"^\s*(?:please\s+)?(?:skip|pass)(?:\s+(?:this\s+question|the\s+question|this\s+one|this|question|for\s+now|please))*\s*[.!?।]*\s*$",
+    r"\b(?:want\s+to|would\s+like\s+to|prefer\s+to|can\s+i|let'?s)\s+(?:skip|pass)\b",
     r"\bdon'?t\s+remember\b",
-    r"\bi\s*am\s*sorry\b",
-    r"\bmy\s+apologies\b",
     r"জানি\s*না",
     r"জানিনা",
     r"ধারণা\s*নেই",
@@ -50,31 +49,45 @@ DONT_KNOW_PATTERNS = [
     r"পারবো\s*না",
     r"মনে\s*পড়ছে\s*না",
     r"মনে\s*নেই",
-    r"দুঃখিত",
-    r"সরি",
-    r"স্কিপ",
-    r"এড়িয়ে",
+    r"স্কিপ\s*(?:করতে\s*চাই|করুন|প্লিজ)?",
+    r"এড়িয়ে\s*যেতে\s*চাই",
 ]
 
-CLARIFICATION_PATTERNS = [
+CLARIFICATION_REQUEST_PATTERNS = [
     r"\bcan\s+you\s+(?:rephrase|repeat|clarify|explain)\b",
     r"\bcould\s+you\s+(?:rephrase|repeat|clarify|explain)\b",
     r"\bwhat\s+do\s+you\s+mean\b",
+    r"\bmore\s+context\b",
+    r"আবার\s*বলুন",
+    r"ব্যাখ্যা\s*করুন",
+    r"সহজভাবে\s*বলবেন",
+]
+
+CLARIFICATION_SHORT_PATTERNS = [
     r"\bdidn'?t\s+understand\b",
     r"\bdid\s+not\s+understand\b",
     r"\bnot\s+clear\b",
-    r"\bmore\s+context\b",
     r"বুঝিনি",
     r"বুঝতে\s*পারিনি",
-    r"আবার\s*বলুন",
-    r"ব্যাখ্যা\s*করুন",
     r"পরিষ্কার\s*নয়",
 ]
 
 OFF_TOPIC_SINGLE_TOKENS = {
     "hi", "hello", "hey", "ok", "okay", "yes", "no", "test", "testing",
     "asdf", "qwerty", "abc", "123", "none", "na", "n/a", "...", "..", "-",
+    "হ্যাঁ", "না", "হুম", "ওকে", "ঠিক আছে",
 }
+
+
+def _skill_mentioned(skill: str, text_lower: str) -> bool:
+    s = (skill or "").strip().lower()
+    if not s:
+        return False
+    t = (text_lower or "").lower()
+    # Handle tokens with punctuation like C#, C++, Node.js while preventing "go" matching "good"
+    esc = re.escape(s)
+    pattern = rf"(?<![a-z0-9\u0980-\u09ff]){esc}(?![a-z0-9\u0980-\u09ff])"
+    return bool(re.search(pattern, t))
 
 
 def detect_intent_label(answer_text: str, required_skills: list[str] | None = None) -> str:
@@ -86,25 +99,25 @@ def detect_intent_label(answer_text: str, required_skills: list[str] | None = No
     words = re.findall(r"\S+", clean)
     word_count = len(words)
 
-    # Check clarification request first
-    if word_count <= 24:
-        for pat in CLARIFICATION_PATTERNS:
+    # Check explicit clarification request first (avoid misfiring on past-tense stories like "I didn't understand at first, so I...")
+    if word_count <= 28:
+        for pat in CLARIFICATION_REQUEST_PATTERNS:
+            if re.search(pat, lower):
+                return "clarification_request"
+    if word_count <= 12:
+        for pat in CLARIFICATION_SHORT_PATTERNS:
             if re.search(pat, lower):
                 return "clarification_request"
 
-    # Check bare "sorry" / short uncertainty response without letting long real answers misfire
-    if re.fullmatch(r"[\s.!?,।]*(?:sorry|i'?m sorry|my bad|pass|skip|idk|সরি|দুঃখিত)[\s.!?,।]*", lower):
+    # Check bare "sorry" / "idk" / "pass" / "skip" without letting normal polite answers misfire
+    if re.fullmatch(r"[\s.!?,।]*(?:sorry|i'?m sorry|i am sorry|my apologies|my bad|pass|skip|idk|সরি|দুঃখিত)[\s.!?,।]*", lower):
         return "dont_know_or_skip"
 
     has_dont_know_phrase = any(re.search(pat, lower) for pat in DONT_KNOW_PATTERNS)
     if has_dont_know_phrase:
-        # If candidate only expresses uncertainty (<= 22 words), classify directly as dont_know_or_skip
-        # If longer, check whether they also gave a substantive technical explanation alongside the caveat
-        if word_count <= 22:
+        if word_count <= 20:
             return "dont_know_or_skip"
-        tech_hits = sum(
-            1 for s in (required_skills or []) if s and s.strip().lower() in lower
-        )
+        tech_hits = sum(1 for s in (required_skills or []) if _skill_mentioned(s, lower))
         if tech_hits == 0 and word_count <= 32:
             return "dont_know_or_skip"
 
@@ -117,11 +130,9 @@ def detect_intent_label(answer_text: str, required_skills: list[str] | None = No
     if re.fullmatch(r"[0-9\s.,!?-]+", clean):
         return "off_topic"
 
-    # Check strong vs partial answer
-    skill_matches = sum(
-        1 for s in (required_skills or []) if s and s.strip().lower() in lower
-    )
-    if word_count >= 30 or (word_count >= 16 and skill_matches >= 1):
+    # Check strong vs partial answer using boundary-aware skill matching
+    skill_matches = sum(1 for s in (required_skills or []) if _skill_mentioned(s, lower))
+    if word_count >= 30 or (word_count >= 12 and skill_matches >= 2) or (word_count >= 16 and skill_matches >= 1):
         return "strong_answer"
     return "partial_or_brief"
 
@@ -155,16 +166,77 @@ def _clean_list(items: Any, limit: int = 12) -> list[str]:
     return out
 
 
+def _difficulty_tier(experience_level: str, job_title: str = "") -> str:
+    combined = f"{experience_level or ''} {job_title or ''}".lower()
+    if re.search(r"\b(intern|trainee|fresher|entry|junior|jr\.?|graduate|0\s*[-–]\s*1|0\s*[-–]\s*2|1\s*year)\b", combined):
+        return "junior"
+    if re.search(r"\b(senior|sr\.?|lead|staff|principal|architect|director|head|vp|manager|6\+|7\+|8\+|10\+)\b", combined):
+        return "senior"
+    return "mid"
+
+
+def _is_technical_role(job_title: str, department: str, required_skills: list[str]) -> bool:
+    combined = f"{job_title or ''} {department or ''} {' '.join(required_skills or [])}".lower()
+    non_tech_hints = (
+        "sales", "business development", "marketing", "seo", "content writer",
+        "copywriter", "hr", "human resource", "recruiter", "talent",
+        "accountant", "accounting", "finance", "audit", "admin",
+        "customer support", "customer service", "reception", "operations executive",
+        "graphic design", "video editor", "social media",
+    )
+    tech_hints = (
+        "engineer", "developer", "programmer", "software", "backend", "frontend",
+        "fullstack", "full-stack", "devops", "sre", "cloud", "data scientist",
+        "machine learning", "ml ", "ai engineer", "qa ", "automation", "security",
+        "python", "javascript", "typescript", "react", "node", "java", "django",
+        "fastapi", "sql", "docker", "kubernetes", "aws", "git", "api",
+    )
+    if any(t in combined for t in tech_hints):
+        return True
+    if any(n in combined for n in non_tech_hints):
+        return False
+    return True
+
+
+def _anchored_rubric(target: str, tier: str, language: str, focus: str) -> str:
+    if language == "bn":
+        lvl = "জুনিয়র" if tier == "junior" else "সিনিয়র" if tier == "senior" else "মিড-লেভেল"
+        return (
+            f"{lvl} মানদণ্ড ({target}): {focus} "
+            "০–২৪: উত্তর নেই/অপ্রাসঙ্গিক/ভুল। "
+            "২৫–৪৯: কেবল প্রাথমিক ধারণা বা ট্রান্সফারেবল যুক্তি। "
+            "৫০–৭৪: বাস্তবসম্মত সঠিক পদ্ধতি, কিছু ঘাটতি থাকতে পারে। "
+            "৭৫–১০০: স্পষ্ট উদাহরণ, ট্রেড-অফ ও ঝুঁকি বিবেচনাসহ গভীর উত্তর।"
+        )
+    lvl = "Junior" if tier == "junior" else "Senior" if tier == "senior" else "Mid-level"
+    return (
+        f"{lvl} anchor ({target}): {focus} "
+        "0-24: Missing/off-topic/incorrect. "
+        "25-49: Surface-level or conceptual pivot reasoning only. "
+        "50-74: Practical, accurate approach with minor gaps or missing trade-offs. "
+        "75-100: Concrete, level-appropriate depth covering trade-offs and edge cases."
+    )
+
+
 def fallback_generate_core_questions(payload: dict[str, Any]) -> dict[str, Any]:
     job_title = str(payload.get("jobTitle", "Role")).strip() or "Role"
+    department = str(payload.get("department", "")).strip()
+    experience_level = str(payload.get("experienceLevel", "")).strip()
     responsibilities = _clean_list(payload.get("responsibilities", []), 10)
     required_skills = _clean_list(payload.get("requiredSkills", []), 12)
     language = str(payload.get("language", "en")).strip().lower()
 
+    tier = _difficulty_tier(experience_level, job_title)
+    is_tech = _is_technical_role(job_title, department, required_skills)
+
     skills = required_skills or [job_title]
     resps = responsibilities or [
         f"Deliver reliable, maintainable {job_title} outcomes",
-        f"Debug production issues and protect system reliability",
+        (
+            "Debug production issues and protect system reliability"
+            if is_tech
+            else f"Resolve urgent workflow issues and protect {job_title} quality"
+        ),
     ]
 
     def pick_skill(idx: int) -> str:
@@ -173,15 +245,39 @@ def fallback_generate_core_questions(payload: dict[str, Any]) -> dict[str, Any]:
     def pick_resp(idx: int) -> str:
         return resps[idx % len(resps)]
 
-    s0 = pick_skill(0)
-    s1 = pick_skill(1)
-    s2 = pick_skill(2)
-    s3 = pick_skill(3)
-    s4 = pick_skill(4)
-    r0 = pick_resp(0)
-    r1 = pick_resp(1)
+    s0, s1, s2, s3, s4 = pick_skill(0), pick_skill(1), pick_skill(2), pick_skill(3), pick_skill(4)
+    r0, r1 = pick_resp(0), pick_resp(1)
 
     if language == "bn":
+        if is_tech:
+            q1 = (
+                f"{job_title} পদের জন্য {s0} ব্যবহার করে একটি ছোট ও নির্ভরযোগ্য কাজ কীভাবে সাজাবেন?"
+                if tier == "junior"
+                else f"{job_title} পদের জন্য {s0} ব্যবহার করে একটি প্রোডাকশন-মানের কাজ কীভাবে ডিজাইন করবেন? গুরুত্বপূর্ণ ট্রেড-অফগুলো সংক্ষেপে বলুন।"
+            )
+            q2 = (
+                f"{s1} নিয়ে কাজ করার সময় আপনি কীভাবে পরিষ্কার ও সহজে বোঝা যায় এমন সমাধান তৈরি করেন?"
+                if tier == "junior"
+                else f"বাস্তব কোনো ফিচার বা ওয়ার্কফ্লো বানানোর সময় {s1} ব্যবহার করে আপনি পারফরম্যান্স ও রক্ষণাবেক্ষণযোগ্যতা কীভাবে বজায় রাখেন?"
+            )
+            q4 = f"{s2} ব্যবহার করার সময় কোন সাধারণ ভুল বা বটলনেক বেশি দেখা যায় এবং আপনি তা কীভাবে প্রতিরোধ করেন?"
+            q5 = (
+                f"ধরুন \"{r1}\" সংশ্লিষ্ট কাজে {s3}-এ একটি বাগ বা সমস্যা দেখা দিল। কীভাবে ধাপে ধাপে সেটি খুঁজে ঠিক করবেন?"
+                if tier == "junior"
+                else f"ধরুন প্রোডাকশনে \"{r1}\" সংশ্লিষ্ট একটি সমস্যা হঠাৎ দেখা দিল যেখানে {s3} যুক্ত আছে। আপনি কীভাবে রুট কজ খুঁজে সমাধান করবেন?"
+            )
+            q6 = (
+                f"কোনো কাজ শেষ করার আগে {s4} ও টেস্টিংয়ের ক্ষেত্রে কোন ২-৩টি বিষয় অবশ্যই চেক করেন?"
+                if tier == "junior"
+                else f"সিস্টেম বা টিম বড় হওয়ার সাথে সাথে {s4} এবং টেস্টিং/সিকিউরিটির মান ধরে রাখতে আপনি কোন নীতিগুলো অনুসরণ করেন?"
+            )
+        else:
+            q1 = f"{job_title} পদের জন্য {s0} ব্যবহার করে আপনার প্রতিদিনের কাজ কীভাবে পরিকল্পিত ও কার্যকরভাবে করবেন?"
+            q2 = f"বাস্তব কাজে {s1} ব্যবহার করার সময় মান ও সময়ানুবর্তিতা বজায় রাখতে আপনি কোন পদ্ধতি অনুসরণ করেন?"
+            q4 = f"{s2} সংক্রান্ত কাজে সাধারণত কী কী ভুল বা বাধা দেখা যায় এবং আপনি সেগুলো কীভাবে এড়িয়ে চলেন?"
+            q5 = f"ধরুন \"{r1}\" নিয়ে হঠাৎ একটি জরুরি সমস্যা দেখা দিল যেখানে {s3} যুক্ত। আপনি কীভাবে পরিস্থিতি সামলে সমাধান করবেন?"
+            q6 = f"কাজের চাপ বা টিমের আকার বাড়লে {s4} এবং কাজের মান ও গোপনীয়তা ধরে রাখতে আপনি কী করেন?"
+
         core = [
             {
                 "id": "core-1",
@@ -189,9 +285,9 @@ def fallback_generate_core_questions(payload: dict[str, Any]) -> dict[str, Any]:
                 "scored": True,
                 "category": "Core Skill",
                 "targetSkillOrResp": s0,
-                "question": f"{job_title} পদের জন্য {s0} ব্যবহার করে একটি প্রোডাকশন-মানের কাজ কীভাবে ডিজাইন করবেন? গুরুত্বপূর্ণ ট্রেড-অফগুলো সংক্ষেপে বলুন।",
-                "rubric": f"{s0}-এর বাস্তব প্রয়োগ, আর্কিটেকচার বোঝাপড়া এবং স্পষ্ট ট্রেড-অফ বিশ্লেষণ যাচাই করুন।",
-                "pivotGuidance": f"{s0}-এর সাথে সরাসরি অভিজ্ঞতা না থাকলে, একই ধরনের সমস্যা সমাধানে অন্য কোনো টুল বা কনসেপ্ট কীভাবে ব্যবহার করবেন তা জানতে চান।",
+                "question": q1,
+                "rubric": _anchored_rubric(s0, tier, "bn", "বাস্তব প্রয়োগ ও ট্রেড-অফ/পরিকল্পনা বোঝাপড়া।"),
+                "pivotGuidance": f"{s0}-এর সাথে সরাসরি অভিজ্ঞতা না থাকলে, একই ধরনের সমস্যা সমাধানে অন্য কোনো টুল বা পদ্ধতি কীভাবে ব্যবহার করবেন তা জানতে চান।",
                 "timeLimitSec": 180,
             },
             {
@@ -200,9 +296,9 @@ def fallback_generate_core_questions(payload: dict[str, Any]) -> dict[str, Any]:
                 "scored": True,
                 "category": "Practical Implementation",
                 "targetSkillOrResp": s1,
-                "question": f"বাস্তব কোনো ফিচার বা ওয়ার্কফ্লো বানানোর সময় {s1} ব্যবহার করে আপনি পারফরম্যান্স ও রক্ষণাবেক্ষণযোগ্যতা কীভাবে বজায় রাখেন?",
-                "rubric": f"{s1} নিয়ে হ্যান্ডস-অন গভীরতা, বেস্ট প্র্যাকটিস এবং ক্লিন ইমপ্লিমেন্টেশন যাচাই করুন।",
-                "pivotGuidance": f"সরাসরি {s1} ব্যবহার না করে থাকলে, যেকোনো সিস্টেমে স্পিড এবং কোড কোয়ালিটি ভালো রাখার মৌলিক কৌশল জিজ্ঞাসা করুন।",
+                "question": q2,
+                "rubric": _anchored_rubric(s1, tier, "bn", "হ্যান্ডস-অন অভ্যাস ও স্পষ্ট কার্যপদ্ধতি।"),
+                "pivotGuidance": f"সরাসরি {s1} ব্যবহার না করে থাকলে, যেকোনো কাজে মান ও ধারাবাহিকতা ভালো রাখার মৌলিক কৌশল জিজ্ঞাসা করুন।",
                 "timeLimitSec": 180,
             },
             {
@@ -212,30 +308,30 @@ def fallback_generate_core_questions(payload: dict[str, Any]) -> dict[str, Any]:
                 "category": "Role Responsibility",
                 "targetSkillOrResp": r0,
                 "question": f"এই পদের একটি মূল দায়িত্ব হলো: \"{r0}\"। প্রথম ৩০ দিনে কাজটি সফলভাবে সামলাতে আপনার ধাপে ধাপে পরিকল্পনা কী হবে?",
-                "rubric": f"দায়িত্বটির ({r0}) প্রতি পরিষ্কার ধারণা, অগ্রাধিকার নির্ধারণ এবং বাস্তবসম্মত এক্সিকিউশন প্ল্যান যাচাই করুন।",
-                "pivotGuidance": "বড় কোনো কাজ শুরু করার সময় কীভাবে ঝুঁকি চিহ্নিত ও অগ্রাধিকার সাজান তা সাধারণ উদাহরণসহ জানতে চান।",
+                "rubric": _anchored_rubric(r0, tier, "bn", "অগ্রাধিকার নির্ধারণ ও বাস্তবসম্মত ৩০-দিনের পরিকল্পনা।"),
+                "pivotGuidance": "নতুন কোনো বড় দায়িত্ব শুরু করার সময় কীভাবে ঝুঁকি চিহ্নিত ও অগ্রাধিকার সাজান তা সাধারণ উদাহরণসহ জানতে চান।",
                 "timeLimitSec": 180,
             },
             {
                 "id": "core-4",
                 "section": "core_scored",
                 "scored": True,
-                "category": "Architecture & Tooling",
+                "category": "Risk & Process" if not is_tech else "Architecture & Tooling",
                 "targetSkillOrResp": s2,
-                "question": f"{s2} ব্যবহার করার সময় কোন সাধারণ ভুল বা বটলনেক বেশি দেখা যায় এবং আপনি তা কীভাবে প্রতিরোধ করেন?",
-                "rubric": f"{s2}-এ ডিবাগিং সক্ষমতা, সীমাবদ্ধতা বোঝা এবং প্রতিরোধমূলক চিন্তা যাচাই করুন।",
-                "pivotGuidance": f"{s2} না জানা থাকলে, সিস্টেমে বটলনেক খুঁজে বের করতে এবং রিলায়েবিলিটি বাড়াতে সাধারণত কী কী চেক করেন তা জানতে চান।",
+                "question": q4,
+                "rubric": _anchored_rubric(s2, tier, "bn", "সীমাবদ্ধতা বোঝা ও প্রতিরোধমূলক চিন্তা।"),
+                "pivotGuidance": f"{s2} না জানা থাকলে, কাজে সাধারণ বাধা খুঁজে বের করতে ও ভুল কমাতে কী কী চেক করেন তা জানতে চান।",
                 "timeLimitSec": 180,
             },
             {
                 "id": "core-5",
                 "section": "core_scored",
                 "scored": True,
-                "category": "Reliability & Debugging",
+                "category": "Problem Solving" if not is_tech else "Reliability & Debugging",
                 "targetSkillOrResp": f"{s3} / {r1}",
-                "question": f"ধরুন প্রোডাকশনে \"{r1}\" সংশ্লিষ্ট একটি সমস্যা হঠাৎ দেখা দিল যেখানে {s3} যুক্ত আছে। আপনি কীভাবে রুট কজ খুঁজে সমাধান করবেন?",
-                "rubric": "সমস্যা শনাক্তকরণ, লগিং/মনিটরিং শৃঙ্খলা, দ্রুত মিটিগেশন এবং পুনরাবৃত্তি রোধের কৌশল যাচাই করুন।",
-                "pivotGuidance": "নির্দিষ্ট টুলটির কথা বাদ দিয়ে, লাইভ কোনো সিস্টেম ডাউন হলে কীভাবে ধাপে ধাপে তদন্ত ও স্থিতিশীল করবেন তা জিজ্ঞাসা করুন।",
+                "question": q5,
+                "rubric": _anchored_rubric(f"{s3} / {r1}", tier, "bn", "রুট কজ বিশ্লেষণ, দ্রুত মিটিগেশন ও পুনরাবৃত্তি রোধ।"),
+                "pivotGuidance": "নির্দিষ্ট টুলটির কথা বাদ দিয়ে, হঠাৎ কোনো জরুরি সমস্যা এলে কীভাবে ধাপে ধাপে তদন্ত ও স্থিতিশীল করবেন তা জিজ্ঞাসা করুন।",
                 "timeLimitSec": 180,
             },
             {
@@ -244,13 +340,50 @@ def fallback_generate_core_questions(payload: dict[str, Any]) -> dict[str, Any]:
                 "scored": True,
                 "category": "Quality & Scale",
                 "targetSkillOrResp": s4,
-                "question": f"সিস্টেম বা টিম বড় হওয়ার সাথে সাথে {s4} এবং টেস্টিং/সিকিউরিটির মান ধরে রাখতে আপনি কোন নীতিগুলো অনুসরণ করেন?",
-                "rubric": f"{s4} ও কোয়ালিটি/সিকিউরিটি/স্কেলেবিলিটি নিয়ে পরিণত চিন্তাভাবনা যাচাই করুন।",
+                "question": q6,
+                "rubric": _anchored_rubric(s4, tier, "bn", "মান, নিরাপত্তা ও স্কেল করার শৃঙ্খলা।"),
                 "pivotGuidance": "যেকোনো প্রজেক্ট বড় হলে মান ও নিরাপত্তা বজায় রাখার জন্য কোন ২-৩টি অভ্যাস সবচেয়ে জরুরি মনে করেন তা জানতে চান।",
                 "timeLimitSec": 180,
             },
         ]
     else:
+        if is_tech:
+            q1 = (
+                f"For this {job_title} role, how would you approach building a clean, reliable basic feature using {s0}?"
+                if tier == "junior"
+                else f"How would you design a production-ready workflow using {s0} for this {job_title} role, and what key trade-offs would you watch closely?"
+            )
+            q2 = (
+                f"When working with {s1}, what practical habits help you keep your work accurate, readable, and easy for teammates to review?"
+                if tier == "junior"
+                else f"When building features with {s1}, how do you structure your work to stay fast, reliable, and easy for teammates to maintain?"
+            )
+            q4 = (
+                f"What is one common mistake people run into with {s2}, and how do you avoid or double-check against it?"
+                if tier == "junior"
+                else f"What common pitfalls, bottlenecks, or failure modes come up with {s2}, and how do you guard against them?"
+            )
+            q5 = (
+                f"Suppose a bug pops up in \"{r1}\" involving {s3}. Walk through the steps you would take to find the cause and ask for help or fix it safely."
+                if tier == "junior"
+                else f"Imagine a live issue hits \"{r1}\" where {s3} is involved. Walk through how you would diagnose the root cause, stabilize it, and prevent it from coming back."
+            )
+            q6 = (
+                f"Before calling a task using {s4} finished, what 2-3 checks do you run to protect quality and security?"
+                if tier == "junior"
+                else f"As traffic or team size grows, how do you maintain quality, security, and scalability around {s4}?"
+            )
+        else:
+            q1 = (
+                f"For this {job_title} role, how would you plan and execute a day-to-day task using {s0} accurately?"
+                if tier == "junior"
+                else f"How would you design a reliable, repeatable process using {s0} for this {job_title} role, and what trade-offs matter most?"
+            )
+            q2 = f"When delivering work with {s1}, how do you stay organized, hit deadlines, and keep quality consistent for your team?"
+            q4 = f"What common mistakes, delays, or blind spots happen with {s2}, and how do you catch them early?"
+            q5 = f"Imagine an urgent problem hits \"{r1}\" involving {s3}. Walk through how you would investigate the issue, communicate with stakeholders, and prevent it from recurring."
+            q6 = f"As workload or team size grows, how do you maintain quality, compliance, and consistency around {s4}?"
+
         core = [
             {
                 "id": "core-1",
@@ -258,8 +391,8 @@ def fallback_generate_core_questions(payload: dict[str, Any]) -> dict[str, Any]:
                 "scored": True,
                 "category": "Core Skill",
                 "targetSkillOrResp": s0,
-                "question": f"How would you design a production-ready workflow using {s0} for this {job_title} role, and what key trade-offs would you watch closely?",
-                "rubric": f"Checks practical depth in {s0}, architectural reasoning, and realistic trade-off awareness.",
+                "question": q1,
+                "rubric": _anchored_rubric(s0, tier, "en", "Practical application and reasoning."),
                 "pivotGuidance": f"If unfamiliar with {s0} specifically, ask how they would solve the same underlying problem using a similar tool or pattern they know.",
                 "timeLimitSec": 180,
             },
@@ -269,9 +402,9 @@ def fallback_generate_core_questions(payload: dict[str, Any]) -> dict[str, Any]:
                 "scored": True,
                 "category": "Practical Implementation",
                 "targetSkillOrResp": s1,
-                "question": f"When building features with {s1}, how do you structure your work to stay fast, reliable, and easy for teammates to maintain?",
-                "rubric": f"Evaluates hands-on implementation habits in {s1}, maintainability, and clarity.",
-                "pivotGuidance": f"If they haven't used {s1}, ask what practices help them keep any codebase or workflow clean and dependable.",
+                "question": q2,
+                "rubric": _anchored_rubric(s1, tier, "en", "Hands-on execution habits, clarity, and maintainability."),
+                "pivotGuidance": f"If they haven't used {s1}, ask what practices help them keep any work clean, accurate, and dependable.",
                 "timeLimitSec": 180,
             },
             {
@@ -281,7 +414,7 @@ def fallback_generate_core_questions(payload: dict[str, Any]) -> dict[str, Any]:
                 "category": "Role Responsibility",
                 "targetSkillOrResp": r0,
                 "question": f"One primary responsibility in this role is: \"{r0}\". How would you approach owning that in your first 30 days?",
-                "rubric": f"Assesses alignment with \"{r0}\", prioritization, and realistic step-by-step execution.",
+                "rubric": _anchored_rubric(r0, tier, "en", "Prioritization and realistic first-30-day execution."),
                 "pivotGuidance": "Ask how they generally break down an unfamiliar responsibility and decide what to tackle first.",
                 "timeLimitSec": 180,
             },
@@ -289,22 +422,22 @@ def fallback_generate_core_questions(payload: dict[str, Any]) -> dict[str, Any]:
                 "id": "core-4",
                 "section": "core_scored",
                 "scored": True,
-                "category": "Architecture & Tooling",
+                "category": "Risk & Process" if not is_tech else "Architecture & Tooling",
                 "targetSkillOrResp": s2,
-                "question": f"What common pitfalls, bottlenecks, or failure modes come up with {s2}, and how do you guard against them?",
-                "rubric": f"Checks troubleshooting maturity with {s2} and proactive reliability thinking.",
-                "pivotGuidance": f"If they lack direct {s2} exposure, ask conceptually how they spot bottlenecks and prevent silent failures in a multi-step system.",
+                "question": q4,
+                "rubric": _anchored_rubric(s2, tier, "en", "Pitfall awareness and proactive prevention."),
+                "pivotGuidance": f"If they lack direct {s2} exposure, ask conceptually how they spot bottlenecks and prevent silent mistakes in a multi-step workflow.",
                 "timeLimitSec": 180,
             },
             {
                 "id": "core-5",
                 "section": "core_scored",
                 "scored": True,
-                "category": "Reliability & Debugging",
+                "category": "Problem Solving" if not is_tech else "Reliability & Debugging",
                 "targetSkillOrResp": f"{s3} / {r1}",
-                "question": f"Imagine a live issue hits \"{r1}\" where {s3} is involved. Walk through how you would diagnose the root cause, stabilize it, and prevent it from coming back.",
-                "rubric": "Tests calm incident triage, debugging method, observability, and preventive follow-through.",
-                "pivotGuidance": "Drop the specific tool name and ask how they calmly isolate and fix a sudden production failure step by step.",
+                "question": q5,
+                "rubric": _anchored_rubric(f"{s3} / {r1}", tier, "en", "Calm triage, root-cause isolation, and prevention."),
+                "pivotGuidance": "Drop the specific tool name and ask how they calmly isolate and resolve an urgent problem step by step.",
                 "timeLimitSec": 180,
             },
             {
@@ -313,9 +446,9 @@ def fallback_generate_core_questions(payload: dict[str, Any]) -> dict[str, Any]:
                 "scored": True,
                 "category": "Quality & Scale",
                 "targetSkillOrResp": s4,
-                "question": f"As traffic or team size grows, how do you maintain quality, security, and scalability around {s4}?",
-                "rubric": f"Assesses production readiness, testing/security discipline, and scaling intuition for {s4}.",
-                "pivotGuidance": "Ask for the 2-3 habits they always rely on to protect quality and security when a project starts growing.",
+                "question": q6,
+                "rubric": _anchored_rubric(s4, tier, "en", "Quality, security/compliance, and scaling discipline."),
+                "pivotGuidance": "Ask for the 2-3 habits they always rely on to protect quality and reliability when a project or workload grows.",
                 "timeLimitSec": 180,
             },
         ]
@@ -328,10 +461,12 @@ def fallback_generate_core_questions(payload: dict[str, Any]) -> dict[str, Any]:
 
 def fallback_generate_warmup_questions(payload: dict[str, Any]) -> dict[str, Any]:
     job_title = str(payload.get("jobTitle", "Role")).strip() or "Role"
+    experience_level = str(payload.get("experienceLevel", "")).strip()
     candidate_skills = _clean_list(payload.get("candidateSkills", []), 6)
     candidate_summary = str(payload.get("candidateSummary", "")).strip()
     language = str(payload.get("language", "en")).strip().lower()
 
+    tier = _difficulty_tier(experience_level, job_title)
     skill_hint = ", ".join(candidate_skills[:2])
     has_bg = bool(candidate_summary or skill_hint)
 
@@ -401,7 +536,11 @@ def fallback_generate_warmup_questions(payload: dict[str, Any]) -> dict[str, Any
                 "question": (
                     f"I noticed experience with {skill_hint} in your profile. Could you walk me through one project or piece of work you're proud of and your exact part in it?"
                     if skill_hint
-                    else "Tell me about a project or past work experience you're proud of—what problem were you solving and what was your role?"
+                    else (
+                        "Tell me about a coursework, personal, or freelance project you're proud of—what problem were you solving and what was your role?"
+                        if tier == "junior"
+                        else "Tell me about a project or past work experience you're proud of—what problem were you solving and what was your role?"
+                    )
                 ),
                 "rubric": "Unscored warm-up: understands real project ownership and context only.",
                 "pivotGuidance": "If you haven't done a large workplace project yet, a university, freelance, or personal project works great too.",
@@ -663,7 +802,7 @@ def generate_followup_question(payload: dict[str, Any]) -> dict[str, Any]:
     # 5. Strong answer on a scored core question -> probe once only if candidate named an uncovered required skill
     ans_lower = candidate_answer.lower()
     mentioned_new_skill = next(
-        (s for s in required_skills if s.lower() in ans_lower and s.lower() not in covered_skills),
+        (s for s in required_skills if _skill_mentioned(s, ans_lower) and s.lower() not in covered_skills),
         None,
     )
     if (
@@ -742,7 +881,7 @@ def _score_bundle(
 
     if not combined_parts:
         if honest_unknown_count > 0:
-            return 10, 65, f"Candidate honestly noted unfamiliarity with {target_skill or 'this topic'} and declined politely."
+            return 0, 65, f"Candidate honestly noted unfamiliarity with {target_skill or 'this topic'} and declined politely (no technical evidence scored)."
         return 0, 0, "No substantive answer was submitted for this core topic."
 
     combined_ans = " ".join(combined_parts)
@@ -752,8 +891,9 @@ def _score_bundle(
     target_tokens = role_tokens.union(_tokens(q_text + " " + rubric + " " + target_skill))
     overlap_ratio = len(ans_tokens.intersection(target_tokens)) / max(min(len(target_tokens), 8), 1)
 
-    depth_score = min(55, int(round((min(word_count, 60) / 60.0) * 55)))
-    relevance_score = min(45, int(round(min(overlap_ratio * 1.35, 1.0) * 45)))
+    # Favor relevance & concrete substance over sheer length
+    depth_score = min(40, int(round((min(word_count, 55) / 55.0) * 40)))
+    relevance_score = min(60, int(round(min(overlap_ratio * 1.4, 1.0) * 60)))
     raw_score = max(20, min(95, depth_score + relevance_score))
 
     # If the candidate admitted not knowing the main tool but reasoned on the pivot, grant fair partial credit (capped at 68)
@@ -820,14 +960,9 @@ def fallback_evaluate_answers(payload: dict[str, Any]) -> dict[str, Any]:
             joined = " ".join(str(t.get("answerText", "")).strip() for t in turns if str(t.get("answerText", "")).strip())
             wc = len(re.findall(r"\S+", joined))
             if joined:
-                sentences = [s for s in re.split(r"[.!?।\n]+", joined) if s.strip()]
-                w_comm = max(40, min(92, int(round(min(wc / 40.0, 1.0) * 58 + min(len(sentences) / 2.0, 1.0) * 34))))
-                comm_scores.append(w_comm)
-            note_text = (
-                f"Shared {wc} word(s) on {wb.get('targetSkillOrResp', 'background')} (excluded from technical score)."
-                if joined
-                else "No warm-up response recorded (excluded from technical score)."
-            )
+                note_text = f"Shared {wc} word(s) on {wb.get('targetSkillOrResp', 'background')} (excluded from technical and communication scores)."
+            else:
+                note_text = "No warm-up response recorded (excluded from technical and communication scores)."
             warmup_notes.append({
                 "questionId": str(wb.get("questionId", f"warmup-{idx + 1}")),
                 "category": str(wb.get("category", "Warm-Up")),
@@ -856,7 +991,7 @@ def fallback_evaluate_answers(payload: dict[str, Any]) -> dict[str, Any]:
 
         warmup_summary = (
             f"Completed {sum(1 for w in warmup_bundles if (w.get('turns') or []))} of {len(warmup_bundles)} unscored warm-up & background prompts. "
-            "These responses provide qualitative context only and are excluded from the technical score."
+            "These responses provide qualitative context only and are excluded from both technical and communication scores."
         )
 
         return {
@@ -865,11 +1000,11 @@ def fallback_evaluate_answers(payload: dict[str, Any]) -> dict[str, Any]:
             "summary": (
                 f"Fairness-locked evaluation across {len(core_bundles)} standardized core topic(s) for {job_title}. "
                 f"Technical {avg_tech}/100, Communication {avg_comm}/100 "
-                f"({len(warmup_bundles)} warm-up topic(s) excluded from technical score)."
+                f"({len(warmup_bundles)} warm-up topic(s) excluded from all scores)."
             ),
             "strengths": strengths[:5],
             "concerns": concerns[:5],
-            "questionBreakdown": breakdown[:20],
+            "questionBreakdown": breakdown[:30],
             "warmUpContext": {
                 "summary": warmup_summary,
                 "highlights": [w["note"] for w in warmup_notes[:3]],
@@ -924,7 +1059,7 @@ def fallback_evaluate_answers(payload: dict[str, Any]) -> dict[str, Any]:
         "summary": f"Evaluation across {len(qa_pairs)} question(s) for {job_title}. Technical alignment {avg_tech}/100 and clarity {avg_comm}/100.",
         "strengths": strengths[:5],
         "concerns": concerns[:5],
-        "questionBreakdown": breakdown[:20],
+        "questionBreakdown": breakdown[:30],
         "scoredCoreCount": len(qa_pairs),
         "unscoredWarmUpCount": 0,
         "coreScoringMode": "legacy_all_scored",
@@ -947,24 +1082,33 @@ def evaluate_security(payload: dict[str, Any]) -> dict[str, Any]:
     penalty = 0
 
     if tab_switches > 0:
-        penalty += min(40, tab_switches * 12)
+        # First switch may be an accidental OS notification/alt-tab; scale gently
+        tab_penalty = 6 if tab_switches == 1 else 6 + ((tab_switches - 1) * 12)
+        penalty += min(40, tab_penalty)
         flags.append(f"Switched browser tab {tab_switches} time(s) during exam")
     if paste_attempts > 0:
         penalty += min(35, paste_attempts * 15)
-        flags.append(f"Detected {paste_attempts} clipboard paste attempt(s)")
+        flags.append(f"Blocked {paste_attempts} clipboard paste attempt(s)")
     if fullscreen_exits > 0:
         penalty += min(20, fullscreen_exits * 8)
         flags.append(f"Exited fullscreen mode {fullscreen_exits} time(s)")
     if page_reloads > 0:
-        penalty += min(30, page_reloads * 10)
-        flags.append(f"Reloaded exam page {page_reloads} time(s) during assessment")
-    if focus_losses > 2:
-        penalty += min(15, (focus_losses - 2) * 4)
-        flags.append(f"Window focus lost {focus_losses} times")
+        # Grant 1 grace reload for flaky internet/browser crashes; still log neutrally for transparency
+        if page_reloads > 1:
+            penalty += min(30, (page_reloads - 1) * 10)
+            flags.append(f"Reloaded exam page {page_reloads} time(s) during assessment (1 grace reload excluded)")
+        else:
+            flags.append("Reloaded exam page 1 time during assessment (grace allowance applied, no penalty)")
+    # Avoid double-penalizing window blur events triggered simultaneously by tab switches
+    excess_focus_losses = max(0, focus_losses - tab_switches)
+    if excess_focus_losses > 2:
+        penalty += min(15, (excess_focus_losses - 2) * 4)
+        flags.append(f"Window focus lost {focus_losses} times ({excess_focus_losses} outside tab switches)")
 
     total_chars = sum(len(str(a.get("answerText", "")).strip()) for a in answers)
     chars_per_sec = total_chars / max(total_duration_sec, 1)
-    if total_chars > 300 and chars_per_sec > 18:
+    # Threshold accounts for voice dictation / IME / Bengali phonetic input bursts
+    if total_chars > 400 and chars_per_sec > 25:
         penalty += 15
         flags.append(f"Unusually high typing velocity ({chars_per_sec:.1f} chars/sec)")
 
@@ -983,9 +1127,9 @@ def evaluate_security(payload: dict[str, Any]) -> dict[str, Any]:
             if wpm == 0 and elapsed_sec > 0 and word_count > 0:
                 wpm = int(round(word_count / (elapsed_sec / 60.0)))
             max_turn_wpm = max(max_turn_wpm, wpm)
-            if elapsed_sec <= 2 and (word_count >= 12 or chars_count >= 60):
+            if elapsed_sec <= 2 and (word_count >= 14 or chars_count >= 75):
                 fast_turn_bursts += 1
-            elif word_count >= 25 and wpm > 220:
+            elif word_count >= 35 and wpm > 260:
                 superhuman_wpm_turns += 1
     else:
         for a in answers:
@@ -994,23 +1138,23 @@ def evaluate_security(payload: dict[str, Any]) -> dict[str, Any]:
             ans_txt = str(a.get("answerText", "")).strip()
             sec = max(0, int(a.get("secondsSpent", 0) or 0))
             words = len(re.findall(r"\S+", ans_txt))
-            if sec <= 2 and (words >= 12 or len(ans_txt) >= 60):
+            if sec <= 2 and (words >= 14 or len(ans_txt) >= 75):
                 fast_turn_bursts += 1
-            elif sec > 0 and words >= 25:
+            elif sec > 0 and words >= 35:
                 wpm = int(round(words / (sec / 60.0)))
                 max_turn_wpm = max(max_turn_wpm, wpm)
-                if wpm > 220:
+                if wpm > 260:
                     superhuman_wpm_turns += 1
 
     if fast_turn_bursts > 0:
         penalty += min(30, fast_turn_bursts * 14)
         flags.append(
-            f"Submitted substantial response in <= 2s ({fast_turn_bursts} turn(s)) — possible automated or injected text"
+            f"Submitted substantial response in <= 2s ({fast_turn_bursts} turn(s)) — verify for pasted/injected text"
         )
     if superhuman_wpm_turns > 0:
         penalty += min(25, superhuman_wpm_turns * 12)
         flags.append(
-            f"Superhuman answer velocity ({max_turn_wpm} WPM across {superhuman_wpm_turns} turn(s))"
+            f"Very high answer velocity ({max_turn_wpm} WPM across {superhuman_wpm_turns} turn(s)) — may reflect dictation or automated input"
         )
 
     integrity_score = max(0, min(100, 100 - penalty))
@@ -1048,7 +1192,8 @@ def synthesize_report(payload: dict[str, Any]) -> dict[str, Any]:
     communication_score = max(0, min(100, int(round(float(ai_eval.get("communicationScore", 0))))))
     integrity_score = security["integrityScore"]
 
-    overall_score = int(round((technical_score * 0.55) + (communication_score * 0.25) + (integrity_score * 0.20)))
+    # Decouple proctoring integrity from candidate competence score (70% Technical, 30% Communication)
+    overall_score = int(round((technical_score * 0.70) + (communication_score * 0.30)))
 
     if integrity_score < 50:
         verdict = "Flagged for Review"
@@ -1059,19 +1204,28 @@ def synthesize_report(payload: dict[str, Any]) -> dict[str, Any]:
     else:
         verdict = "Not Recommended"
 
+    fallback_used = bool(payload.get("fallbackUsed", False))
+    raw_source = str(payload.get("scoringSource", "")).strip()
+    scoring_source = raw_source if raw_source in ("ai", "ai_partial_fallback", "heuristic_fallback") else (
+        "heuristic_fallback" if fallback_used else "ai"
+    )
+
     result: dict[str, Any] = {
         "agent": "mock_interview_agent",
         "overallScore": overall_score,
         "technicalScore": technical_score,
         "communicationScore": communication_score,
         "integrityScore": integrity_score,
+        "integrityDecoupled": True,
+        "fallbackUsed": fallback_used,
+        "scoringSource": scoring_source,
         "riskLevel": security["riskLevel"],
         "securityFlags": security["flags"],
         "verdict": verdict,
         "summary": str(ai_eval.get("summary", "")).strip()[:800],
         "strengths": [str(s).strip()[:160] for s in (ai_eval.get("strengths", []) or [])][:5],
         "concerns": [str(c).strip()[:160] for c in (ai_eval.get("concerns", []) or [])][:5],
-        "questionBreakdown": (ai_eval.get("questionBreakdown", []) or [])[:20],
+        "questionBreakdown": (ai_eval.get("questionBreakdown", []) or [])[:30],
         "scoredCoreCount": int(ai_eval.get("scoredCoreCount", 0) or 0),
         "unscoredWarmUpCount": int(ai_eval.get("unscoredWarmUpCount", 0) or 0),
         "coreScoringMode": str(ai_eval.get("coreScoringMode", "legacy_all_scored")),

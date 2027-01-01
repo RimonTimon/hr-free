@@ -438,15 +438,24 @@ service cloud.firestore {
         && data.accessMode == 'token_link'
         && data.status in ['pending', 'in_progress', 'submitted', 'evaluated']
         && data.questions is list && data.questions.size() >= 1 && data.questions.size() <= 12
-        && data.answers is list && data.answers.size() <= 20
+        && data.answers is list && data.answers.size() <= 30
         && isValidTelemetryMap(data.securityTelemetry)
-        && (!('turnTimings' in data) || (data.turnTimings is list && data.turnTimings.size() <= 20))
+        && (!('turnTimings' in data) || (data.turnTimings is list && data.turnTimings.size() <= 30))
         && (!('aiReport' in data) || data.aiReport == null || data.aiReport is map)
         && (!('scheduledAtTs' in data) || data.scheduledAtTs == null || data.scheduledAtTs is timestamp)
         && (!('expiresAt' in data) || data.expiresAt == null || data.expiresAt is timestamp)
         && (!('startedAt' in data) || data.startedAt == null || data.startedAt is timestamp)
         && (!('submittedAt' in data) || data.submittedAt == null || data.submittedAt is timestamp)
         && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidInterviewPrivateRubrics(data, interviewId) {
+      return data.keys().hasAll(['interviewId', 'companyId', 'rubrics', 'updatedAt'])
+        && data.keys().hasOnly(['interviewId', 'companyId', 'rubrics', 'updatedAt'])
+        && data.interviewId == interviewId
+        && isValidId(data.companyId)
+        && data.rubrics is list && data.rubrics.size() >= 1 && data.rubrics.size() <= 12
         && data.updatedAt is timestamp;
     }
 
@@ -1202,6 +1211,34 @@ service cloud.firestore {
             && incoming().diff(existing()).affectedKeys().hasOnly(['aiReport', 'status', 'updatedAt']))
         );
       allow delete: if isValidId(interviewId) && isVerifiedUser() && (existing().companyId == request.auth.uid || isAdmin());
+
+      // Strictly private grading rubrics & pivot guidance (NEVER readable by candidates)
+      match /private_meta/{docId} {
+        allow get, list: if isValidId(interviewId) && isValidId(docId) && isSignedIn() && (
+          isAdmin() ||
+          (exists(/databases/$(database)/documents/interviews/$(interviewId))
+            && get(/databases/$(database)/documents/interviews/$(interviewId)).data.companyId == request.auth.uid)
+        );
+        allow create: if isValidId(interviewId) && isValidId(docId)
+          && isVerifiedUser()
+          && isValidInterviewPrivateRubrics(incoming(), interviewId)
+          && incoming().updatedAt == request.time
+          && (isAdmin() || incoming().companyId == request.auth.uid)
+          && (exists(/databases/$(database)/documents/interviews/$(interviewId))
+              ? get(/databases/$(database)/documents/interviews/$(interviewId)).data.companyId == incoming().companyId
+              : getAfter(/databases/$(database)/documents/interviews/$(interviewId)).data.companyId == incoming().companyId);
+        allow update: if isValidId(interviewId) && isValidId(docId)
+          && isVerifiedUser()
+          && isValidInterviewPrivateRubrics(incoming(), interviewId)
+          && incoming().companyId == existing().companyId
+          && incoming().updatedAt == request.time
+          && (isAdmin() || existing().companyId == request.auth.uid);
+        allow delete: if isValidId(interviewId) && isValidId(docId) && isVerifiedUser() && (
+          isAdmin() ||
+          (exists(/databases/$(database)/documents/interviews/$(interviewId))
+            && get(/databases/$(database)/documents/interviews/$(interviewId)).data.companyId == request.auth.uid)
+        );
+      }
     }
 
     // 5. Compact Permanent Hiring Histories (Retained after 24h CV purge)

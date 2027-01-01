@@ -187,7 +187,13 @@ export const MockInterviewExamPage: React.FC<MockInterviewExamPageProps> = ({
               if (Array.isArray(draft.chatMessages)) setChatMessages(draft.chatMessages);
               if (Array.isArray(draft.answersList)) setAnswersList(draft.answersList);
               if (typeof draft.plannedCursor === 'number') setPlannedCursor(draft.plannedCursor);
-              if (draft.activeQuestion !== undefined) setActiveQuestion(draft.activeQuestion);
+              if (draft.activeQuestion !== undefined) {
+                setActiveQuestion(
+                  draft.activeQuestion
+                    ? { ...draft.activeQuestion, rubric: '', pivotGuidance: undefined }
+                    : null
+                );
+              }
               if (draft.topicStateMap && typeof draft.topicStateMap === 'object') {
                 setTopicStateMap(draft.topicStateMap);
               }
@@ -207,7 +213,11 @@ export const MockInterviewExamPage: React.FC<MockInterviewExamPageProps> = ({
                   fullscreenExits: Math.max(prev.fullscreenExits, draft.telemetry?.fullscreenExits || 0),
                   pageReloads: reloadCount,
                 }));
-                setSecurityNotice('Page reload logged in security telemetry.');
+                setSecurityNotice(
+                  reloadCount === 1
+                    ? 'Page reloaded — your draft was restored (1 grace reload allowed).'
+                    : 'Page reload logged — your draft was restored.'
+                );
                 setStarted(true);
                 restored = true;
                 const qLimit = draft.activeQuestion?.timeLimitSec || 180;
@@ -343,7 +353,19 @@ export const MockInterviewExamPage: React.FC<MockInterviewExamPageProps> = ({
     : 0;
   const coreCount = session ? Math.max(0, session.questions.length - warmUpCount) : 0;
   const totalTopics = session ? (isStructured ? session.questions.length : Math.min(8, Math.max(session.questions.length, 3) + 1)) : 5;
-  const maxTotalTurns = isStructured ? 20 : totalTopics;
+  const maxTotalTurns = isStructured && session ? Math.max(session.questions.length * 3, 27) : totalTopics;
+  const scoredQuestions = session
+    ? isStructured
+      ? session.questions.filter((q) => q.section !== 'warmup_unscored' && q.scored !== false)
+      : session.questions
+    : [];
+  const answeredScoredParentIds = new Set<string>(
+    answersList.map((a) => a.parentQuestionId || a.questionId)
+  );
+  if (activeQuestion && draftText.trim()) {
+    answeredScoredParentIds.add(activeQuestion.parentQuestionId || activeQuestion.id);
+  }
+  const unansweredCoreCount = scoredQuestions.filter((q) => !answeredScoredParentIds.has(q.id)).length;
   const completedTopicCount = (() => {
     if (!session) return 0;
     if (!isStructured) return Math.min(answersList.length, totalTopics);
@@ -400,8 +422,7 @@ export const MockInterviewExamPage: React.FC<MockInterviewExamPageProps> = ({
       category: firstQ.category,
       targetSkillOrResp: firstQ.targetSkillOrResp,
       question: firstQ.question,
-      rubric: firstQ.rubric,
-      pivotGuidance: firstQ.pivotGuidance,
+      rubric: '',
       timeLimitSec: firstQ.timeLimitSec || (firstIsWarmUp ? 150 : 180),
       isFollowUp: false,
       turnType: 'main',
@@ -558,8 +579,6 @@ export const MockInterviewExamPage: React.FC<MockInterviewExamPageProps> = ({
           category: activeQuestion.category,
           targetSkillOrResp: activeQuestion.targetSkillOrResp,
           question: activeQuestion.question,
-          rubric: activeQuestion.rubric,
-          pivotGuidance: activeQuestion.pivotGuidance,
         },
         currentTopicState: currentState,
         conversationHistory: nextHistory,
@@ -660,8 +679,7 @@ export const MockInterviewExamPage: React.FC<MockInterviewExamPageProps> = ({
         category: targetQ ? targetQ.category : followup.category,
         targetSkillOrResp: targetQ ? targetQ.targetSkillOrResp : activeQuestion.targetSkillOrResp,
         question: followup.question || targetQ?.question || '',
-        rubric: targetQ ? targetQ.rubric : followup.rubric,
-        pivotGuidance: targetQ ? targetQ.pivotGuidance : activeQuestion.pivotGuidance,
+        rubric: '',
         timeLimitSec: followup.timeLimitSec || targetQ?.timeLimitSec || 150,
         isFollowUp: isFollowUpTurn,
         turnType: nextTurnType,
@@ -704,8 +722,7 @@ export const MockInterviewExamPage: React.FC<MockInterviewExamPageProps> = ({
           category: nextPlanned.category,
           targetSkillOrResp: nextPlanned.targetSkillOrResp,
           question: nextPlanned.question,
-          rubric: nextPlanned.rubric,
-          pivotGuidance: nextPlanned.pivotGuidance,
+          rubric: '',
           timeLimitSec: nextPlanned.timeLimitSec || 180,
           isFollowUp: false,
           turnType: 'main',
@@ -719,6 +736,7 @@ export const MockInterviewExamPage: React.FC<MockInterviewExamPageProps> = ({
           {
             id: `int-fallback-${Date.now()}`,
             role: 'interviewer',
+            acknowledgement: 'Connection timed out while preparing a follow-up — moving to the next topic.',
             text: nextPrompt.question,
             category: nextPrompt.category,
             isFollowUp: false,
@@ -789,14 +807,14 @@ export const MockInterviewExamPage: React.FC<MockInterviewExamPageProps> = ({
         }
       }
     }
-    finalAnswers = finalAnswers.slice(0, 20);
+    finalAnswers = finalAnswers.slice(0, 30);
 
     const path = `interviews/${session.id}`;
     try {
       await updateDoc(doc(db, 'interviews', session.id), {
         answers: finalAnswers,
         securityTelemetry: finalTelemetry,
-        ...(latestTimings.length > 0 ? { turnTimings: latestTimings.slice(0, 20) } : {}),
+        ...(latestTimings.length > 0 ? { turnTimings: latestTimings.slice(0, 30) } : {}),
         status: 'submitted',
         submittedAt: serverTimestamp(),
         updatedAt: serverTimestamp(),
@@ -1160,6 +1178,7 @@ export const MockInterviewExamPage: React.FC<MockInterviewExamPageProps> = ({
                     <textarea
                       rows={3}
                       maxLength={2500}
+                      aria-label="Your interview answer"
                       disabled={sendingTurn || submitting}
                       value={draftText}
                       onChange={(e) => setDraftText(e.target.value)}
@@ -1178,25 +1197,42 @@ export const MockInterviewExamPage: React.FC<MockInterviewExamPageProps> = ({
                         <span>{draftText.length} / 2500</span>
                         <span>·</span>
                         <span>{formatTimer(currentElapsedSec)}</span>
+                        {draftText.trim().length > 0 && (
+                          <>
+                            <span>·</span>
+                            <span className="font-sans text-[11px] text-zinc-500">Draft saved</span>
+                          </>
+                        )}
                       </div>
                       <div className="flex items-center gap-2.5">
                         {answersList.length >= Math.min(2, session.questions.length) &&
                           (confirmFinishEarly ? (
-                            <div className="inline-flex items-center gap-2">
+                            <div className="flex flex-wrap items-center justify-end gap-2">
+                              {unansweredCoreCount > 0 && (
+                                <span
+                                  role="alert"
+                                  className="inline-flex items-center gap-1.5 rounded-lg bg-amber-50 border border-amber-300 px-2.5 py-1.5 text-[11px] font-medium text-amber-900"
+                                >
+                                  <ShieldAlert className="w-3.5 h-3.5 text-amber-600 shrink-0" />
+                                  <span>
+                                    {unansweredCoreCount} scored core topic{unansweredCoreCount === 1 ? '' : 's'} unanswered (will receive 0/100).
+                                  </span>
+                                </span>
+                              )}
                               <button
                                 type="button"
                                 disabled={submitting || sendingTurn}
                                 onClick={() => void handleSubmitExam()}
                                 className="px-3 py-2 text-xs font-semibold text-white bg-zinc-950 hover:bg-zinc-800 rounded-lg transition-colors disabled:opacity-50"
                               >
-                                Confirm Finish?
+                                Submit Anyway
                               </button>
                               <button
                                 type="button"
                                 onClick={() => setConfirmFinishEarly(false)}
                                 className="px-2.5 py-2 text-xs font-medium text-zinc-600 hover:text-zinc-950"
                               >
-                                Cancel
+                                Continue
                               </button>
                             </div>
                           ) : (
