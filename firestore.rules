@@ -28,7 +28,8 @@ service cloud.firestore {
 
     function isVerifiedUser() {
       return isSignedIn() && (
-        request.auth.token.email_verified == true ||
+        ('email_verified' in request.auth.token
+          && request.auth.token.email_verified == true) ||
         ('firebase' in request.auth.token
           && 'sign_in_provider' in request.auth.token.firebase
           && request.auth.token.firebase.sign_in_provider == 'google.com')
@@ -37,7 +38,9 @@ service cloud.firestore {
 
     function isBootstrapOwner() {
       return isSignedIn()
+        && 'email_verified' in request.auth.token
         && request.auth.token.email_verified == true
+        && 'email' in request.auth.token
         && request.auth.token.email is string
         && request.auth.token.email.lower() == 'mdrimon01889@gmail.com';
     }
@@ -773,7 +776,8 @@ service cloud.firestore {
         && incoming().onboardingCompleted == true
         && incoming().verificationStatus in ['domain_verified', 'website_verified', 'approved', 'pending_review']
         && (
-          (request.auth.token.email is string
+          ('email' in request.auth.token
+            && request.auth.token.email is string
             && request.auth.token.email.size() > 0
             && incoming().email.lower() == request.auth.token.email.lower())
           || (
@@ -790,6 +794,7 @@ service cloud.firestore {
               || !('email' in request.auth.token.firebase.identities)
               || !(request.auth.token.firebase.identities.email is list)
               || request.auth.token.firebase.identities.email.size() == 0
+              || !(request.auth.token.firebase.identities.email[0] is string)
               || incoming().email.lower() == request.auth.token.firebase.identities.email[0].lower())
           )
         )
@@ -891,7 +896,9 @@ service cloud.firestore {
         && (
           isAdmin() ||
           (request.auth.uid == userId
+            && 'email_verified' in request.auth.token
             && request.auth.token.email_verified == true
+            && 'email' in request.auth.token
             && request.auth.token.email is string
             && 'inviteId' in incoming()
             && exists(/databases/$(database)/documents/role_invites/$(incoming().inviteId))
@@ -907,7 +914,9 @@ service cloud.firestore {
         && (
           isAdmin() ||
           (request.auth.uid == userId
+            && 'email_verified' in request.auth.token
             && request.auth.token.email_verified == true
+            && 'email' in request.auth.token
             && request.auth.token.email is string
             && 'inviteId' in incoming()
             && exists(/databases/$(database)/documents/role_invites/$(incoming().inviteId))
@@ -924,7 +933,7 @@ service cloud.firestore {
     match /role_invites/{inviteId} {
       allow get: if isValidId(inviteId)
         && isVerifiedUser()
-        && (isAdmin() || (request.auth.token.email_verified == true && request.auth.token.email is string && existing().email == request.auth.token.email.lower()));
+        && (isAdmin() || ('email_verified' in request.auth.token && request.auth.token.email_verified == true && 'email' in request.auth.token && request.auth.token.email is string && existing().email == request.auth.token.email.lower()));
       allow list: if isAdmin();
       allow create: if isValidId(inviteId)
         && isAdmin()
@@ -941,7 +950,9 @@ service cloud.firestore {
         && incoming().updatedAt == request.time
         && (
           isAdmin() ||
-          (request.auth.token.email_verified == true
+          ('email_verified' in request.auth.token
+            && request.auth.token.email_verified == true
+            && 'email' in request.auth.token
             && request.auth.token.email is string
             && existing().email == request.auth.token.email.lower()
             && incoming().role == existing().role
@@ -1530,7 +1541,9 @@ service cloud.firestore {
         allow get: if isValidId(companyId) && isValidId(inviteId) && isVerifiedUser() && (
           isAdmin() ||
           request.auth.uid == companyId ||
-          (request.auth.token.email_verified == true
+          ('email_verified' in request.auth.token
+            && request.auth.token.email_verified == true
+            && 'email' in request.auth.token
             && request.auth.token.email is string
             && existing().email == request.auth.token.email.lower())
         );
@@ -1553,7 +1566,9 @@ service cloud.firestore {
           && (
             isAdmin() ||
             request.auth.uid == companyId ||
-            (request.auth.token.email_verified == true
+            ('email_verified' in request.auth.token
+              && request.auth.token.email_verified == true
+              && 'email' in request.auth.token
               && request.auth.token.email is string
               && existing().email == request.auth.token.email.lower()
               && incoming().role == existing().role

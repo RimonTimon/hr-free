@@ -215,6 +215,10 @@ function AppShell() {
     const unsubscribe = onSnapshot(
       doc(db, 'users', user.uid),
       (snap) => {
+        // Ignore unconfirmed optimistic local writes so a server rejection never unmounts the onboarding form and hides the real error.
+        if (snap.exists() && snap.metadata.hasPendingWrites) {
+          return;
+        }
         if (snap.exists()) {
           setProfile(snap.data() as UserProfile);
           setSignupBlocked(false);

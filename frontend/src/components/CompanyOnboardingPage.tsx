@@ -5,7 +5,7 @@ import { Building2, CheckCircle2, Globe, Loader2, LogOut, ShieldCheck } from 'lu
 import { db, getEffectiveUserEmail } from '../lib/firebase';
 import { apiNotifyAdminEvent, apiVerifyCompanyOnboarding } from '../lib/api';
 import { buildPublicCompanyProjectionFields, computeCompanyCompletion } from '../lib/companyProfile';
-import type { UserProfile } from '../types';
+import { isBootstrapAdminEmail, type SystemSettings, type UserProfile } from '../types';
 
 interface CompanyOnboardingPageProps {
   user: User;
@@ -211,6 +211,28 @@ export const CompanyOnboardingPage: React.FC<CompanyOnboardingPageProps> = ({
           setSubmitting(false);
           return;
         }
+
+        if (!tokenEmail && isBootstrapAdminEmail(resolvedAccountEmail)) {
+          setErrorMsg(
+            'Please sign in with the verified primary administrator Google account to access this email.'
+          );
+          setSubmitting(false);
+          return;
+        }
+
+        if (!isBootstrapAdminEmail(resolvedAccountEmail)) {
+          const settingsSnap = await getDoc(doc(db, 'system_settings', 'global')).catch(() => null);
+          if (settingsSnap?.exists()) {
+            const settingsData = settingsSnap.data() as Partial<SystemSettings>;
+            if (settingsData.allowPublicSignups === false) {
+              setErrorMsg(
+                'Public company signups are currently paused by the administrator (system_settings/global → allowPublicSignups is false).'
+              );
+              setSubmitting(false);
+              return;
+            }
+          }
+        }
       }
 
       const result = await apiVerifyCompanyOnboarding({
@@ -359,6 +381,7 @@ export const CompanyOnboardingPage: React.FC<CompanyOnboardingPageProps> = ({
         } as unknown as UserProfile);
       }
     } catch (err) {
+      console.error('Company onboarding failed:', err);
       const code = (err as { code?: string })?.code || '';
       const rawMsg = err instanceof Error ? err.message : '';
       if (code === 'permission-denied' || /insufficient permissions/i.test(rawMsg)) {
@@ -368,7 +391,7 @@ export const CompanyOnboardingPage: React.FC<CompanyOnboardingPageProps> = ({
           );
         } else {
           setErrorMsg(
-            'Account creation was blocked by database permissions. Confirm public signups are enabled in /admin, your Google account provides an email address, and Firestore rules are deployed.'
+            `Account creation was blocked by database permissions (${code || 'permission-denied'}). Check that allowPublicSignups is true in system_settings/global and try signing out and back in.`
           );
         }
       } else {
