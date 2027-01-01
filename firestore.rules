@@ -807,6 +807,7 @@ service cloud.firestore {
         && incoming().createdAt == request.time
         && incoming().updatedAt == request.time
         && (!exists(/databases/$(database)/documents/system_settings/global)
+            || !('allowPublicSignups' in get(/databases/$(database)/documents/system_settings/global).data)
             || get(/databases/$(database)/documents/system_settings/global).data.allowPublicSignups == true
             || isAdmin());
       allow update: if isValidId(userId)
