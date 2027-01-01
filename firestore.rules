@@ -98,7 +98,7 @@ service cloud.firestore {
           'uid', 'displayName', 'email', 'companyName',
           'companyWebsite', 'country', 'companySize', 'industry',
           'recruiterRole', 'linkedInUrl', 'verificationStatus', 'rejectionReason',
-          'suspensionReason', 'reactivationReason', 'onboardingCompleted',
+          'suspensionReason', 'reactivationReason', 'reviewReason', 'onboardingCompleted',
           'hrReplyToEmail', 'emailSignature',
           'role', 'status', 'createdAt', 'updatedAt'
         ])
@@ -112,10 +112,11 @@ service cloud.firestore {
         && (!('industry' in data) || isValidString(data.industry, 0, 80))
         && (!('recruiterRole' in data) || isValidString(data.recruiterRole, 0, 80))
         && (!('linkedInUrl' in data) || isValidString(data.linkedInUrl, 0, 240))
-        && (!('verificationStatus' in data) || data.verificationStatus in ['domain_verified', 'website_verified', 'pending_review', 'rejected'])
+        && (!('verificationStatus' in data) || data.verificationStatus in ['domain_verified', 'website_verified', 'pending_review', 'under_review', 'rejected'])
         && (!('rejectionReason' in data) || isValidString(data.rejectionReason, 0, 600))
         && (!('suspensionReason' in data) || isValidString(data.suspensionReason, 0, 600))
         && (!('reactivationReason' in data) || isValidString(data.reactivationReason, 0, 600))
+        && (!('reviewReason' in data) || isValidString(data.reviewReason, 0, 600))
         && (!('onboardingCompleted' in data) || data.onboardingCompleted is bool)
         && (!('hrReplyToEmail' in data) || isValidString(data.hrReplyToEmail, 0, 140))
         && (!('emailSignature' in data) || isValidString(data.emailSignature, 0, 300))
@@ -123,6 +124,26 @@ service cloud.firestore {
         && data.status in ['active', 'suspended']
         && data.createdAt is timestamp
         && data.updatedAt is timestamp;
+    }
+
+    function isValidAccountActionLog(data, userId) {
+      return data.keys().hasAll([
+          'userId', 'action', 'previousStatus', 'nextStatus',
+          'actorUid', 'actorEmail', 'actorRole', 'reason', 'createdAt'
+        ])
+        && data.keys().hasOnly([
+          'userId', 'action', 'previousStatus', 'nextStatus',
+          'actorUid', 'actorEmail', 'actorRole', 'reason', 'createdAt'
+        ])
+        && data.userId == userId
+        && data.action in ['approved', 'rejected', 'suspended', 'reactivated', 'under_review', 'review_cleared', 'removed']
+        && isValidString(data.previousStatus, 1, 60)
+        && isValidString(data.nextStatus, 1, 60)
+        && isValidId(data.actorUid)
+        && isValidString(data.actorEmail, 5, 140)
+        && data.actorRole in ['super_admin', 'moderator']
+        && isValidString(data.reason, 0, 600)
+        && data.createdAt is timestamp;
     }
 
     function isValidAdminDoc(data) {
@@ -749,7 +770,7 @@ service cloud.firestore {
             && request.auth.uid != userId
             && !isTargetAdmin(userId)
             && incoming().diff(existing()).affectedKeys().hasOnly([
-              'verificationStatus', 'rejectionReason', 'suspensionReason', 'reactivationReason', 'status', 'updatedAt'
+              'verificationStatus', 'rejectionReason', 'suspensionReason', 'reactivationReason', 'reviewReason', 'status', 'updatedAt'
             ])) ||
           (request.auth.uid == userId
             && incoming().diff(existing()).affectedKeys().hasOnly([
@@ -761,6 +782,25 @@ service cloud.firestore {
       allow delete: if isValidId(userId)
         && isAdmin()
         && existing().email.lower() != 'mdrimon01889@gmail.com';
+
+      match /account_history/{logId} {
+        allow get, list: if isValidId(userId) && isSignedIn() && (request.auth.uid == userId || isStaff());
+        allow create: if isValidId(userId)
+          && isValidId(logId)
+          && isVerifiedUser()
+          && isValidAccountActionLog(incoming(), userId)
+          && incoming().actorUid == request.auth.uid
+          && incoming().createdAt == request.time
+          && (
+            (isAdmin() && incoming().actorRole == 'super_admin') ||
+            (isModerator()
+              && incoming().actorRole == 'moderator'
+              && request.auth.uid != userId
+              && !isTargetAdmin(userId)
+              && incoming().action != 'removed')
+          );
+        allow update, delete: if false;
+      }
     }
 
     // 2. Delegated Admins & Moderators Registry

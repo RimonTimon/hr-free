@@ -525,4 +525,30 @@ export const VERIFICATION_SUSPENSION_REASONS: RejectionReasonPreset[] = [
   },
 ];
 
-
+export const ACCOUNT_UNDER_REVIEW_REASONS: RejectionReasonPreset[] = [
+  {
+    id: 'routine_reverification',
+    label: 'Routine compliance re-verification',
+    text: 'Your active company account is undergoing a routine periodic re-verification check. Workspace access remains active during review.',
+  },
+  {
+    id: 'profile_details_changed',
+    label: 'Company profile details changed',
+    text: 'Recent changes to company name, website, or official contact details triggered a verification review.',
+  },
+  {
+    id: 'domain_recheck',
+    label: 'Website or email domain re-check',
+    text: 'We are re-checking your registered domain and public website availability to confirm continued ownership.',
+  },
+  {
+    id: 'listing_audit',
+    label: 'Reported listing or content check',
+    text: 'An internal quality review is in progress for one or more recent job posts. Please respond if our team requests clarification.',
+  },
+  {
+    id: 'updated_documents',
+    label: 'Additional documents requested',
+    text: 'Updated business registration or proof of representation is being reviewed before clearing this account check.',
+  },
+];

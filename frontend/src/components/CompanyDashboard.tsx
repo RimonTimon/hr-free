@@ -4693,6 +4693,22 @@ export const CompanyDashboard: React.FC<CompanyDashboardProps> = ({
                 Pending Review
               </span>
             </div>
+          ) : !isSuperAdmin && profile?.verificationStatus === 'under_review' ? (
+            <div className="rounded-xl border border-sky-200 bg-sky-50 px-4 py-3 text-xs text-sky-950 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+              <div className="space-y-0.5">
+                <p className="font-semibold text-sky-950">
+                  Your account is currently under periodic re-verification review.
+                </p>
+                <p className="text-sky-900 leading-relaxed whitespace-pre-line">
+                  {profile?.reviewReason
+                    ? `Note: ${profile.reviewReason}`
+                    : 'Your workspace remains active while our team completes this check.'}
+                </p>
+              </div>
+              <span className="font-mono text-[11px] font-semibold text-sky-800 whitespace-nowrap shrink-0">
+                Under Review
+              </span>
+            </div>
           ) : null}
 
           {bannerMsg && (

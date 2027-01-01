@@ -15,10 +15,11 @@
         "industry": { "type": "string", "maxLength": 80 },
         "recruiterRole": { "type": "string", "maxLength": 80 },
         "linkedInUrl": { "type": "string", "maxLength": 240 },
-        "verificationStatus": { "type": "string", "enum": ["domain_verified", "website_verified", "pending_review", "rejected"] },
+        "verificationStatus": { "type": "string", "enum": ["domain_verified", "website_verified", "pending_review", "under_review", "rejected"] },
         "rejectionReason": { "type": "string", "maxLength": 600 },
         "suspensionReason": { "type": "string", "maxLength": 600 },
         "reactivationReason": { "type": "string", "maxLength": 600 },
+        "reviewReason": { "type": "string", "maxLength": 600 },
         "onboardingCompleted": { "type": "boolean" },
         "hrReplyToEmail": { "type": "string", "format": "email", "maxLength": 140 },
         "emailSignature": { "type": "string", "maxLength": 300 },
@@ -523,12 +524,33 @@
         "updatedAt": { "type": "string", "format": "date-time" }
       },
       "required": ["companyId", "email", "role", "invitedByUid", "invitedByEmail", "status", "createdAt", "updatedAt"]
+    },
+    "AccountActionLog": {
+      "title": "AccountActionLog",
+      "description": "Immutable admin action audit log recording company account status transitions, actor identity, timestamp, and reason",
+      "type": "object",
+      "properties": {
+        "userId": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "action": { "type": "string", "enum": ["approved", "rejected", "suspended", "reactivated", "under_review", "review_cleared", "removed"] },
+        "previousStatus": { "type": "string", "maxLength": 60 },
+        "nextStatus": { "type": "string", "maxLength": 60 },
+        "actorUid": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "actorEmail": { "type": "string", "format": "email", "maxLength": 140 },
+        "actorRole": { "type": "string", "enum": ["super_admin", "moderator"] },
+        "reason": { "type": "string", "maxLength": 600 },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["userId", "action", "previousStatus", "nextStatus", "actorUid", "actorEmail", "actorRole", "reason", "createdAt"]
     }
   },
   "firestore": {
     "/users/{userId}": {
       "schema": { "$ref": "#/entities/User" },
       "description": "Company recruiter and super admin user profiles (PII restricted to owner/admin)"
+    },
+    "/users/{userId}/account_history/{logId}": {
+      "schema": { "$ref": "#/entities/AccountActionLog" },
+      "description": "Immutable admin action history log for company account lifecycle transitions"
     },
     "/admins/{userId}": {
       "schema": { "$ref": "#/entities/Admin" },

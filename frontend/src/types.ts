@@ -15,10 +15,11 @@ export interface UserProfile {
   industry?: string;
   recruiterRole?: string;
   linkedInUrl?: string;
-  verificationStatus?: 'domain_verified' | 'website_verified' | 'pending_review' | 'rejected';
+  verificationStatus?: 'domain_verified' | 'website_verified' | 'pending_review' | 'under_review' | 'rejected';
   rejectionReason?: string;
   suspensionReason?: string;
   reactivationReason?: string;
+  reviewReason?: string;
   onboardingCompleted?: boolean;
   hrReplyToEmail?: string;
   emailSignature?: string;
@@ -26,6 +27,28 @@ export interface UserProfile {
   status: 'active' | 'suspended';
   createdAt: Timestamp;
   updatedAt: Timestamp;
+}
+
+export type AccountActionType =
+  | 'approved'
+  | 'rejected'
+  | 'suspended'
+  | 'reactivated'
+  | 'under_review'
+  | 'review_cleared'
+  | 'removed';
+
+export interface AccountActionLog {
+  id: string;
+  userId: string;
+  action: AccountActionType;
+  previousStatus: string;
+  nextStatus: string;
+  actorUid: string;
+  actorEmail: string;
+  actorRole: 'super_admin' | 'moderator';
+  reason: string;
+  createdAt: Timestamp;
 }
 
 export interface AdminMemberRecord {

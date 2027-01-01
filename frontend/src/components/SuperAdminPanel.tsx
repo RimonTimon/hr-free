@@ -1,6 +1,7 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import type { User } from 'firebase/auth';
 import {
+  addDoc,
   collection,
   deleteDoc,
   doc,
@@ -8,6 +9,7 @@ import {
   getDocs,
   limit,
   onSnapshot,
+  orderBy,
   query,
   serverTimestamp,
   setDoc,
@@ -72,6 +74,8 @@ import {
 import {
   SUPER_ADMIN_EMAIL,
   isBootstrapAdminEmail,
+  type AccountActionLog,
+  type AccountActionType,
   type AdminMemberRecord,
   type HiringHistoryRecord,
   type JobPost,
@@ -85,6 +89,7 @@ import { getJobStageMeta, isJobEditable, isJobPipelineActive } from '../lib/work
 import {
   ACCOUNT_REACTIVATION_REASONS,
   ACCOUNT_SUSPENSION_REASONS,
+  ACCOUNT_UNDER_REVIEW_REASONS,
   COMPANY_REJECTION_REASONS,
 } from '../lib/companyProfile';
 import { AdminCompanyVerificationTab } from './AdminCompanyVerificationTab';
@@ -298,14 +303,18 @@ export const SuperAdminPanel: React.FC<SuperAdminPanelProps> = ({
 
   const [userSearch, setUserSearch] = useState('');
   const [userFilter, setUserFilter] = useState<
-    'all' | 'active' | 'pending_review' | 'rejected' | 'suspended' | 'admins'
+    'all' | 'active' | 'pending_review' | 'under_review' | 'rejected' | 'suspended' | 'admins'
   >('all');
   const [busyUserUid, setBusyUserUid] = useState<string | null>(null);
-  const [confirmRemoveUid, setConfirmRemoveUid] = useState<string | null>(null);
+  const [removeTargetUser, setRemoveTargetUser] = useState<UserProfile | null>(null);
   const [inspectedUser, setInspectedUser] = useState<UserProfile | null>(null);
+  const [accountHistory, setAccountHistory] = useState<AccountActionLog[]>([]);
+  const [loadingAccountHistory, setLoadingAccountHistory] = useState(false);
   const [editCompanyName, setEditCompanyName] = useState('');
   const [rejectTargetUser, setRejectTargetUser] = useState<UserProfile | null>(null);
   const [rejectError, setRejectError] = useState('');
+  const [underReviewTargetUser, setUnderReviewTargetUser] = useState<UserProfile | null>(null);
+  const [underReviewError, setUnderReviewError] = useState('');
   const [statusModalTarget, setStatusModalTarget] = useState<{
     user: UserProfile;
     mode: 'suspend' | 'reactivate';
@@ -555,26 +564,35 @@ export const SuperAdminPanel: React.FC<SuperAdminPanelProps> = ({
     [getUserStaffBadge]
   );
 
+  const getAccountBucket = useCallback(
+    (u: UserProfile): 'pending_review' | 'rejected' | 'suspended' | 'under_review' | 'active' => {
+      if (u.verificationStatus === 'pending_review') return 'pending_review';
+      if (u.verificationStatus === 'rejected') return 'rejected';
+      if (u.status === 'suspended') return 'suspended';
+      if (u.verificationStatus === 'under_review') return 'under_review';
+      return 'active';
+    },
+    []
+  );
+
   const userCounts = useMemo(() => {
     let active = 0;
+    let under_review = 0;
     let suspended = 0;
     let pending_review = 0;
     let rejected = 0;
     let admins = 0;
     for (const u of usersList) {
-      if (u.verificationStatus === 'pending_review') {
-        pending_review += 1;
-      } else if (u.verificationStatus === 'rejected') {
-        rejected += 1;
-      } else if (u.status === 'suspended') {
-        suspended += 1;
-      } else {
-        active += 1;
-      }
+      const bucket = getAccountBucket(u);
+      if (bucket === 'pending_review') pending_review += 1;
+      else if (bucket === 'rejected') rejected += 1;
+      else if (bucket === 'suspended') suspended += 1;
+      else if (bucket === 'under_review') under_review += 1;
+      else active += 1;
       if (getUserStaffBadge(u)) admins += 1;
     }
-    return { all: usersList.length, active, suspended, pending_review, rejected, admins };
-  }, [usersList, getUserStaffBadge]);
+    return { all: usersList.length, active, under_review, suspended, pending_review, rejected, admins };
+  }, [usersList, getUserStaffBadge, getAccountBucket]);
 
   const jobCountByCompanyId = useMemo(() => {
     const map = new Map<string, number>();
@@ -598,18 +616,47 @@ export const SuperAdminPanel: React.FC<SuperAdminPanelProps> = ({
   const filteredUsers = useMemo(() => {
     const q = userSearch.trim().toLowerCase();
     return usersList.filter((u) => {
-      const isPending = u.verificationStatus === 'pending_review';
-      const isRejected = u.verificationStatus === 'rejected';
-      const isApproved = !isPending && !isRejected;
-      if (userFilter === 'pending_review' && !isPending) return false;
-      if (userFilter === 'rejected' && !isRejected) return false;
-      if (userFilter === 'active' && !(isApproved && u.status === 'active')) return false;
-      if (userFilter === 'suspended' && !(isApproved && u.status === 'suspended')) return false;
+      const bucket = getAccountBucket(u);
+      if (userFilter === 'pending_review' && bucket !== 'pending_review') return false;
+      if (userFilter === 'under_review' && bucket !== 'under_review') return false;
+      if (userFilter === 'rejected' && bucket !== 'rejected') return false;
+      if (userFilter === 'active' && bucket !== 'active') return false;
+      if (userFilter === 'suspended' && bucket !== 'suspended') return false;
       if (userFilter === 'admins' && !getUserStaffBadge(u)) return false;
       if (!q) return true;
       return (userSearchIndex.get(u.uid) || '').includes(q);
     });
-  }, [usersList, userFilter, userSearch, getUserStaffBadge, userSearchIndex]);
+  }, [usersList, userFilter, userSearch, getUserStaffBadge, userSearchIndex, getAccountBucket]);
+
+  useEffect(() => {
+    if (!inspectedUser?.uid) {
+      setAccountHistory([]);
+      setLoadingAccountHistory(false);
+      return;
+    }
+    setLoadingAccountHistory(true);
+    const historyQuery = query(
+      collection(db, 'users', inspectedUser.uid, 'account_history'),
+      orderBy('createdAt', 'desc'),
+      limit(50)
+    );
+    const unsub = onSnapshot(
+      historyQuery,
+      (snap) => {
+        const rows = snap.docs.map((d) => ({
+          id: d.id,
+          ...(d.data() as Omit<AccountActionLog, 'id'>),
+        }));
+        setAccountHistory(rows);
+        setLoadingAccountHistory(false);
+      },
+      () => {
+        setAccountHistory([]);
+        setLoadingAccountHistory(false);
+      }
+    );
+    return () => unsub();
+  }, [inspectedUser?.uid]);
 
   const filteredJobs = useMemo(() => {
     const q = jobSearch.trim().toLowerCase();
@@ -1528,6 +1575,31 @@ export const SuperAdminPanel: React.FC<SuperAdminPanelProps> = ({
     }
   };
 
+  const recordAccountActionLog = async (
+    targetUid: string,
+    action: AccountActionType,
+    previousStatus: string,
+    nextStatus: string,
+    reason: string
+  ) => {
+    try {
+      const actorEmail = (currentEmail || user.email || 'admin@hireme.app').trim().toLowerCase();
+      await addDoc(collection(db, 'users', targetUid, 'account_history'), {
+        userId: targetUid,
+        action,
+        previousStatus: previousStatus.slice(0, 60),
+        nextStatus: nextStatus.slice(0, 60),
+        actorUid: user.uid,
+        actorEmail: actorEmail.slice(0, 140),
+        actorRole: isAdminUser ? 'super_admin' : 'moderator',
+        reason: reason.trim().slice(0, 600),
+        createdAt: serverTimestamp(),
+      });
+    } catch (logErr) {
+      console.error('Failed to write account action audit log:', logErr);
+    }
+  };
+
   const openStatusModal = (target: UserProfile, mode: 'suspend' | 'reactivate') => {
     setStatusModalTarget({ user: target, mode });
     setStatusModalError('');
@@ -1541,7 +1613,12 @@ export const SuperAdminPanel: React.FC<SuperAdminPanelProps> = ({
       return;
     }
     const { user: target, mode } = statusModalTarget;
+    const previousBucket = getAccountBucket(target);
     const nextStatus = mode === 'suspend' ? 'suspended' : 'active';
+    const nextVerification =
+      mode === 'suspend' && target.verificationStatus === 'under_review'
+        ? 'website_verified'
+        : target.verificationStatus;
     setBusyUserUid(target.uid);
     setStatusModalError('');
     try {
@@ -1551,6 +1628,10 @@ export const SuperAdminPanel: React.FC<SuperAdminPanelProps> = ({
               status: 'suspended' as const,
               suspensionReason: reason,
               reactivationReason: '',
+              reviewReason: '',
+              ...(target.verificationStatus === 'under_review'
+                ? { verificationStatus: 'website_verified' as const }
+                : {}),
               updatedAt: serverTimestamp(),
             }
           : {
@@ -1561,11 +1642,25 @@ export const SuperAdminPanel: React.FC<SuperAdminPanelProps> = ({
             };
 
       await updateDoc(doc(db, 'users', target.uid), updatePayload);
+      await recordAccountActionLog(
+        target.uid,
+        mode === 'suspend' ? 'suspended' : 'reactivated',
+        previousBucket,
+        nextStatus,
+        reason
+      );
       await apiClearUserAuthCache(target.uid).catch(() => undefined);
 
       const patchUser = (u: UserProfile): UserProfile =>
         mode === 'suspend'
-          ? { ...u, status: nextStatus, suspensionReason: reason, reactivationReason: '' }
+          ? {
+              ...u,
+              status: nextStatus,
+              suspensionReason: reason,
+              reactivationReason: '',
+              reviewReason: '',
+              verificationStatus: nextVerification,
+            }
           : { ...u, status: nextStatus, suspensionReason: '', reactivationReason: reason };
 
       setUsersList((prev) => prev.map((u) => (u.uid === target.uid ? patchUser(u) : u)));
@@ -1607,6 +1702,7 @@ export const SuperAdminPanel: React.FC<SuperAdminPanelProps> = ({
 
   const handleApproveUser = async (target: UserProfile) => {
     setBusyUserUid(target.uid);
+    const previousBucket = getAccountBucket(target);
     try {
       const nextVerification =
         target.verificationStatus === 'domain_verified' ? 'domain_verified' : 'website_verified';
@@ -1615,8 +1711,18 @@ export const SuperAdminPanel: React.FC<SuperAdminPanelProps> = ({
         status: 'active',
         rejectionReason: '',
         suspensionReason: '',
+        reviewReason: '',
         updatedAt: serverTimestamp(),
       });
+      await recordAccountActionLog(
+        target.uid,
+        'approved',
+        previousBucket,
+        'active',
+        previousBucket === 'rejected'
+          ? 'Previously rejected company account approved and activated.'
+          : 'Initial company account registration approved and activated.'
+      );
       await apiClearUserAuthCache(target.uid).catch(() => undefined);
       setUsersList((prev) =>
         prev.map((u) =>
@@ -1627,6 +1733,7 @@ export const SuperAdminPanel: React.FC<SuperAdminPanelProps> = ({
                 status: 'active',
                 rejectionReason: '',
                 suspensionReason: '',
+                reviewReason: '',
               }
             : u
         )
@@ -1638,6 +1745,7 @@ export const SuperAdminPanel: React.FC<SuperAdminPanelProps> = ({
           status: 'active',
           rejectionReason: '',
           suspensionReason: '',
+          reviewReason: '',
         });
       }
       let emailNote = '';
@@ -1683,6 +1791,7 @@ export const SuperAdminPanel: React.FC<SuperAdminPanelProps> = ({
       return;
     }
     const target = rejectTargetUser;
+    const previousBucket = getAccountBucket(target);
     setBusyUserUid(target.uid);
     setRejectError('');
     try {
@@ -1690,13 +1799,21 @@ export const SuperAdminPanel: React.FC<SuperAdminPanelProps> = ({
         verificationStatus: 'rejected',
         status: 'suspended',
         rejectionReason: reason,
+        reviewReason: '',
         updatedAt: serverTimestamp(),
       });
+      await recordAccountActionLog(target.uid, 'rejected', previousBucket, 'rejected', reason);
       await apiClearUserAuthCache(target.uid).catch(() => undefined);
       setUsersList((prev) =>
         prev.map((u) =>
           u.uid === target.uid
-            ? { ...u, verificationStatus: 'rejected', status: 'suspended', rejectionReason: reason }
+            ? {
+                ...u,
+                verificationStatus: 'rejected',
+                status: 'suspended',
+                rejectionReason: reason,
+                reviewReason: '',
+              }
             : u
         )
       );
@@ -1706,6 +1823,7 @@ export const SuperAdminPanel: React.FC<SuperAdminPanelProps> = ({
           verificationStatus: 'rejected',
           status: 'suspended',
           rejectionReason: reason,
+          reviewReason: '',
         });
       }
       let emailNote = '';
@@ -1740,28 +1858,92 @@ export const SuperAdminPanel: React.FC<SuperAdminPanelProps> = ({
     }
   };
 
-  const handleFlagPendingUser = async (target: UserProfile) => {
+  const openUnderReviewModal = (target: UserProfile) => {
+    setUnderReviewTargetUser(target);
+    setUnderReviewError('');
+  };
+
+  const handleConfirmUnderReview = async (selectedReason: string) => {
+    if (!underReviewTargetUser) return;
+    const reason = selectedReason.trim().slice(0, 600);
+    if (reason.length < 4) {
+      setUnderReviewError('Please select or enter a reason for placing this account under review.');
+      return;
+    }
+    const target = underReviewTargetUser;
+    const previousBucket = getAccountBucket(target);
     setBusyUserUid(target.uid);
+    setUnderReviewError('');
     try {
       await updateDoc(doc(db, 'users', target.uid), {
-        verificationStatus: 'pending_review',
+        verificationStatus: 'under_review',
+        reviewReason: reason,
         updatedAt: serverTimestamp(),
       });
+      await recordAccountActionLog(target.uid, 'under_review', previousBucket, 'under_review', reason);
       await apiClearUserAuthCache(target.uid).catch(() => undefined);
       setUsersList((prev) =>
         prev.map((u) =>
-          u.uid === target.uid ? { ...u, verificationStatus: 'pending_review' } : u
+          u.uid === target.uid
+            ? { ...u, verificationStatus: 'under_review', reviewReason: reason }
+            : u
         )
       );
       if (inspectedUser?.uid === target.uid) {
-        setInspectedUser({ ...inspectedUser, verificationStatus: 'pending_review' });
+        setInspectedUser({ ...inspectedUser, verificationStatus: 'under_review', reviewReason: reason });
+      }
+      setUnderReviewTargetUser(null);
+      setNotice({
+        type: 'info',
+        text: `${target.companyName} flagged as Under Review. Active access remains intact during re-verification.`,
+      });
+    } catch (err) {
+      setUnderReviewError(err instanceof Error ? err.message : 'Unable to update review status.');
+    } finally {
+      setBusyUserUid(null);
+    }
+  };
+
+  const handleClearUnderReview = async (target: UserProfile) => {
+    setBusyUserUid(target.uid);
+    const previousBucket = getAccountBucket(target);
+    try {
+      await updateDoc(doc(db, 'users', target.uid), {
+        verificationStatus: 'website_verified',
+        reviewReason: '',
+        updatedAt: serverTimestamp(),
+      });
+      await recordAccountActionLog(
+        target.uid,
+        'review_cleared',
+        previousBucket,
+        'active',
+        'Re-verification review completed and cleared.'
+      );
+      await apiClearUserAuthCache(target.uid).catch(() => undefined);
+      setUsersList((prev) =>
+        prev.map((u) =>
+          u.uid === target.uid
+            ? { ...u, verificationStatus: 'website_verified', reviewReason: '' }
+            : u
+        )
+      );
+      if (inspectedUser?.uid === target.uid) {
+        setInspectedUser({
+          ...inspectedUser,
+          verificationStatus: 'website_verified',
+          reviewReason: '',
+        });
       }
       setNotice({
         type: 'info',
-        text: `${target.companyName} marked as pending review.`,
+        text: `Review cleared for ${target.companyName}. Account remains Active.`,
       });
     } catch (err) {
-      setNotice({ type: 'error', text: err instanceof Error ? err.message : 'Unable to update verification status.' });
+      setNotice({
+        type: 'error',
+        text: err instanceof Error ? err.message : 'Unable to complete review.',
+      });
     } finally {
       setBusyUserUid(null);
     }
@@ -1792,11 +1974,19 @@ export const SuperAdminPanel: React.FC<SuperAdminPanelProps> = ({
   const handleRemoveUser = async (target: UserProfile) => {
     if (!isAdminUser) return;
     setBusyUserUid(target.uid);
+    const previousBucket = getAccountBucket(target);
     try {
+      await recordAccountActionLog(
+        target.uid,
+        'removed',
+        previousBucket,
+        'removed',
+        `Workspace account removed by administrator (${target.email}).`
+      );
       await deleteDoc(doc(db, 'users', target.uid));
       await apiClearUserAuthCache(target.uid).catch(() => undefined);
       setUsersList((prev) => prev.filter((u) => u.uid !== target.uid));
-      setConfirmRemoveUid(null);
+      setRemoveTargetUser(null);
       if (inspectedUser?.uid === target.uid) setInspectedUser(null);
       setNotice({
         type: 'info',
@@ -2257,7 +2447,9 @@ export const SuperAdminPanel: React.FC<SuperAdminPanelProps> = ({
                   {usersList.length}
                 </p>
                 <p className="mt-1 text-[11px] font-mono text-zinc-400 tabular-nums">
-                  {userCounts.active} active · {userCounts.suspended} suspended · {userCounts.pending_review} pending
+                  {userCounts.active} active · {userCounts.pending_review} pending
+                  {userCounts.under_review > 0 ? ` · ${userCounts.under_review} review` : ''} · {userCounts.suspended} suspended
+                  {userCounts.rejected > 0 ? ` · ${userCounts.rejected} rejected` : ''}
                 </p>
               </div>
               {isAdminUser && (
@@ -2383,6 +2575,7 @@ export const SuperAdminPanel: React.FC<SuperAdminPanelProps> = ({
                       [
                         ['all', `All (${userCounts.all})`],
                         ['pending_review', `Pending (${userCounts.pending_review})`],
+                        ['under_review', `Under Review (${userCounts.under_review})`],
                         ['active', `Active (${userCounts.active})`],
                         ['suspended', `Suspended (${userCounts.suspended})`],
                         ['rejected', `Rejected (${userCounts.rejected})`],
@@ -2418,12 +2611,13 @@ export const SuperAdminPanel: React.FC<SuperAdminPanelProps> = ({
                     const userStaffBadge = getUserStaffBadge(u);
                     const isAdminAccount = userStaffBadge === 'admin' || isBootstrapAdminEmail(u.email);
                     const canModifyTarget = !isSelf && (isAdminUser || !isAdminAccount);
-                    const isPending = vStatus === 'pending_review';
-                    const isRejected = vStatus === 'rejected';
+                    const bucket = getAccountBucket(u);
+                    const isPending = bucket === 'pending_review';
+                    const isRejected = bucket === 'rejected';
+                    const isUnderReview = bucket === 'under_review';
+                    const isSuspended = bucket === 'suspended';
                     const isApproved = !isPending && !isRejected;
-                    const isSuspended = isApproved && u.status === 'suspended';
                     const rowBusy = busyUserUid === u.uid;
-                    const confirmingDelete = confirmRemoveUid === u.uid;
                     const userJobsCount = jobCountByCompanyId.get(u.uid) || 0;
 
                     return (
@@ -2451,6 +2645,16 @@ export const SuperAdminPanel: React.FC<SuperAdminPanelProps> = ({
                               <span className="text-[11px] font-semibold text-red-700">
                                 Rejected
                               </span>
+                            ) : isUnderReview ? (
+                              <>
+                                <span className="text-[11px] font-semibold text-emerald-700">
+                                  Active
+                                </span>
+                                <span className="text-zinc-300">·</span>
+                                <span className="text-[11px] font-semibold text-sky-800">
+                                  Under Review
+                                </span>
+                              </>
                             ) : (
                               <>
                                 <span
@@ -2500,6 +2704,11 @@ export const SuperAdminPanel: React.FC<SuperAdminPanelProps> = ({
                           {isSuspended && u.suspensionReason && (
                             <p className="text-[11px] text-amber-800 line-clamp-1">
                               Suspension reason: {u.suspensionReason}
+                            </p>
+                          )}
+                          {isUnderReview && u.reviewReason && (
+                            <p className="text-[11px] text-sky-800 line-clamp-1">
+                              Review note: {u.reviewReason}
                             </p>
                           )}
                           <div className="flex flex-wrap items-center gap-x-2.5 text-[11px] text-zinc-400">
@@ -2570,14 +2779,24 @@ export const SuperAdminPanel: React.FC<SuperAdminPanelProps> = ({
                               )}
                               {isApproved && (
                                 <>
-                                  {!isSuspended && (
+                                  {!isSuspended && !isUnderReview && (
                                     <button
                                       type="button"
                                       disabled={rowBusy}
-                                      onClick={() => void handleFlagPendingUser(u)}
-                                      className="px-2.5 py-1.5 rounded-lg border border-zinc-950/[0.1] text-zinc-600 hover:text-zinc-950 hover:bg-zinc-50 disabled:opacity-50 transition-colors whitespace-nowrap"
+                                      onClick={() => openUnderReviewModal(u)}
+                                      className="px-2.5 py-1.5 rounded-lg border border-sky-200 bg-sky-50/70 text-sky-900 hover:bg-sky-100 disabled:opacity-50 transition-colors whitespace-nowrap"
                                     >
-                                      Mark Pending
+                                      Under Review
+                                    </button>
+                                  )}
+                                  {isUnderReview && (
+                                    <button
+                                      type="button"
+                                      disabled={rowBusy}
+                                      onClick={() => void handleClearUnderReview(u)}
+                                      className="px-2.5 py-1.5 rounded-lg border border-emerald-200 bg-emerald-50 text-emerald-900 font-medium hover:bg-emerald-100 disabled:opacity-50 transition-colors whitespace-nowrap"
+                                    >
+                                      Complete Review
                                     </button>
                                   )}
                                   <button
@@ -2590,39 +2809,19 @@ export const SuperAdminPanel: React.FC<SuperAdminPanelProps> = ({
                                         : 'border-amber-300 bg-amber-50 text-amber-900 hover:bg-amber-100'
                                     }`}
                                   >
-                                    {isSuspended ? 'Unsuspend' : 'Suspend'}
+                                    {isSuspended ? 'Reactivate' : 'Suspend'}
                                   </button>
                                 </>
                               )}
                               {isAdminUser && (
-                                confirmingDelete ? (
-                                  <span className="inline-flex items-center gap-2 pl-1">
-                                    <button
-                                      type="button"
-                                      disabled={rowBusy}
-                                      onClick={() => void handleRemoveUser(u)}
-                                      className="font-semibold text-zinc-950 underline hover:text-zinc-700 whitespace-nowrap"
-                                    >
-                                      Confirm Remove
-                                    </button>
-                                    <button
-                                      type="button"
-                                      onClick={() => setConfirmRemoveUid(null)}
-                                      className="font-medium text-zinc-400 hover:text-zinc-700 whitespace-nowrap"
-                                    >
-                                      Cancel
-                                    </button>
-                                  </span>
-                                ) : (
-                                  <button
-                                    type="button"
-                                    disabled={rowBusy}
-                                    onClick={() => setConfirmRemoveUid(u.uid)}
-                                    className="px-2.5 py-1.5 rounded-lg text-zinc-500 hover:text-zinc-950 transition-colors whitespace-nowrap"
-                                  >
-                                    Remove
-                                  </button>
-                                )
+                                <button
+                                  type="button"
+                                  disabled={rowBusy}
+                                  onClick={() => setRemoveTargetUser(u)}
+                                  className="px-2.5 py-1.5 rounded-lg text-zinc-500 hover:text-red-700 transition-colors whitespace-nowrap"
+                                >
+                                  Remove
+                                </button>
                               )}
                             </>
                           )}
@@ -4872,16 +5071,28 @@ export const SuperAdminPanel: React.FC<SuperAdminPanelProps> = ({
                       </button>
                     ) : (
                       <>
-                        {inspectedUser.status === 'active' && (
-                          <button
-                            type="button"
-                            disabled={busyUserUid === inspectedUser.uid}
-                            onClick={() => void handleFlagPendingUser(inspectedUser)}
-                            className="saas-btn-secondary px-3 py-2 text-xs"
-                          >
-                            Mark Pending
-                          </button>
-                        )}
+                        {inspectedUser.status === 'active' &&
+                          inspectedUser.verificationStatus !== 'under_review' && (
+                            <button
+                              type="button"
+                              disabled={busyUserUid === inspectedUser.uid}
+                              onClick={() => openUnderReviewModal(inspectedUser)}
+                              className="px-3 py-2 rounded-lg border border-sky-200 bg-sky-50 text-sky-900 font-medium hover:bg-sky-100 disabled:opacity-50 transition-colors text-xs"
+                            >
+                              Under Review
+                            </button>
+                          )}
+                        {inspectedUser.status === 'active' &&
+                          inspectedUser.verificationStatus === 'under_review' && (
+                            <button
+                              type="button"
+                              disabled={busyUserUid === inspectedUser.uid}
+                              onClick={() => void handleClearUnderReview(inspectedUser)}
+                              className="px-3 py-2 rounded-lg border border-emerald-200 bg-emerald-50 text-emerald-900 font-medium hover:bg-emerald-100 disabled:opacity-50 transition-colors text-xs"
+                            >
+                              Complete Review
+                            </button>
+                          )}
                         <button
                           type="button"
                           disabled={busyUserUid === inspectedUser.uid}
@@ -4897,7 +5108,7 @@ export const SuperAdminPanel: React.FC<SuperAdminPanelProps> = ({
                               : 'border-amber-300 bg-amber-50 text-amber-900 hover:bg-amber-100'
                           }`}
                         >
-                          {inspectedUser.status === 'suspended' ? 'Unsuspend with Reason' : 'Suspend with Reason'}
+                          {inspectedUser.status === 'suspended' ? 'Reactivate with Reason' : 'Suspend with Reason'}
                         </button>
                       </>
                     )}
@@ -4908,6 +5119,15 @@ export const SuperAdminPanel: React.FC<SuperAdminPanelProps> = ({
                 <div className="rounded-xl border border-red-200 bg-red-50 px-3.5 py-2.5 text-xs text-red-900">
                   <p className="font-semibold">Rejection Reason</p>
                   <p className="mt-0.5 leading-relaxed whitespace-pre-line">{inspectedUser.rejectionReason}</p>
+                </div>
+              )}
+
+              {inspectedUser.verificationStatus === 'under_review' && (
+                <div className="rounded-xl border border-sky-200 bg-sky-50 px-3.5 py-2.5 text-xs text-sky-950">
+                  <p className="font-semibold">Under Re-Verification Review</p>
+                  <p className="mt-0.5 leading-relaxed whitespace-pre-line">
+                    {inspectedUser.reviewReason || 'Account is currently flagged for re-verification while remaining active.'}
+                  </p>
                 </div>
               )}
 
@@ -4958,18 +5178,22 @@ export const SuperAdminPanel: React.FC<SuperAdminPanelProps> = ({
                         ? 'text-red-700 font-semibold'
                         : inspectedUser.verificationStatus === 'pending_review'
                           ? 'text-amber-800 font-semibold'
-                          : 'text-zinc-900'
+                          : inspectedUser.verificationStatus === 'under_review'
+                            ? 'text-sky-800 font-semibold'
+                            : 'text-zinc-900'
                     }`}
                   >
                     {inspectedUser.verificationStatus === 'pending_review'
                       ? 'Awaiting Review'
-                      : inspectedUser.verificationStatus === 'rejected'
-                        ? 'Rejected'
-                        : inspectedUser.verificationStatus === 'website_verified'
-                          ? 'Approved'
-                          : inspectedUser.verificationStatus === 'domain_verified'
-                            ? 'Domain Verified'
-                            : 'Approved'}
+                      : inspectedUser.verificationStatus === 'under_review'
+                        ? 'Under Review'
+                        : inspectedUser.verificationStatus === 'rejected'
+                          ? 'Rejected'
+                          : inspectedUser.verificationStatus === 'website_verified'
+                            ? 'Approved'
+                            : inspectedUser.verificationStatus === 'domain_verified'
+                              ? 'Domain Verified'
+                              : 'Approved'}
                   </p>
                 </div>
                 <div>
@@ -5068,6 +5292,70 @@ export const SuperAdminPanel: React.FC<SuperAdminPanelProps> = ({
                   <span className="font-mono text-[11px] text-zinc-500">{inspectedUser.uid}</span>
                 </div>
               </div>
+
+              <div className="space-y-2.5 pt-3 border-t border-zinc-950/[0.08]">
+                <div className="flex items-center justify-between">
+                  <p className="font-semibold text-zinc-900">Admin Action History</p>
+                  <span className="font-mono text-[10px] text-zinc-400">Immutable Log</span>
+                </div>
+                {loadingAccountHistory ? (
+                  <p className="text-zinc-400 py-2">Loading action history...</p>
+                ) : accountHistory.length === 0 ? (
+                  <p className="text-zinc-400 py-2">No status transitions recorded yet.</p>
+                ) : (
+                  <div className="space-y-2">
+                    {accountHistory.map((entry) => {
+                      const ts = entry.createdAt?.toDate ? entry.createdAt.toDate() : null;
+                      const formattedTime = ts
+                        ? ts.toLocaleString(undefined, {
+                            year: 'numeric',
+                            month: 'short',
+                            day: 'numeric',
+                            hour: '2-digit',
+                            minute: '2-digit',
+                          })
+                        : 'Just now';
+                      const actionLabelMap: Record<AccountActionType, string> = {
+                        approved: 'Approved',
+                        rejected: 'Rejected',
+                        suspended: 'Suspended',
+                        reactivated: 'Reactivated',
+                        under_review: 'Placed Under Review',
+                        review_cleared: 'Review Completed',
+                        removed: 'Account Removed',
+                      };
+                      const formatState = (st: string) =>
+                        st.replace(/_/g, ' ').replace(/\b\w/g, (c) => c.toUpperCase());
+                      return (
+                        <div
+                          key={entry.id}
+                          className="rounded-lg border border-zinc-950/[0.08] bg-zinc-50/70 p-3 space-y-1"
+                        >
+                          <div className="flex items-center justify-between gap-2">
+                            <span className="font-semibold text-zinc-900">
+                              {actionLabelMap[entry.action] || formatState(entry.action)}
+                            </span>
+                            <span className="font-mono text-[10px] text-zinc-400 whitespace-nowrap">
+                              {formattedTime}
+                            </span>
+                          </div>
+                          <p className="text-[11px] font-mono text-zinc-500">
+                            {formatState(entry.previousStatus)} → {formatState(entry.nextStatus)}
+                          </p>
+                          {entry.reason && (
+                            <p className="text-[11px] text-zinc-700 leading-relaxed whitespace-pre-line">
+                              {entry.reason}
+                            </p>
+                          )}
+                          <p className="text-[10px] text-zinc-400">
+                            By {entry.actorEmail} ({entry.actorRole === 'super_admin' ? 'Super Admin' : 'Moderator'})
+                          </p>
+                        </div>
+                      );
+                    })}
+                  </div>
+                )}
+              </div>
             </div>
           </aside>
         </div>
@@ -5127,12 +5415,12 @@ export const SuperAdminPanel: React.FC<SuperAdminPanelProps> = ({
         }
         submitLabel={
           statusModalTarget?.mode === 'reactivate'
-            ? 'Unsuspend & Send Email'
+            ? 'Reactivate & Send Email'
             : 'Suspend & Send Email'
         }
         busyLabel={
           statusModalTarget?.mode === 'reactivate'
-            ? 'Restoring & Sending...'
+            ? 'Reactivating & Sending...'
             : 'Suspending & Sending...'
         }
         submitting={Boolean(statusModalTarget && busyUserUid === statusModalTarget.user.uid)}
@@ -5143,6 +5431,83 @@ export const SuperAdminPanel: React.FC<SuperAdminPanelProps> = ({
         }}
         onConfirm={(reason) => void handleConfirmStatusChange(reason)}
       />
+
+      <RejectionReasonModal
+        open={Boolean(underReviewTargetUser)}
+        tone="warning"
+        title="Place Account Under Review"
+        companyName={underReviewTargetUser?.companyName || 'Unnamed Company'}
+        recipientEmail={underReviewTargetUser?.email || ''}
+        description="Use Under Review only when an Active company requires re-verification. Their workspace remains active while flagged for administrator follow-up."
+        presets={ACCOUNT_UNDER_REVIEW_REASONS}
+        pickerLabel="Choose re-verification reason(s)"
+        previewLabel="Will be recorded in Admin Action History"
+        notePlaceholder="Add any specific verification items to check..."
+        submitLabel="Flag Under Review"
+        busyLabel="Saving Review..."
+        submitting={Boolean(underReviewTargetUser && busyUserUid === underReviewTargetUser.uid)}
+        error={underReviewError}
+        onClose={() => {
+          setUnderReviewTargetUser(null);
+          setUnderReviewError('');
+        }}
+        onConfirm={(reason) => void handleConfirmUnderReview(reason)}
+      />
+
+      {removeTargetUser && (
+        <div
+          className="fixed inset-0 z-50 flex items-center justify-center p-4"
+          role="dialog"
+          aria-modal="true"
+          aria-labelledby="remove-company-modal-title"
+        >
+          <div
+            className="fixed inset-0 bg-zinc-950/40 backdrop-blur-[1px]"
+            onClick={() => {
+              if (busyUserUid !== removeTargetUser.uid) setRemoveTargetUser(null);
+            }}
+          />
+          <div className="relative z-10 w-full max-w-md rounded-2xl border border-zinc-950/10 bg-white shadow-2xl p-6 space-y-4">
+            <div className="space-y-1">
+              <h3
+                id="remove-company-modal-title"
+                className="font-display text-base font-bold text-zinc-950"
+              >
+                Remove Company Account
+              </h3>
+              <p className="text-xs text-zinc-600 leading-relaxed">
+                This permanently removes workspace access for{' '}
+                <span className="font-semibold text-zinc-950">
+                  {removeTargetUser.companyName || 'Unnamed Company'}
+                </span>{' '}
+                ({removeTargetUser.email}). An immutable audit entry will be preserved in account history.
+              </p>
+            </div>
+            <div className="rounded-xl border border-red-200 bg-red-50 px-3.5 py-2.5 text-xs text-red-900">
+              {jobCountByCompanyId.get(removeTargetUser.uid) || 0} job post(s) currently linked to this workspace.
+              Consider using <span className="font-semibold">Suspend</span> instead if you want to restore access later.
+            </div>
+            <div className="flex items-center justify-end gap-2 pt-1">
+              <button
+                type="button"
+                disabled={busyUserUid === removeTargetUser.uid}
+                onClick={() => setRemoveTargetUser(null)}
+                className="px-3.5 py-2 rounded-lg border border-zinc-950/10 text-xs font-medium text-zinc-700 hover:bg-zinc-50 disabled:opacity-50"
+              >
+                Cancel
+              </button>
+              <button
+                type="button"
+                disabled={busyUserUid === removeTargetUser.uid}
+                onClick={() => void handleRemoveUser(removeTargetUser)}
+                className="px-3.5 py-2 rounded-lg bg-red-700 text-white text-xs font-semibold hover:bg-red-800 disabled:opacity-50"
+              >
+                {busyUserUid === removeTargetUser.uid ? 'Removing...' : 'Confirm Remove'}
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
     </div>
   );
 };
