@@ -3437,7 +3437,7 @@ export const CompanyDashboard: React.FC<CompanyDashboardProps> = ({
     }
   };
 
-  // Ensure every candidate for a job receives the exact same locked 6 core technical questions
+  // Ensure every candidate for a job receives the exact same locked core questions (5 for new blueprints; legacy 6-core preserved)
   const resolveJobCoreBlueprint = async (
     job: JobPost,
     opts?: { forceRegenerate?: boolean; lockNow?: boolean }
@@ -3480,7 +3480,7 @@ export const CompanyDashboard: React.FC<CompanyDashboardProps> = ({
       Array.isArray(genCore.coreQuestions) && genCore.coreQuestions.length > 0
         ? genCore.coreQuestions
         : genCore.questions.filter((q) => q.section !== 'warmup_unscored' && q.scored !== false);
-    const coreQuestions: InterviewQuestion[] = rawCore.slice(0, 6).map((q, idx) => ({
+    const coreQuestions: InterviewQuestion[] = rawCore.slice(0, 5).map((q, idx) => ({
       ...q,
       id: `core-${idx + 1}`,
       section: 'core_scored',
@@ -3536,33 +3536,44 @@ export const CompanyDashboard: React.FC<CompanyDashboardProps> = ({
     }
   };
 
-  const buildCandidateNineQuestions = async (
+  // Instant universal unscored warm-up (zero per-candidate AI calls during invite creation)
+  const buildCandidateSessionQuestions = (
     job: JobPost,
-    app: CandidateApplication,
     coreQuestions: InterviewQuestion[]
-  ): Promise<InterviewQuestion[]> => {
-    const warmGen = await apiGenerateInterview({
-      jobTitle: job.title,
-      department: job.department,
-      experienceLevel: job.experienceLevel,
-      responsibilities: job.responsibilities,
-      requiredSkills: job.requiredSkills,
-      candidateSummary: `${app.summary || ''} ${app.education ? `Education: ${app.education}.` : ''}`.trim(),
-      candidateSkills: (app.skills || []).slice(0, 8),
-      mode: 'warmup_only',
-      language: job.language,
-    });
-    const rawWarm =
-      Array.isArray(warmGen.warmUpQuestions) && warmGen.warmUpQuestions.length > 0
-        ? warmGen.warmUpQuestions
-        : warmGen.questions.filter((q) => q.section === 'warmup_unscored' || q.scored === false);
-    const warmUps: InterviewQuestion[] = rawWarm.slice(0, 3).map((q, idx) => ({
-      ...q,
-      id: `warmup-${idx + 1}`,
-      section: 'warmup_unscored',
-      scored: false,
-    }));
-    return [...warmUps, ...coreQuestions];
+  ): InterviewQuestion[] => {
+    const isJunior = /(intern|trainee|fresher|entry|junior|jr\.?|graduate|0\s*[-–]\s*[12])/i.test(
+      `${job.experienceLevel || ''} ${job.title || ''}`
+    );
+    const title = (job.title || 'this role').trim().slice(0, 120);
+    const warmUp: InterviewQuestion =
+      job.language === 'bn'
+        ? {
+            id: 'warmup-1',
+            section: 'warmup_unscored',
+            scored: false,
+            category: 'Warm-Up',
+            targetSkillOrResp: 'Background & Motivation',
+            question: isJunior
+              ? `স্বাগতম! এই ওয়ার্ম-আপটি আপনার স্কোরে যোগ হবে না। সংক্ষেপে নিজের পরিচয় দিন, আপনার গর্বের একটি একাডেমিক বা পার্সোনাল প্রজেক্টের কথা বলুন এবং কেন এই ${title} পদটি আপনাকে আগ্রহী করেছে তা জানান।`
+              : `স্বাগতম! এই ওয়ার্ম-আপটি আপনার স্কোরে যোগ হবে না। সংক্ষেপে নিজের পরিচয় দিন, সাম্প্রতিক কোন কাজ বা প্রজেক্ট নিয়ে আপনি গর্বিত তা বলুন এবং কেন এই ${title} পদটি আপনাকে আগ্রহী করেছে তা জানান।`,
+            rubric: 'অমূল্যায়িত (Unscored): শুধু ব্যক্তিগত প্রেক্ষাপট ও আগ্রহ বোঝার জন্য।',
+            pivotGuidance: 'সহজভাবে আপনার বর্তমান পড়াশোনা বা সাম্প্রতিক কাজের অভিজ্ঞতা নিয়ে ২-৩ লাইন বলুন।',
+            timeLimitSec: 150,
+          }
+        : {
+            id: 'warmup-1',
+            section: 'warmup_unscored',
+            scored: false,
+            category: 'Warm-Up',
+            targetSkillOrResp: 'Background & Motivation',
+            question: isJunior
+              ? `Welcome! This quick warm-up is not scored. Please briefly introduce yourself, share one project or coursework you are proud of, and tell us what excites you about the ${title} role.`
+              : `Welcome! This quick warm-up is not scored. Please briefly introduce yourself, share one recent project or achievement you are proud of, and tell us what excites you about the ${title} role.`,
+            rubric: 'Unscored warm-up: gathers background context and motivation only.',
+            pivotGuidance: 'Feel free to share just 2-3 lines about what you have been working on or learning recently.',
+            timeLimitSec: 150,
+          };
+    return [warmUp, ...coreQuestions];
   };
 
   // Strip grading rubrics & pivot guidance out of candidate-readable interview docs
@@ -3640,7 +3651,7 @@ export const CompanyDashboard: React.FC<CompanyDashboardProps> = ({
       const { blueprint, shouldWrite: shouldWriteBlueprint } = await resolveJobCoreBlueprint(selectedJob, {
         lockNow: true,
       });
-      const fullNineQuestions = await buildCandidateNineQuestions(selectedJob, app, blueprint.questions);
+      const sessionQuestions = buildCandidateSessionQuestions(selectedJob, blueprint.questions);
 
       const scheduledAtIso = resolveScheduledIso();
       const scheduledAtTs = scheduledAtIso ? Timestamp.fromDate(new Date(scheduledAtIso)) : null;
@@ -3664,7 +3675,7 @@ export const CompanyDashboard: React.FC<CompanyDashboardProps> = ({
       }
 
       const { publicQuestions, privateRubricDoc } = splitInterviewQuestionsForPrivacy(
-        fullNineQuestions,
+        sessionQuestions,
         interviewId,
         user.uid
       );
@@ -3832,14 +3843,13 @@ export const CompanyDashboard: React.FC<CompanyDashboardProps> = ({
       const preparedSessions: Array<{
         app: CandidateApplication;
         interviewId: string;
-        fullNineQuestions: InterviewQuestion[];
+        sessionQuestions: InterviewQuestion[];
       }> = [];
       for (let i = 0; i < targetBatch.length; i += 1) {
         const app = targetBatch[i];
-        setBatchProgressText(`Creating ${i + 1} / ${targetBatch.length}...`);
         const interviewId = generateSafeId('int');
-        const fullNineQuestions = await buildCandidateNineQuestions(selectedJob, app, blueprint.questions);
-        preparedSessions.push({ app, interviewId, fullNineQuestions });
+        const sessionQuestions = buildCandidateSessionQuestions(selectedJob, blueprint.questions);
+        preparedSessions.push({ app, interviewId, sessionQuestions });
         recipients.push({
           id: app.id,
           fullName: app.fullName,
@@ -3847,6 +3857,7 @@ export const CompanyDashboard: React.FC<CompanyDashboardProps> = ({
           interviewUrl: getInterviewUrl(interviewId),
         });
       }
+      setBatchProgressText(`Saving ${preparedSessions.length} invite(s)...`);
 
       // Commit in <=400-op Firestore chunks (3 ops/candidate: interview + private_meta/rubrics + app update). Job status lock goes in chunk 0.
       const CANDIDATES_PER_BATCH = 120;
@@ -3859,9 +3870,9 @@ export const CompanyDashboard: React.FC<CompanyDashboardProps> = ({
             updatedAt: serverTimestamp(),
           });
         }
-        for (const { app, interviewId, fullNineQuestions } of chunk) {
+        for (const { app, interviewId, sessionQuestions } of chunk) {
           const { publicQuestions, privateRubricDoc } = splitInterviewQuestionsForPrivacy(
-            fullNineQuestions,
+            sessionQuestions,
             interviewId,
             user.uid
           );
@@ -7794,13 +7805,13 @@ export const CompanyDashboard: React.FC<CompanyDashboardProps> = ({
                                 Core Technical Blueprint
                               </h2>
                               <span className="font-mono text-[11px] text-zinc-500">
-                                3 unscored warm-up + 6 locked core
+                                1 unscored warm-up + {bp?.questions?.length || 5} locked core
                               </span>
                             </div>
                             <p className="text-xs text-zinc-500 mt-0.5">
                               {isLocked
-                                ? 'Locked for fairness — every applicant answers the exact same 6 core technical & role questions.'
-                                : 'Preview or regenerate the 6 shared core questions before issuing your first mock interview link.'}
+                                ? `Locked for fairness — every applicant answers the exact same ${bp?.questions?.length || 5} core technical & role questions.`
+                                : `Preview or regenerate the ${bp?.questions?.length || 5} shared core questions before issuing your first mock interview link.`}
                             </p>
                           </div>
                           <div className="flex items-center gap-2 shrink-0">
@@ -9570,7 +9581,13 @@ export const CompanyDashboard: React.FC<CompanyDashboardProps> = ({
                   className="saas-btn-secondary px-3 py-2 text-xs"
                 >
                   <RotateCcw className="w-3.5 h-3.5" />
-                  <span>{evaluatingInterviewId === selectedInterviewReport.id ? 'Re-grading...' : 'Re-evaluate'}</span>
+                  <span>
+                    {evaluatingInterviewId === selectedInterviewReport.id
+                      ? 'Re-grading...'
+                      : selectedInterviewReport.aiReport?.fallbackUsed
+                        ? 'Re-grade with AI'
+                        : 'Re-evaluate'}
+                  </span>
                 </button>
                 <div className="flex items-center gap-2">
                   <button

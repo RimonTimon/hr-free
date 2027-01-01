@@ -353,7 +353,7 @@ export const MockInterviewExamPage: React.FC<MockInterviewExamPageProps> = ({
     : 0;
   const coreCount = session ? Math.max(0, session.questions.length - warmUpCount) : 0;
   const totalTopics = session ? (isStructured ? session.questions.length : Math.min(8, Math.max(session.questions.length, 3) + 1)) : 5;
-  const maxTotalTurns = isStructured && session ? Math.max(session.questions.length * 3, 27) : totalTopics;
+  const maxTotalTurns = isStructured && session ? session.questions.length * 2 : totalTopics;
   const scoredQuestions = session
     ? isStructured
       ? session.questions.filter((q) => q.section !== 'warmup_unscored' && q.scored !== false)
@@ -937,7 +937,7 @@ export const MockInterviewExamPage: React.FC<MockInterviewExamPageProps> = ({
                   <span>{formatTimer(remainingSec)}</span>
                   {remainingSec === 0 && (
                     <span className="hidden sm:inline font-sans text-[11px] font-medium">
-                      · Time elapsed — submit when ready
+                      · Suggested pace elapsed — submit when ready
                     </span>
                   )}
                 </div>

@@ -316,17 +316,6 @@ def fallback_generate_core_questions(payload: dict[str, Any]) -> dict[str, Any]:
                 "id": "core-4",
                 "section": "core_scored",
                 "scored": True,
-                "category": "Risk & Process" if not is_tech else "Architecture & Tooling",
-                "targetSkillOrResp": s2,
-                "question": q4,
-                "rubric": _anchored_rubric(s2, tier, "bn", "সীমাবদ্ধতা বোঝা ও প্রতিরোধমূলক চিন্তা।"),
-                "pivotGuidance": f"{s2} না জানা থাকলে, কাজে সাধারণ বাধা খুঁজে বের করতে ও ভুল কমাতে কী কী চেক করেন তা জানতে চান।",
-                "timeLimitSec": 180,
-            },
-            {
-                "id": "core-5",
-                "section": "core_scored",
-                "scored": True,
                 "category": "Problem Solving" if not is_tech else "Reliability & Debugging",
                 "targetSkillOrResp": f"{s3} / {r1}",
                 "question": q5,
@@ -335,7 +324,7 @@ def fallback_generate_core_questions(payload: dict[str, Any]) -> dict[str, Any]:
                 "timeLimitSec": 180,
             },
             {
-                "id": "core-6",
+                "id": "core-5",
                 "section": "core_scored",
                 "scored": True,
                 "category": "Quality & Scale",
@@ -358,11 +347,6 @@ def fallback_generate_core_questions(payload: dict[str, Any]) -> dict[str, Any]:
                 if tier == "junior"
                 else f"When building features with {s1}, how do you structure your work to stay fast, reliable, and easy for teammates to maintain?"
             )
-            q4 = (
-                f"What is one common mistake people run into with {s2}, and how do you avoid or double-check against it?"
-                if tier == "junior"
-                else f"What common pitfalls, bottlenecks, or failure modes come up with {s2}, and how do you guard against them?"
-            )
             q5 = (
                 f"Suppose a bug pops up in \"{r1}\" involving {s3}. Walk through the steps you would take to find the cause and ask for help or fix it safely."
                 if tier == "junior"
@@ -380,7 +364,6 @@ def fallback_generate_core_questions(payload: dict[str, Any]) -> dict[str, Any]:
                 else f"How would you design a reliable, repeatable process using {s0} for this {job_title} role, and what trade-offs matter most?"
             )
             q2 = f"When delivering work with {s1}, how do you stay organized, hit deadlines, and keep quality consistent for your team?"
-            q4 = f"What common mistakes, delays, or blind spots happen with {s2}, and how do you catch them early?"
             q5 = f"Imagine an urgent problem hits \"{r1}\" involving {s3}. Walk through how you would investigate the issue, communicate with stakeholders, and prevent it from recurring."
             q6 = f"As workload or team size grows, how do you maintain quality, compliance, and consistency around {s4}?"
 
@@ -422,17 +405,6 @@ def fallback_generate_core_questions(payload: dict[str, Any]) -> dict[str, Any]:
                 "id": "core-4",
                 "section": "core_scored",
                 "scored": True,
-                "category": "Risk & Process" if not is_tech else "Architecture & Tooling",
-                "targetSkillOrResp": s2,
-                "question": q4,
-                "rubric": _anchored_rubric(s2, tier, "en", "Pitfall awareness and proactive prevention."),
-                "pivotGuidance": f"If they lack direct {s2} exposure, ask conceptually how they spot bottlenecks and prevent silent mistakes in a multi-step workflow.",
-                "timeLimitSec": 180,
-            },
-            {
-                "id": "core-5",
-                "section": "core_scored",
-                "scored": True,
                 "category": "Problem Solving" if not is_tech else "Reliability & Debugging",
                 "targetSkillOrResp": f"{s3} / {r1}",
                 "question": q5,
@@ -441,7 +413,7 @@ def fallback_generate_core_questions(payload: dict[str, Any]) -> dict[str, Any]:
                 "timeLimitSec": 180,
             },
             {
-                "id": "core-6",
+                "id": "core-5",
                 "section": "core_scored",
                 "scored": True,
                 "category": "Quality & Scale",
@@ -462,13 +434,9 @@ def fallback_generate_core_questions(payload: dict[str, Any]) -> dict[str, Any]:
 def fallback_generate_warmup_questions(payload: dict[str, Any]) -> dict[str, Any]:
     job_title = str(payload.get("jobTitle", "Role")).strip() or "Role"
     experience_level = str(payload.get("experienceLevel", "")).strip()
-    candidate_skills = _clean_list(payload.get("candidateSkills", []), 6)
-    candidate_summary = str(payload.get("candidateSummary", "")).strip()
     language = str(payload.get("language", "en")).strip().lower()
 
     tier = _difficulty_tier(experience_level, job_title)
-    skill_hint = ", ".join(candidate_skills[:2])
-    has_bg = bool(candidate_summary or skill_hint)
 
     if language == "bn":
         warmups = [
@@ -478,40 +446,10 @@ def fallback_generate_warmup_questions(payload: dict[str, Any]) -> dict[str, Any
                 "scored": False,
                 "category": "Warm-Up",
                 "targetSkillOrResp": "Background & Motivation",
-                "question": f"স্বাগতম! শুরুতে সংক্ষেপে আপনার সম্পর্কে বলুন এবং এই {job_title} পদটি আপনাকে কেন আকর্ষণ করেছে?",
+                "question": f"স্বাগতম! শুরুতে সংক্ষেপে আপনার সম্পর্কে বলুন এবং এমন একটি প্রজেক্ট বা কাজের কথা শেয়ার করুন যেটি নিয়ে আপনি গর্বিত—কেন এই {job_title} পদটি আপনাকে আগ্রহী করেছে?",
                 "rubric": "অমূল্যায়িত (Unscored): শুধু ব্যক্তিগত প্রেক্ষাপট ও আগ্রহ বোঝার জন্য।",
-                "pivotGuidance": "সহজভাবে আপনার বর্তমান পড়াশোনা বা কাজের অভিজ্ঞতা নিয়ে ২-৩ লাইন বলুন।",
+                "pivotGuidance": "সহজভাবে আপনার বর্তমান পড়াশোনা বা সাম্প্রতিক কাজের অভিজ্ঞতা নিয়ে ২-৩ লাইন বলুন।",
                 "timeLimitSec": 150,
-            },
-            {
-                "id": "warmup-2",
-                "section": "warmup_unscored",
-                "scored": False,
-                "category": "Experience & Project",
-                "targetSkillOrResp": "Past Project",
-                "question": (
-                    f"আপনার সিভিতে {skill_hint} সংক্রান্ত অভিজ্ঞতা দেখা যাচ্ছে। এমন একটি প্রজেক্ট বা কাজের কথা বলুন যেটি নিয়ে আপনি গর্বিত—আপনার মূল ভূমিকা কী ছিল?"
-                    if skill_hint
-                    else "এমন একটি প্রজেক্ট বা কাজের অভিজ্ঞতা শেয়ার করুন যেটি নিয়ে আপনি সবচেয়ে গর্বিত—সেখানে আপনার ভূমিকা কী ছিল?"
-                ),
-                "rubric": "অমূল্যায়িত (Unscored): প্রার্থীর বাস্তব কাজের প্রেক্ষাপট বোঝার জন্য।",
-                "pivotGuidance": "বড় কোনো প্রজেক্ট না থাকলে, একাডেমিক বা পার্সোনাল যেকোনো ছোট কাজের উদাহরণ দিন।",
-                "timeLimitSec": 150,
-            },
-            {
-                "id": "warmup-3",
-                "section": "warmup_unscored",
-                "scored": False,
-                "category": "Working Style",
-                "targetSkillOrResp": "Learning & Collaboration",
-                "question": (
-                    "নতুন কোনো টেকনোলজি বা অপরিচিত দায়িত্ব সামনে এলে আপনি সাধারণত কীভাবে তা শিখে কাজে লাগান?"
-                    if has_bg
-                    else "টিমে কাজ করার সময় আপনি কীভাবে যোগাযোগ ও সময় ব্যবস্থাপনা সামলান?"
-                ),
-                "rubric": "অমূল্যায়িত (Unscored): কাজের ধরন ও শেখার মানসিকতা বোঝার জন্য।",
-                "pivotGuidance": "নতুন কিছু শেখার ক্ষেত্রে আপনার নিজের সাধারণ কৌশলটি শেয়ার করুন।",
-                "timeLimitSec": 120,
             },
         ]
     else:
@@ -522,44 +460,14 @@ def fallback_generate_warmup_questions(payload: dict[str, Any]) -> dict[str, Any
                 "scored": False,
                 "category": "Warm-Up",
                 "targetSkillOrResp": "Background & Motivation",
-                "question": f"Welcome! To start us off casually, tell me a bit about yourself and what sparked your interest in this {job_title} role.",
+                "question": (
+                    f"Welcome! To start us off casually, tell me a bit about yourself, one coursework or personal project you're proud of, and what sparked your interest in this {job_title} role."
+                    if tier == "junior"
+                    else f"Welcome! To start us off casually, tell me a bit about yourself, one project or piece of work you're proud of, and what sparked your interest in this {job_title} role."
+                ),
                 "rubric": "Unscored warm-up: gathers background context and motivation only.",
                 "pivotGuidance": "Feel free to share just 2-3 lines about what you've been working on or learning recently.",
                 "timeLimitSec": 150,
-            },
-            {
-                "id": "warmup-2",
-                "section": "warmup_unscored",
-                "scored": False,
-                "category": "Experience & Project",
-                "targetSkillOrResp": "Past Project",
-                "question": (
-                    f"I noticed experience with {skill_hint} in your profile. Could you walk me through one project or piece of work you're proud of and your exact part in it?"
-                    if skill_hint
-                    else (
-                        "Tell me about a coursework, personal, or freelance project you're proud of—what problem were you solving and what was your role?"
-                        if tier == "junior"
-                        else "Tell me about a project or past work experience you're proud of—what problem were you solving and what was your role?"
-                    )
-                ),
-                "rubric": "Unscored warm-up: understands real project ownership and context only.",
-                "pivotGuidance": "If you haven't done a large workplace project yet, a university, freelance, or personal project works great too.",
-                "timeLimitSec": 150,
-            },
-            {
-                "id": "warmup-3",
-                "section": "warmup_unscored",
-                "scored": False,
-                "category": "Working Style",
-                "targetSkillOrResp": "Learning & Collaboration",
-                "question": (
-                    "When you run into a tool or problem you haven't seen before, how do you typically ramp up and get unstuck?"
-                    if has_bg
-                    else "How do you usually collaborate with teammates when priorities shift or deadlines get tight?"
-                ),
-                "rubric": "Unscored warm-up: captures working style and learning habits only.",
-                "pivotGuidance": "Just share the habit or first step that usually works best for you.",
-                "timeLimitSec": 120,
             },
         ]
 
@@ -653,6 +561,8 @@ def generate_followup_question(payload: dict[str, Any]) -> dict[str, Any]:
     follow_up_used = bool(topic_state.get("followUpUsed", False))
     pivot_used = bool(topic_state.get("pivotUsed", False))
     clarification_used = bool(topic_state.get("clarificationUsed", False))
+    # Hard cap: at most 1 extra turn per topic (follow-up, pivot, OR clarification)
+    any_extra_used = follow_up_used or pivot_used or clarification_used
 
     intent = str(payload.get("detectedIntent", "")).strip() or detect_intent_label(candidate_answer, required_skills)
     next_question_text = str(next_planned.get("question", "")).strip()
@@ -690,8 +600,24 @@ def generate_followup_question(payload: dict[str, Any]) -> dict[str, Any]:
             "timeLimitSec": 0,
         }
 
+    if any_extra_used:
+        if intent == "dont_know_or_skip":
+            return advance_response(
+                "Totally fair—thank you for being upfront. Let's move right along to the next topic.",
+                "একদম ঠিক আছে, সৎভাবে বলার জন্য ধন্যবাদ। চলুন পরের প্রশ্নটিতে যাই।",
+            )
+        if current_scored:
+            return advance_response(
+                "Thanks for walking through that—let's move on to the next topic.",
+                "সুন্দরভাবে ব্যাখ্যা করার জন্য ধন্যবাদ—চলুন পরের প্রশ্নটিতে এগিয়ে যাই।",
+            )
+        return advance_response(
+            "Great to hear about your background—let's jump into the core role questions!",
+            "আপনার অভিজ্ঞতা শুনে ভালো লাগলো—চলুন এবার মূল প্রশ্নগুলোতে যাই!",
+        )
+
     # 1. Clarification request -> politely simplify once without penalizing
-    if intent == "clarification_request" and not clarification_used:
+    if intent == "clarification_request":
         orig_q = str(current_q.get("question") or payload.get("previousQuestion") or "").strip()
         if language == "bn":
             ack = "অবশ্যই, আরও সহজভাবে বলছি।"
@@ -714,76 +640,58 @@ def generate_followup_question(payload: dict[str, Any]) -> dict[str, Any]:
             "timeLimitSec": 150,
         }
 
-    # 2. Honest "I don't know" / "sorry" / skip -> warm acknowledgement + 1 gentle pivot, else move on gracefully
+    # 2. Honest "I don't know" / "sorry" / skip -> warm acknowledgement + 1 gentle pivot
     if intent == "dont_know_or_skip":
-        if not pivot_used:
-            if language == "bn":
-                ack = f"কোনো সমস্যাই নেই, সৎভাবে জানানোর জন্য ধন্যবাদ—সব টুল আগে থেকে জানা থাকা জরুরি নয়।"
-            else:
-                ack = f"No worries at all—I really appreciate your honesty, and it's totally fine if you haven't used this directly."
-            return {
-                "agent": "mock_interview_agent",
-                "detectedIntent": intent,
-                "acknowledgement": ack,
-                "action": "pivot",
-                "isFollowUp": True,
-                "turnType": "pivot",
-                "parentQuestionId": parent_id,
-                "scored": current_scored,
-                "category": "Alternative Angle",
-                "question": _pivot_question_text(current_q, job_title, required_skills, language),
-                "rubric": f"Assess transferable reasoning or problem-solving intuition related to {target_label} (partial credit eligible).",
-                "timeLimitSec": 150,
-            }
-        return advance_response(
-            "Totally fair—thank you for being upfront. Let's move right along to the next topic.",
-            "একদম ঠিক আছে, সৎভাবে বলার জন্য ধন্যবাদ। চলুন পরের প্রশ্নটিতে যাই।",
-        )
+        if language == "bn":
+            ack = "কোনো সমস্যাই নেই, সৎভাবে জানানোর জন্য ধন্যবাদ—সব টুল আগে থেকে জানা থাকা জরুরি নয়।"
+        else:
+            ack = "No worries at all—I really appreciate your honesty, and it's totally fine if you haven't used this directly."
+        return {
+            "agent": "mock_interview_agent",
+            "detectedIntent": intent,
+            "acknowledgement": ack,
+            "action": "pivot",
+            "isFollowUp": True,
+            "turnType": "pivot",
+            "parentQuestionId": parent_id,
+            "scored": current_scored,
+            "category": "Alternative Angle",
+            "question": _pivot_question_text(current_q, job_title, required_skills, language),
+            "rubric": f"Assess transferable reasoning or problem-solving intuition related to {target_label} (partial credit eligible).",
+            "timeLimitSec": 150,
+        }
 
-    # 3. Off-topic or gibberish -> polite redirect once, else move on
+    # 3. Off-topic or gibberish -> polite redirect once
     if intent == "off_topic":
-        if not pivot_used:
-            if language == "bn":
-                ack = "মনে হচ্ছে উত্তরটি প্রশ্নটার সাথে মেলেনি বা অসম্পূর্ণ রয়ে গেছে।"
-                q_text = f"{target_label} সম্পর্কে সংক্ষেপে আপনার ধারণা বা অভিজ্ঞতা শেয়ার করবেন কি? জানা না থাকলে নির্দ্বিধায় বলতে পারেন।"
-            else:
-                ack = "It looks like that reply may have been accidental or incomplete."
-                q_text = f"Would you like to share a quick thought on {target_label}? And if you're not sure, feel free to just say so and we'll move on."
-            return {
-                "agent": "mock_interview_agent",
-                "detectedIntent": intent,
-                "acknowledgement": ack,
-                "action": "pivot",
-                "isFollowUp": True,
-                "turnType": "pivot",
-                "parentQuestionId": parent_id,
-                "scored": current_scored,
-                "category": "Alternative Angle",
-                "question": q_text,
-                "rubric": str(current_q.get("rubric", "")),
-                "timeLimitSec": 120,
-            }
-        return advance_response(
-            "No problem—let's keep things moving to the next question.",
-            "কোনো সমস্যা নেই—চলুন পরের প্রশ্নটিতে এগিয়ে যাই।",
-        )
+        if language == "bn":
+            ack = "মনে হচ্ছে উত্তরটি প্রশ্নটার সাথে মেলেনি বা অসম্পূর্ণ রয়ে গেছে।"
+            q_text = f"{target_label} সম্পর্কে সংক্ষেপে আপনার ধারণা বা অভিজ্ঞতা শেয়ার করবেন কি? জানা না থাকলে নির্দ্বিধায় বলতে পারেন।"
+        else:
+            ack = "It looks like that reply may have been accidental or incomplete."
+            q_text = f"Would you like to share a quick thought on {target_label}? And if you're not sure, feel free to just say so and we'll move on."
+        return {
+            "agent": "mock_interview_agent",
+            "detectedIntent": intent,
+            "acknowledgement": ack,
+            "action": "pivot",
+            "isFollowUp": True,
+            "turnType": "pivot",
+            "parentQuestionId": parent_id,
+            "scored": current_scored,
+            "category": "Alternative Angle",
+            "question": q_text,
+            "rubric": str(current_q.get("rubric", "")),
+            "timeLimitSec": 120,
+        }
 
-    # 4. Partial or brief answer -> 1 encouraging focused follow-up, else advance
-    if intent == "partial_or_brief" and not follow_up_used and not pivot_used:
+    # 4. Partial or brief answer -> 1 encouraging focused follow-up
+    if intent == "partial_or_brief" and current_scored:
         if language == "bn":
             ack = "ভালো শুরু! বিষয়টি আরেকটু ভালোভাবে বুঝতে চাই।"
-            q_text = (
-                f"এই অভিজ্ঞতা বা {target_label} নিয়ে একটি ছোট বাস্তব উদাহরণ দেবেন—ঠিক কোন অংশটি আপনি নিজে করেছিলেন বা কী চ্যালেঞ্জ এসেছিল?"
-                if current_scored
-                else "বেশ ভালো! এর মধ্যে সবচেয়ে আকর্ষণীয় বা চ্যালেঞ্জিং অংশটি আপনার কাছে কী ছিল?"
-            )
+            q_text = f"এই অভিজ্ঞতা বা {target_label} নিয়ে একটি ছোট বাস্তব উদাহরণ দেবেন—ঠিক কোন অংশটি আপনি নিজে করেছিলেন বা কী চ্যালেঞ্জ এসেছিল?"
         else:
             ack = "Good start—thanks for sharing that."
-            q_text = (
-                f"Could you add one quick concrete detail on {target_label}—for instance, a decision you made or a trade-off you ran into?"
-                if current_scored
-                else "I'd love to hear just a bit more—what was the most interesting challenge or takeaway from that experience?"
-            )
+            q_text = f"Could you add one quick concrete detail on {target_label}—for instance, a decision you made or a trade-off you ran into?"
         return {
             "agent": "mock_interview_agent",
             "detectedIntent": intent,
@@ -932,7 +840,7 @@ def fallback_evaluate_answers(payload: dict[str, Any]) -> dict[str, Any]:
     core_bundles = payload.get("coreBundles", []) or []
     warmup_bundles = payload.get("warmUpBundles", []) or []
 
-    # New topic-bundled standardized mode (6 scored core + 3 unscored warm-up)
+    # Standardized topic-bundled mode (5 scored core + 1 unscored warm-up; legacy 6+3 also supported)
     if isinstance(core_bundles, list) and len(core_bundles) > 0:
         breakdown: list[dict[str, Any]] = []
         tech_scores: list[int] = []

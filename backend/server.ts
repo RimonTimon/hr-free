@@ -2345,9 +2345,9 @@ app.post('/api/agents/generate-interview', requireActiveCompanyAuth, async (req,
           }
           const geminiCore = await geminiRotator.generateForAgent('interview_design', {
             contents: `${langHint}
-Create EXACTLY 6 standardized, fair, high-signal mock interview questions for the role "${String(jobTitle)}"${cleanDepartment ? ` (${cleanDepartment} department)` : ''}.
+Create EXACTLY 5 standardized, fair, high-signal mock interview questions for the role "${String(jobTitle)}"${cleanDepartment ? ` (${cleanDepartment} department)` : ''}.
 Experience / Seniority Level: ${cleanExperienceLevel || 'Mid-level (not specified)'}.
-These 6 questions will be LOCKED and asked identically to every candidate applying for this job, so do NOT reference any specific candidate CV.
+These 5 questions will be LOCKED and asked identically to every candidate applying for this job, so do NOT reference any specific candidate CV.
 Required Skills: ${JSON.stringify(cleanSkills)}
 Key Responsibilities: ${JSON.stringify(cleanResps)}
 
@@ -2357,7 +2357,7 @@ Requirements:
   - Mid-level: focus on independent execution, pragmatic trade-offs, maintainability, and edge cases.
   - Senior/Lead/Manager: focus on system/process design, scalability, risk mitigation, cross-team impact, and incident leadership.
 - Match the role's actual domain (${cleanDepartment || 'infer from title & skills'}) — do NOT force software-engineering jargon (like codebase/production outage) onto non-engineering roles (e.g., Sales, HR, Finance, Design, Marketing).
-- Distribute the 6 questions evenly across DISTINCT required skills and core responsibilities.
+- Distribute the 5 questions evenly across DISTINCT required skills and core responsibilities.
 - Make questions practical, scenario-based, and realistic (not textbook trivia).
 - For each question provide:
   - category (short domain-appropriate label like "Core Skill", "Practical Implementation", "Role Responsibility", "Problem Solving", "Quality & Scale")
@@ -2377,12 +2377,12 @@ Requirements:
           usedModel = geminiCore.usedModel;
           const parsedCore = parseGeminiJson<Record<string, unknown>[]>(geminiCore.response.text, [])
             .filter((q) => q && typeof q.question === 'string' && q.question.trim().length > 0)
-            .slice(0, 6)
+            .slice(0, 5)
             .map((q, idx) => normalizeQuestionItem(q, 'core_scored', idx));
           if (parsedCore.length > coreQuestions.length) {
             coreQuestions = parsedCore;
           }
-          if (coreQuestions.length >= 6) break;
+          if (coreQuestions.length >= 5) break;
         }
       }
 
@@ -2393,16 +2393,9 @@ Requirements:
           }
           const geminiWarmup = await geminiRotator.generateForAgent('interview_design', {
             contents: `${langHint}
-Create EXACTLY 3 warm, welcoming, UNSCORED opening questions for a candidate interviewing for "${String(jobTitle)}" (${cleanExperienceLevel || 'level not specified'}).
-Candidate Background Summary: ${String(candidateSummary || 'Not provided').slice(0, 500)}
-Candidate Skills: ${JSON.stringify(cleanCandidateSkills)}
-
-Rules:
-1. Question 1 ("Warm-Up"): friendly personal intro & why this role interests them.
-2. Question 2 ("Experience & Project"): invite them to walk through a past project, coursework, or experience they are proud of (welcome academic/personal projects for junior/entry roles; gently reference their background/skills if present, never assume facts not listed).
-3. Question 3 ("Working Style"): how they learn unfamiliar tools or collaborate under shifting priorities.
-- These are conversational and unscored so every candidate can answer in their own way.
-- Include pivotGuidance as a friendly reassuring prompt if they feel unsure.`,
+Create EXACTLY 1 warm, welcoming, UNSCORED opening question for a candidate interviewing for "${String(jobTitle)}" (${cleanExperienceLevel || 'level not specified'}).
+- Invite them briefly to introduce themselves, mention one project/experience they're proud of (academic/personal welcome for junior roles), and say why this role interests them.
+- Keep it conversational and short (1–2 sentences), and include pivotGuidance as a friendly reassuring prompt.`,
             config: {
               responseMimeType: 'application/json',
               responseSchema: {
@@ -2415,12 +2408,12 @@ Rules:
           usedModel = geminiWarmup.usedModel;
           const parsedWarm = parseGeminiJson<Record<string, unknown>[]>(geminiWarmup.response.text, [])
             .filter((q) => q && typeof q.question === 'string' && q.question.trim().length > 0)
-            .slice(0, 3)
+            .slice(0, 1)
             .map((q, idx) => normalizeQuestionItem(q, 'warmup_unscored', idx));
           if (parsedWarm.length > warmUpQuestions.length) {
             warmUpQuestions = parsedWarm;
           }
-          if (warmUpQuestions.length >= 3) break;
+          if (warmUpQuestions.length >= 1) break;
         }
       }
     } catch (geminiErr) {
@@ -2435,7 +2428,7 @@ Rules:
       );
     }
 
-    if ((genMode === 'core_only' || genMode === 'full') && coreQuestions.length < 6) {
+    if ((genMode === 'core_only' || genMode === 'full') && coreQuestions.length < 5) {
       fallbackUsed = true;
       const pyCore = await runPythonAgent<{ questions: Record<string, unknown>[] }>(
         'fallback_generate_core_questions',
@@ -2450,15 +2443,15 @@ Rules:
       );
       const fallbackList = (pyCore.questions || []).map((q, idx) => normalizeQuestionItem(q, 'core_scored', idx));
       coreQuestions =
-        coreQuestions.length >= 4
-          ? [...coreQuestions, ...fallbackList.slice(coreQuestions.length, 6)].map((q, idx) => ({
+        coreQuestions.length >= 3
+          ? [...coreQuestions, ...fallbackList.slice(coreQuestions.length, 5)].map((q, idx) => ({
               ...q,
               id: `core-${idx + 1}`,
             }))
-          : fallbackList.slice(0, 6);
+          : fallbackList.slice(0, 5);
     }
 
-    if ((genMode === 'warmup_only' || genMode === 'full') && warmUpQuestions.length < 3) {
+    if ((genMode === 'warmup_only' || genMode === 'full') && warmUpQuestions.length < 1) {
       fallbackUsed = true;
       const pyWarm = await runPythonAgent<{ questions: Record<string, unknown>[] }>(
         'fallback_generate_warmup_questions',
@@ -2473,13 +2466,7 @@ Rules:
       const fallbackWarm = (pyWarm.questions || []).map((q, idx) =>
         normalizeQuestionItem(q, 'warmup_unscored', idx)
       );
-      warmUpQuestions =
-        warmUpQuestions.length > 0
-          ? [...warmUpQuestions, ...fallbackWarm.slice(warmUpQuestions.length, 3)].map((q, idx) => ({
-              ...q,
-              id: `warmup-${idx + 1}`,
-            }))
-          : fallbackWarm.slice(0, 3);
+      warmUpQuestions = fallbackWarm.slice(0, 1);
     }
 
     const questions =
@@ -2861,11 +2848,9 @@ async function handleFollowupQuestionRequest(
         }))
       : [];
 
-    const mustAdvance =
-      (deterministicIntent === 'dont_know_or_skip' && topicState.pivotUsed) ||
-      (deterministicIntent === 'off_topic' && topicState.pivotUsed) ||
-      (deterministicIntent === 'clarification_request' && topicState.clarificationUsed) ||
-      ((topicState.followUpUsed || topicState.pivotUsed) && deterministicIntent !== 'clarification_request');
+    // Hard cap: at most 1 extra turn per topic (follow-up, pivot, OR clarification)
+    const anyExtraTurnUsed = topicState.followUpUsed || topicState.pivotUsed || topicState.clarificationUsed;
+    const mustAdvance = anyExtraTurnUsed;
 
     let result: {
       detectedIntent?: string;
@@ -3033,12 +3018,10 @@ CRITICAL BEHAVIOR RULES:
           : deterministicIntent;
 
     let finalAction = String(result.action || (result.isFollowUp ? 'followup' : hasNext ? 'next_topic' : 'complete'));
-    if (
-      mustAdvance ||
-      (finalAction === 'pivot' && topicState.pivotUsed) ||
-      (finalAction === 'followup' && (topicState.followUpUsed || topicState.pivotUsed)) ||
-      (finalAction === 'clarification' && topicState.clarificationUsed)
-    ) {
+    if (mustAdvance || (anyExtraTurnUsed && (finalAction === 'pivot' || finalAction === 'followup' || finalAction === 'clarification'))) {
+      finalAction = hasNext ? 'next_topic' : 'complete';
+    }
+    if (!currScored && (finalAction === 'followup')) {
       finalAction = hasNext ? 'next_topic' : 'complete';
     }
     if (finalAction === 'next_topic' && !hasNext) {
@@ -3448,32 +3431,17 @@ ${JSON.stringify(sanitizedWarmUpBundles)}`,
         }
 
         // Enforce 1-to-1 fairness arithmetic: technicalScore = mean of coreBundles ONLY
+        // Never silently mix heuristic keyword-overlap scores with AI-graded scores!
         if (coreScoreMap.size > 0 && coreBundles.length > 0) {
           const stillMissingAnswered = coreBundles.filter(
             (cb) => !coreScoreMap.has(cb.questionId) && cb.turns.some((t) => t.answerText.trim().length > 0)
           );
-          let fallbackBreakdownById = new Map<string, { score: number; feedback: string }>();
           if (stillMissingAnswered.length > 0) {
-            fallbackUsed = true;
-            const pyMissing = await runPythonAgent<Record<string, unknown>>('fallback_evaluate_answers', {
-              jobTitle: jobTitle || 'Role',
-              coreBundles: stillMissingAnswered,
-              warmUpBundles: [],
-              requiredSkills,
-              responsibilities,
+            res.status(503).json({
+              error: `AI grading missed ${stillMissingAnswered.length} answered core topic(s). No scores were saved — please retry evaluation in a moment.`,
+              retryable: true,
             });
-            const pyBd = Array.isArray(pyMissing.questionBreakdown)
-              ? (pyMissing.questionBreakdown as Array<Record<string, unknown>>)
-              : [];
-            for (const item of pyBd) {
-              const qid = String(item.questionId || '').trim();
-              if (qid) {
-                fallbackBreakdownById.set(qid, {
-                  score: Math.max(0, Math.min(100, Math.round(Number(item.score) || 0))),
-                  feedback: `[Fallback heuristic] ${String(item.feedback || '').slice(0, 380)}`,
-                });
-              }
-            }
+            return;
           }
 
           const finalBreakdown = coreBundles.map((cb) => {
@@ -3487,23 +3455,12 @@ ${JSON.stringify(sanitizedWarmUpBundles)}`,
                 feedback: hit.feedback || 'Evaluated against core rubric.',
               };
             }
-            const hasAnyAnswer = cb.turns.some((t) => t.answerText.trim().length > 0);
-            if (!hasAnyAnswer) {
-              return {
-                questionId: cb.questionId,
-                targetSkillOrResp: cb.targetSkillOrResp,
-                score: 0,
-                scored: true,
-                feedback: 'No answer submitted for this core topic.',
-              };
-            }
-            const pyHit = fallbackBreakdownById.get(cb.questionId);
             return {
               questionId: cb.questionId,
               targetSkillOrResp: cb.targetSkillOrResp,
-              score: pyHit ? pyHit.score : 0,
+              score: 0,
               scored: true,
-              feedback: pyHit?.feedback || 'Topic could not be graded by AI; please re-grade this interview.',
+              feedback: 'No answer submitted for this core topic.',
             };
           });
 
@@ -3547,24 +3504,18 @@ ${JSON.stringify(sanitizedWarmUpBundles)}`,
           res.status(503).json({ error: geminiErr.message });
           return;
         }
-        fallbackUsed = true;
         console.warn(
-          '[evaluate-interview] AI unavailable after retries, using Python fallback:',
+          '[evaluate-interview] AI unavailable after retries:',
           geminiErr instanceof Error ? geminiErr.message : String(geminiErr)
         );
       }
 
       if (typeof aiEvaluation.technicalScore !== 'number' || !Number.isFinite(aiEvaluation.technicalScore)) {
-        fallbackUsed = true;
-        usedSlotId = 'python-fallback';
-        usedModel = 'python-fallback';
-        aiEvaluation = await runPythonAgent<Record<string, unknown>>('fallback_evaluate_answers', {
-          jobTitle: jobTitle || 'Role',
-          coreBundles,
-          warmUpBundles,
-          requiredSkills,
-          responsibilities,
+        res.status(503).json({
+          error: 'AI grading is temporarily unavailable. No scores were saved — please retry evaluation in a moment.',
+          retryable: true,
         });
+        return;
       }
     } else {
       // Legacy flat qaPairs evaluation for older 4-question interviews
@@ -3657,23 +3608,18 @@ ${JSON.stringify(sanitizedWarmUpBundles)}`,
           res.status(503).json({ error: geminiErr.message });
           return;
         }
-        fallbackUsed = true;
         console.warn(
-          '[evaluate-interview] AI unavailable, using Python fallback:',
+          '[evaluate-interview] AI unavailable (legacy):',
           geminiErr instanceof Error ? geminiErr.message : String(geminiErr)
         );
       }
 
       if (typeof aiEvaluation.technicalScore !== 'number' || !Number.isFinite(aiEvaluation.technicalScore)) {
-        fallbackUsed = true;
-        usedSlotId = 'python-fallback';
-        usedModel = 'python-fallback';
-        aiEvaluation = await runPythonAgent<Record<string, unknown>>('fallback_evaluate_answers', {
-          jobTitle: jobTitle || 'Role',
-          qaPairs,
-          requiredSkills,
-          responsibilities,
+        res.status(503).json({
+          error: 'AI grading is temporarily unavailable. No scores were saved — please retry evaluation in a moment.',
+          retryable: true,
         });
+        return;
       }
     }
 
