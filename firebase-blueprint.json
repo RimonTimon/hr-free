@@ -541,6 +541,18 @@
         "createdAt": { "type": "string", "format": "date-time" }
       },
       "required": ["userId", "action", "previousStatus", "nextStatus", "actorUid", "actorEmail", "actorRole", "reason", "createdAt"]
+    },
+    "AccountNotificationAck": {
+      "title": "AccountNotificationAck",
+      "description": "Separate per-user acknowledgement record for dismissed company account status notification cards (never modifies account status)",
+      "type": "object",
+      "properties": {
+        "userId": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "dismissedEventKey": { "type": "string", "minLength": 1, "maxLength": 160 },
+        "dismissedStatus": { "type": "string", "enum": ["rejected", "suspended", "reactivated", "under_review"] },
+        "dismissedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["userId", "dismissedEventKey", "dismissedStatus", "dismissedAt"]
     }
   },
   "firestore": {
@@ -551,6 +563,10 @@
     "/users/{userId}/account_history/{logId}": {
       "schema": { "$ref": "#/entities/AccountActionLog" },
       "description": "Immutable admin action history log for company account lifecycle transitions"
+    },
+    "/users/{userId}/notification_acks/{ackId}": {
+      "schema": { "$ref": "#/entities/AccountNotificationAck" },
+      "description": "Per-company acknowledgement of account status notification cards stored separately from account status"
     },
     "/admins/{userId}": {
       "schema": { "$ref": "#/entities/Admin" },

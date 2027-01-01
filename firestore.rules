@@ -146,6 +146,15 @@ service cloud.firestore {
         && data.createdAt is timestamp;
     }
 
+    function isValidNotificationAck(data, userId) {
+      return data.keys().hasAll(['userId', 'dismissedEventKey', 'dismissedStatus', 'dismissedAt'])
+        && data.keys().hasOnly(['userId', 'dismissedEventKey', 'dismissedStatus', 'dismissedAt'])
+        && data.userId == userId
+        && isValidString(data.dismissedEventKey, 1, 160)
+        && data.dismissedStatus in ['rejected', 'suspended', 'reactivated', 'under_review']
+        && data.dismissedAt is timestamp;
+    }
+
     function isValidAdminDoc(data) {
       return data.keys().hasAll(['uid', 'email', 'grantedAt'])
         && data.keys().hasOnly(['uid', 'email', 'role', 'grantedBy', 'grantedByEmail', 'inviteId', 'grantedAt'])
@@ -800,6 +809,17 @@ service cloud.firestore {
               && incoming().action != 'removed')
           );
         allow update, delete: if false;
+      }
+
+      match /notification_acks/{ackId} {
+        allow get, list: if isValidId(userId) && isSignedIn() && (request.auth.uid == userId || isStaff());
+        allow create, update: if isValidId(userId)
+          && ackId == 'account_status'
+          && isVerifiedUser()
+          && request.auth.uid == userId
+          && isValidNotificationAck(incoming(), userId)
+          && incoming().dismissedAt == request.time;
+        allow delete: if isValidId(userId) && isVerifiedUser() && (request.auth.uid == userId || isAdmin());
       }
     }
 

@@ -75,6 +75,7 @@ import { DEFAULT_JOB_SECTION_ORDER, JobPageCustomizer } from './JobPageCustomize
 import { ApplicationFormBuilder } from './ApplicationFormBuilder';
 import { JobTemplatesPanel } from './JobTemplatesPanel';
 import { CompanyProfileStudio } from './CompanyProfileStudio';
+import { CompanyAccountStatusCard } from './CompanyAccountStatusCard';
 import { VerifiedCompanyBadge } from './VerifiedCompanyBadge';
 import { VERIFICATION_STATUS_META } from '../lib/companyProfile';
 import { t } from '../lib/i18n';
@@ -720,6 +721,39 @@ export const CompanyDashboard: React.FC<CompanyDashboardProps> = ({
       unsubDispatches();
       unsubSettings();
     };
+  }, [user.uid]);
+
+  // Live company account status sync so Admin decisions reflect immediately without reload
+  const profileRef = React.useRef<UserProfile | null>(profile);
+  const onProfileUpdateRef = React.useRef(onProfileUpdate);
+  profileRef.current = profile;
+  onProfileUpdateRef.current = onProfileUpdate;
+
+  useEffect(() => {
+    if (!user.uid) return;
+    const unsubProfile = onSnapshot(
+      doc(db, 'users', user.uid),
+      (snap) => {
+        if (!snap.exists()) return;
+        const fresh = snap.data() as UserProfile;
+        const cur = profileRef.current;
+        const hasStatusChange =
+          !cur ||
+          cur.status !== fresh.status ||
+          cur.verificationStatus !== fresh.verificationStatus ||
+          (cur.rejectionReason || '') !== (fresh.rejectionReason || '') ||
+          (cur.suspensionReason || '') !== (fresh.suspensionReason || '') ||
+          (cur.reactivationReason || '') !== (fresh.reactivationReason || '') ||
+          (cur.reviewReason || '') !== (fresh.reviewReason || '');
+        if (hasStatusChange) {
+          onProfileUpdateRef.current(fresh);
+        }
+      },
+      () => {
+        // Ignore transient profile sync errors
+      }
+    );
+    return () => unsubProfile();
   }, [user.uid]);
 
   const loadApplicationsForJob = useCallback(
@@ -4644,72 +4678,12 @@ export const CompanyDashboard: React.FC<CompanyDashboardProps> = ({
         </header>
 
         <main className="flex-1 p-4 sm:p-6 lg:p-8 max-w-6xl w-full mx-auto space-y-6">
-          {isRejected ? (
-            <div className="rounded-xl border border-red-200 bg-red-50 px-4 py-3 text-xs text-red-950 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
-              <div className="space-y-0.5">
-                <p className="font-semibold text-red-900">
-                  Workspace registration was rejected by an administrator.
-                </p>
-                {profile?.rejectionReason ? (
-                  <p className="text-red-800 leading-relaxed">
-                    Reason: {profile.rejectionReason}
-                  </p>
-                ) : (
-                  <p className="text-red-800">
-                    Publishing and AI screening are blocked until your account is approved.
-                  </p>
-                )}
-              </div>
-              <span className="font-mono text-[11px] font-semibold text-red-800 whitespace-nowrap shrink-0">
-                Rejected
-              </span>
-            </div>
-          ) : isSuspended ? (
-            <div className="rounded-xl border border-amber-300 bg-amber-50 px-4 py-3 text-xs text-amber-950 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
-              <div className="space-y-0.5">
-                <p className="font-semibold text-amber-950">
-                  Your workspace is currently suspended by an administrator.
-                </p>
-                {profile?.suspensionReason ? (
-                  <p className="text-amber-900 leading-relaxed whitespace-pre-line">
-                    Reason: {profile.suspensionReason}
-                  </p>
-                ) : (
-                  <p className="text-amber-900">
-                    Publishing and AI screening are paused until your account is restored.
-                  </p>
-                )}
-              </div>
-              <span className="font-mono text-[11px] font-semibold text-amber-900 whitespace-nowrap shrink-0">
-                Suspended
-              </span>
-            </div>
-          ) : isPendingReview ? (
-            <div className="rounded-xl border border-zinc-950/15 bg-zinc-100 px-4 py-3 text-xs text-zinc-900 flex items-center justify-between gap-4">
-              <span>
-                Workspace pending administrator verification. Publishing and AI screening unlock once approved.
-              </span>
-              <span className="font-mono text-[11px] font-semibold text-zinc-700 whitespace-nowrap shrink-0">
-                Pending Review
-              </span>
-            </div>
-          ) : !isSuperAdmin && profile?.verificationStatus === 'under_review' ? (
-            <div className="rounded-xl border border-sky-200 bg-sky-50 px-4 py-3 text-xs text-sky-950 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
-              <div className="space-y-0.5">
-                <p className="font-semibold text-sky-950">
-                  Your account is currently under periodic re-verification review.
-                </p>
-                <p className="text-sky-900 leading-relaxed whitespace-pre-line">
-                  {profile?.reviewReason
-                    ? `Note: ${profile.reviewReason}`
-                    : 'Your workspace remains active while our team completes this check.'}
-                </p>
-              </div>
-              <span className="font-mono text-[11px] font-semibold text-sky-800 whitespace-nowrap shrink-0">
-                Under Review
-              </span>
-            </div>
-          ) : null}
+          <CompanyAccountStatusCard
+            userId={user.uid}
+            userEmail={getEffectiveUserEmail(user) || profile?.email || ''}
+            profile={profile}
+            isSuperAdmin={isSuperAdmin}
+          />
 
           {bannerMsg && (
             <div

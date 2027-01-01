@@ -51,6 +51,15 @@ export interface AccountActionLog {
   createdAt: Timestamp;
 }
 
+export type AccountNotificationStatus = 'rejected' | 'suspended' | 'reactivated' | 'under_review';
+
+export interface AccountNotificationAck {
+  userId: string;
+  dismissedEventKey: string;
+  dismissedStatus: AccountNotificationStatus;
+  dismissedAt: Timestamp;
+}
+
 export interface AdminMemberRecord {
   uid: string;
   email: string;
