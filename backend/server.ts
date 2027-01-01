@@ -4468,6 +4468,8 @@ const ALLOWED_DECISION_EMAILS = new Set<CompanyDecisionEmailType>([
   'account_rejected',
   'account_suspended',
   'account_reactivated',
+  'account_under_review',
+  'account_review_cleared',
   'verification_approved',
   'verification_changes_requested',
   'verification_rejected',

@@ -226,7 +226,7 @@ export const AdminCompanyVerificationTab: React.FC<AdminCompanyVerificationTabPr
       });
       if (mailRes.emailSent) return ` Email sent to ${email}.`;
       if (mailRes.smtpConfigured) return ` Email failed: ${mailRes.error || 'unknown error'}.`;
-      return ' Email not sent (configure mail transport in API Keys & Mail).';
+      return ' Email not sent (mail not configured).';
     } catch (err) {
       return ` Email failed: ${err instanceof Error ? err.message : 'delivery error'}.`;
     }
@@ -245,12 +245,13 @@ export const AdminCompanyVerificationTab: React.FC<AdminCompanyVerificationTabPr
     requireReason: boolean,
     explicitTrustSource?: 'profile_100' | 'profile_95' | 'admin_trust',
     explicitReason?: string
-  ): Promise<boolean> => {
-    if (!selected || !isSuperAdmin) return false;
+  ): Promise<string | null> => {
+    if (!selected || !isSuperAdmin) return 'Only Super Admins can perform this action.';
     const reason = (explicitReason !== undefined ? explicitReason : reasonInput).trim().slice(0, 600);
     if (requireReason && reason.length < 4) {
-      setFeedback({ type: 'err', text: 'Please enter a brief administrator reason before completing this action.' });
-      return false;
+      const msg = 'Please enter a valid reason before continuing.';
+      setFeedback({ type: 'err', text: msg });
+      return msg;
     }
 
     const live = computeCompanyCompletion(selected);
@@ -346,16 +347,17 @@ export const AdminCompanyVerificationTab: React.FC<AdminCompanyVerificationTabPr
       setFeedback({
         type: 'ok',
         text: isNowVerified
-          ? `${selected.companyName} is now Trusted / Verified (${resolveTrustSourceLabel(derivedTrustSource)}). Public badge is live across all job postings.${emailNote}`
-          : `Updated ${selected.companyName} to ${VERIFICATION_STATUS_META[nextStatus].label}. Public badge is hidden.${emailNote}`,
+          ? `${selected.companyName} verified (${resolveTrustSourceLabel(derivedTrustSource)}).${emailNote}`
+          : `${selected.companyName} updated to ${VERIFICATION_STATUS_META[nextStatus].label}.${emailNote}`,
       });
-      return true;
+      return null;
     } catch (err) {
+      const msg = err instanceof Error ? err.message : 'Unable to update verification status.';
       setFeedback({
         type: 'err',
-        text: err instanceof Error ? err.message : 'Unable to update verification status.',
+        text: msg,
       });
-      return false;
+      return msg;
     } finally {
       setActing(false);
     }
@@ -674,7 +676,7 @@ export const AdminCompanyVerificationTab: React.FC<AdminCompanyVerificationTabPr
 
               {(selectedLive.missingRequired.length > 0 || selectedLive.missingOptional.length > 0) && (
                 <div className="border border-amber-200 bg-amber-50 p-3 text-xs space-y-1">
-                  <p className="font-semibold text-amber-950">Missing Fields (Live Audit)</p>
+                  <p className="font-semibold text-amber-950">Missing Fields</p>
                   {selectedLive.missingRequired.length > 0 && (
                     <p className="text-red-900">Required: {selectedLive.missingRequired.join(', ')}</p>
                   )}
@@ -715,25 +717,25 @@ export const AdminCompanyVerificationTab: React.FC<AdminCompanyVerificationTabPr
                 <div className="border-t border-zinc-200 pt-4 space-y-3">
                   {!isSuperAdmin && isModerator && (
                     <div className="border border-zinc-200 bg-zinc-50 px-3 py-2 text-[11px] text-zinc-700">
-                      <span className="font-semibold text-zinc-950">Moderator Review Mode:</span> You can save internal notes and return <span className="font-medium">Pending Review</span> submissions for changes. Granting, rejecting, suspending, or revoking the public Verified badge requires a Super Admin.
+                      <span className="font-semibold text-zinc-950">Moderator mode:</span> Add internal notes or request changes on pending reviews. Badge decisions require a Super Admin.
                     </div>
                   )}
                   <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
                     <div>
                       <label className="block text-[11px] font-medium text-zinc-700 mb-1">
-                        Decision Reason (visible to company on changes/reject/suspend/revoke)
+                        Decision Reason (sent to company)
                       </label>
                       <textarea
                         rows={2}
                         value={reasonInput}
                         onChange={(e) => setReasonInput(e.target.value)}
-                        placeholder="Explain approval notes or what needs correction..."
+                        placeholder="Reason for decision or requested changes..."
                         className="w-full border border-zinc-200 px-2.5 py-1.5 text-xs focus:border-zinc-900 focus:outline-none"
                       />
                     </div>
                     <div>
                       <label className="block text-[11px] font-medium text-zinc-700 mb-1">
-                        Private Internal Admin Note (staff only)
+                        Internal Note (staff only)
                       </label>
                       <textarea
                         rows={2}
@@ -824,7 +826,7 @@ export const AdminCompanyVerificationTab: React.FC<AdminCompanyVerificationTabPr
               {/* Immutable History Log */}
               <div className="border-t border-zinc-100 pt-4 space-y-2">
                 <p className="text-xs font-semibold text-zinc-900 inline-flex items-center gap-1.5">
-                  <History className="w-3.5 h-3.5 text-zinc-500" /> Immutable Audit Log ({logs.length})
+                  <History className="w-3.5 h-3.5 text-zinc-500" /> Verification History ({logs.length})
                 </p>
                 {logs.length === 0 ? (
                   <p className="text-xs text-zinc-500">No verification actions recorded yet.</p>
@@ -855,7 +857,7 @@ export const AdminCompanyVerificationTab: React.FC<AdminCompanyVerificationTabPr
         title="Reject Verification Request"
         companyName={selected?.companyName || ''}
         recipientEmail={selected?.officialEmail || ''}
-        description={`Select one or more reasons for declining verification. The public badge stays hidden and the formatted rejection email will be sent to ${selected?.officialEmail || 'the official company email'}.`}
+        description={`Select rejection reason(s). The badge stays hidden and an email will be sent to ${selected?.officialEmail || 'the official company email'}.`}
         presets={VERIFICATION_REJECTION_REASONS}
         initialReason={reasonInput}
         submitting={acting}
@@ -867,11 +869,11 @@ export const AdminCompanyVerificationTab: React.FC<AdminCompanyVerificationTabPr
         onConfirm={(reason) => {
           void (async () => {
             setRejectModalError('');
-            const ok = await performVerificationAction('rejected', 'rejected', true, undefined, reason);
-            if (ok) {
+            const errMsg = await performVerificationAction('rejected', 'rejected', true, undefined, reason);
+            if (!errMsg) {
               setShowRejectModal(false);
             } else {
-              setRejectModalError('Unable to complete rejection. Please check the feedback banner and try again.');
+              setRejectModalError(errMsg);
             }
           })();
         }}
@@ -883,7 +885,7 @@ export const AdminCompanyVerificationTab: React.FC<AdminCompanyVerificationTabPr
         title="Suspend Verification Badge"
         companyName={selected?.companyName || ''}
         recipientEmail={selected?.officialEmail || ''}
-        description={`Choose one or more valid reasons for suspending this company's verification. The public Trusted badge will be hidden and a suspension email will be sent to ${selected?.officialEmail || 'the official company email'}.`}
+        description={`Select suspension reason(s). The badge will be hidden and an email sent to ${selected?.officialEmail || 'the official company email'}.`}
         presets={VERIFICATION_SUSPENSION_REASONS}
         initialReason={reasonInput}
         pickerLabel="Choose suspension reason(s)"
@@ -899,11 +901,11 @@ export const AdminCompanyVerificationTab: React.FC<AdminCompanyVerificationTabPr
         onConfirm={(reason) => {
           void (async () => {
             setSuspendModalError('');
-            const ok = await performVerificationAction('suspended', 'suspended', true, undefined, reason);
-            if (ok) {
+            const errMsg = await performVerificationAction('suspended', 'suspended', true, undefined, reason);
+            if (!errMsg) {
               setShowSuspendModal(false);
             } else {
-              setSuspendModalError('Unable to complete suspension. Please check the feedback banner and try again.');
+              setSuspendModalError(errMsg);
             }
           })();
         }}

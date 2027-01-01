@@ -1680,18 +1680,18 @@ export const SuperAdminPanel: React.FC<SuperAdminPanelProps> = ({
             dashboardUrl: `${window.location.origin}/dashboard`,
           });
           emailNote = mailRes.emailSent
-            ? ` ${mode === 'suspend' ? 'Suspension' : 'Reactivation'} email with reason sent to ${target.email}.`
+            ? ` Email sent to ${target.email}.`
             : mailRes.smtpConfigured
-              ? ` Email delivery failed: ${mailRes.error || 'unknown error'}.`
-              : ' Email not sent (configure mail transport in API Keys & Mail).';
+              ? ` Email failed: ${mailRes.error || 'unknown error'}.`
+              : ' Email not sent (mail not configured).';
         } catch (mailErr) {
-          emailNote = ` Email not sent: ${mailErr instanceof Error ? mailErr.message : 'delivery error'}.`;
+          emailNote = ` Email failed: ${mailErr instanceof Error ? mailErr.message : 'delivery error'}.`;
         }
       }
       setStatusModalTarget(null);
       setNotice({
         type: 'info',
-        text: `${target.companyName} (${target.email}) is now ${mode === 'suspend' ? 'suspended' : 'active again'}.${emailNote}`,
+        text: `${target.companyName} ${mode === 'suspend' ? 'suspended' : 'reactivated'}.${emailNote}`,
       });
     } catch (err) {
       setStatusModalError(err instanceof Error ? err.message : 'Unable to update account status.');
@@ -1719,9 +1719,7 @@ export const SuperAdminPanel: React.FC<SuperAdminPanelProps> = ({
         'approved',
         previousBucket,
         'active',
-        previousBucket === 'rejected'
-          ? 'Previously rejected company account approved and activated.'
-          : 'Initial company account registration approved and activated.'
+        'Account approved.'
       );
       await apiClearUserAuthCache(target.uid).catch(() => undefined);
       setUsersList((prev) =>
@@ -1759,17 +1757,17 @@ export const SuperAdminPanel: React.FC<SuperAdminPanelProps> = ({
             dashboardUrl: `${window.location.origin}/dashboard`,
           });
           emailNote = mailRes.emailSent
-            ? ` Approval email sent to ${target.email}.`
+            ? ` Email sent to ${target.email}.`
             : mailRes.smtpConfigured
-              ? ` Approval email failed: ${mailRes.error || 'unknown error'}.`
-              : ' Approval email not sent (configure mail transport in API Keys & Mail).';
+              ? ` Email failed: ${mailRes.error || 'unknown error'}.`
+              : ' Email not sent (mail not configured).';
         } catch (mailErr) {
-          emailNote = ` Approval email failed: ${mailErr instanceof Error ? mailErr.message : 'delivery error'}.`;
+          emailNote = ` Email failed: ${mailErr instanceof Error ? mailErr.message : 'delivery error'}.`;
         }
       }
       setNotice({
         type: 'info',
-        text: `${target.companyName} approved and activated.${emailNote}`,
+        text: `${target.companyName} approved.${emailNote}`,
       });
     } catch (err) {
       setNotice({ type: 'error', text: err instanceof Error ? err.message : 'Unable to approve user.' });
@@ -1838,18 +1836,18 @@ export const SuperAdminPanel: React.FC<SuperAdminPanelProps> = ({
             dashboardUrl: `${window.location.origin}/dashboard`,
           });
           emailNote = mailRes.emailSent
-            ? ` Rejection email with reason sent to ${target.email}.`
+            ? ` Email sent to ${target.email}.`
             : mailRes.smtpConfigured
-              ? ` Rejection email failed: ${mailRes.error || 'unknown error'}.`
-              : ' Rejection email not sent (configure mail transport in API Keys & Mail).';
+              ? ` Email failed: ${mailRes.error || 'unknown error'}.`
+              : ' Email not sent (mail not configured).';
         } catch (mailErr) {
-          emailNote = ` Rejection email failed: ${mailErr instanceof Error ? mailErr.message : 'delivery error'}.`;
+          emailNote = ` Email failed: ${mailErr instanceof Error ? mailErr.message : 'delivery error'}.`;
         }
       }
       setRejectTargetUser(null);
       setNotice({
         type: 'info',
-        text: `${target.companyName} rejected and access blocked.${emailNote}`,
+        text: `${target.companyName} rejected.${emailNote}`,
       });
     } catch (err) {
       setRejectError(err instanceof Error ? err.message : 'Unable to reject account.');
@@ -1892,10 +1890,30 @@ export const SuperAdminPanel: React.FC<SuperAdminPanelProps> = ({
       if (inspectedUser?.uid === target.uid) {
         setInspectedUser({ ...inspectedUser, verificationStatus: 'under_review', reviewReason: reason });
       }
+      let emailNote = '';
+      if (target.email) {
+        try {
+          const mailRes = await apiSendCompanyDecisionEmail({
+            decision: 'account_under_review',
+            recipientEmail: target.email,
+            companyName: target.companyName || 'Your Company',
+            contactName: target.displayName || '',
+            reason,
+            dashboardUrl: `${window.location.origin}/dashboard`,
+          });
+          emailNote = mailRes.emailSent
+            ? ` Email sent to ${target.email}.`
+            : mailRes.smtpConfigured
+              ? ` Email failed: ${mailRes.error || 'unknown error'}.`
+              : ' Email not sent (mail not configured).';
+        } catch (mailErr) {
+          emailNote = ` Email failed: ${mailErr instanceof Error ? mailErr.message : 'delivery error'}.`;
+        }
+      }
       setUnderReviewTargetUser(null);
       setNotice({
         type: 'info',
-        text: `${target.companyName} flagged as Under Review. Active access remains intact during re-verification.`,
+        text: `${target.companyName} placed Under Review (access remains active).${emailNote}`,
       });
     } catch (err) {
       setUnderReviewError(err instanceof Error ? err.message : 'Unable to update review status.');
@@ -1918,7 +1936,7 @@ export const SuperAdminPanel: React.FC<SuperAdminPanelProps> = ({
         'review_cleared',
         previousBucket,
         'active',
-        'Re-verification review completed and cleared.'
+        'Review completed.'
       );
       await apiClearUserAuthCache(target.uid).catch(() => undefined);
       setUsersList((prev) =>
@@ -1935,9 +1953,28 @@ export const SuperAdminPanel: React.FC<SuperAdminPanelProps> = ({
           reviewReason: '',
         });
       }
+      let emailNote = '';
+      if (target.email) {
+        try {
+          const mailRes = await apiSendCompanyDecisionEmail({
+            decision: 'account_review_cleared',
+            recipientEmail: target.email,
+            companyName: target.companyName || 'Your Company',
+            contactName: target.displayName || '',
+            dashboardUrl: `${window.location.origin}/dashboard`,
+          });
+          emailNote = mailRes.emailSent
+            ? ` Email sent to ${target.email}.`
+            : mailRes.smtpConfigured
+              ? ` Email failed: ${mailRes.error || 'unknown error'}.`
+              : ' Email not sent (mail not configured).';
+        } catch (mailErr) {
+          emailNote = ` Email failed: ${mailErr instanceof Error ? mailErr.message : 'delivery error'}.`;
+        }
+      }
       setNotice({
         type: 'info',
-        text: `Review cleared for ${target.companyName}. Account remains Active.`,
+        text: `Review completed for ${target.companyName}.${emailNote}`,
       });
     } catch (err) {
       setNotice({
@@ -2548,7 +2585,7 @@ export const SuperAdminPanel: React.FC<SuperAdminPanelProps> = ({
                 {userCounts.pending_review > 0 && (
                   <div className="px-6 py-3 bg-zinc-100 border-b border-zinc-950/[0.08] flex flex-wrap items-center justify-between gap-3 text-xs">
                     <span className="font-medium text-zinc-950">
-                      {userCounts.pending_review} new company account(s) waiting for admin review &amp; approval.
+                      {userCounts.pending_review} company account(s) pending approval.
                     </span>
                     <button
                       type="button"
@@ -5124,9 +5161,9 @@ export const SuperAdminPanel: React.FC<SuperAdminPanelProps> = ({
 
               {inspectedUser.verificationStatus === 'under_review' && (
                 <div className="rounded-xl border border-sky-200 bg-sky-50 px-3.5 py-2.5 text-xs text-sky-950">
-                  <p className="font-semibold">Under Re-Verification Review</p>
+                  <p className="font-semibold">Under Review</p>
                   <p className="mt-0.5 leading-relaxed whitespace-pre-line">
-                    {inspectedUser.reviewReason || 'Account is currently flagged for re-verification while remaining active.'}
+                    {inspectedUser.reviewReason || 'Routine verification review in progress (account remains active).'}
                   </p>
                 </div>
               )}
@@ -5142,7 +5179,7 @@ export const SuperAdminPanel: React.FC<SuperAdminPanelProps> = ({
 
               {inspectedUser.status === 'active' && inspectedUser.reactivationReason && (
                 <div className="rounded-xl border border-emerald-200 bg-emerald-50 px-3.5 py-2.5 text-xs text-emerald-950">
-                  <p className="font-semibold">Last Reactivation Reason</p>
+                  <p className="font-semibold">Reactivation Reason</p>
                   <p className="mt-0.5 leading-relaxed whitespace-pre-line">{inspectedUser.reactivationReason}</p>
                 </div>
               )}
@@ -5296,7 +5333,6 @@ export const SuperAdminPanel: React.FC<SuperAdminPanelProps> = ({
               <div className="space-y-2.5 pt-3 border-t border-zinc-950/[0.08]">
                 <div className="flex items-center justify-between">
                   <p className="font-semibold text-zinc-900">Admin Action History</p>
-                  <span className="font-mono text-[10px] text-zinc-400">Immutable Log</span>
                 </div>
                 {loadingAccountHistory ? (
                   <p className="text-zinc-400 py-2">Loading action history...</p>
@@ -5366,7 +5402,7 @@ export const SuperAdminPanel: React.FC<SuperAdminPanelProps> = ({
         title="Reject Company Account"
         companyName={rejectTargetUser?.companyName || 'Unnamed Company'}
         recipientEmail={rejectTargetUser?.email || ''}
-        description={`Select one or more reasons below. Recruiting access will be blocked immediately and the formatted rejection email will be sent to ${rejectTargetUser?.email || 'the company email'}.`}
+        description={`Select rejection reason(s). Access will be blocked and an email sent to ${rejectTargetUser?.email || 'the company email'}.`}
         presets={COMPANY_REJECTION_REASONS}
         initialReason={rejectTargetUser?.rejectionReason || ''}
         submitting={Boolean(rejectTargetUser && busyUserUid === rejectTargetUser.uid)}
@@ -5390,8 +5426,8 @@ export const SuperAdminPanel: React.FC<SuperAdminPanelProps> = ({
         recipientEmail={statusModalTarget?.user.email || ''}
         description={
           statusModalTarget?.mode === 'reactivate'
-            ? `Choose a valid reason for restoring access. The account will be reactivated immediately and a confirmation email will be sent to ${statusModalTarget?.user.email || 'the company email'}.`
-            : `Choose one or more valid reasons for suspending this active account. Recruiting access will be paused immediately and a formal suspension email will be sent to ${statusModalTarget?.user.email || 'the company email'}.`
+            ? `Select a reactivation reason. Access will be restored and an email sent to ${statusModalTarget?.user.email || 'the company email'}.`
+            : `Select suspension reason(s). Access will be paused and an email sent to ${statusModalTarget?.user.email || 'the company email'}.`
         }
         presets={
           statusModalTarget?.mode === 'reactivate'
@@ -5438,13 +5474,13 @@ export const SuperAdminPanel: React.FC<SuperAdminPanelProps> = ({
         title="Place Account Under Review"
         companyName={underReviewTargetUser?.companyName || 'Unnamed Company'}
         recipientEmail={underReviewTargetUser?.email || ''}
-        description="Use Under Review only when an Active company requires re-verification. Their workspace remains active while flagged for administrator follow-up."
+        description={`Access stays active during review. A notification email will be sent to ${underReviewTargetUser?.email || 'the company email'}.`}
         presets={ACCOUNT_UNDER_REVIEW_REASONS}
-        pickerLabel="Choose re-verification reason(s)"
-        previewLabel="Will be recorded in Admin Action History"
+        pickerLabel="Choose review reason(s)"
+        previewLabel="Included in review email & history"
         notePlaceholder="Add any specific verification items to check..."
-        submitLabel="Flag Under Review"
-        busyLabel="Saving Review..."
+        submitLabel="Set Under Review & Send Email"
+        busyLabel="Updating & Sending..."
         submitting={Boolean(underReviewTargetUser && busyUserUid === underReviewTargetUser.uid)}
         error={underReviewError}
         onClose={() => {
@@ -5476,16 +5512,16 @@ export const SuperAdminPanel: React.FC<SuperAdminPanelProps> = ({
                 Remove Company Account
               </h3>
               <p className="text-xs text-zinc-600 leading-relaxed">
-                This permanently removes workspace access for{' '}
+                Permanently removes workspace access for{' '}
                 <span className="font-semibold text-zinc-950">
                   {removeTargetUser.companyName || 'Unnamed Company'}
                 </span>{' '}
-                ({removeTargetUser.email}). An immutable audit entry will be preserved in account history.
+                ({removeTargetUser.email}). Audit history is preserved.
               </p>
             </div>
             <div className="rounded-xl border border-red-200 bg-red-50 px-3.5 py-2.5 text-xs text-red-900">
-              {jobCountByCompanyId.get(removeTargetUser.uid) || 0} job post(s) currently linked to this workspace.
-              Consider using <span className="font-semibold">Suspend</span> instead if you want to restore access later.
+              {jobCountByCompanyId.get(removeTargetUser.uid) || 0} job(s) linked. Use{' '}
+              <span className="font-semibold">Suspend</span> to restore access later.
             </div>
             <div className="flex items-center justify-end gap-2 pt-1">
               <button
