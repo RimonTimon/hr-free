@@ -15,11 +15,17 @@ export interface UserProfile {
   industry?: string;
   recruiterRole?: string;
   linkedInUrl?: string;
-  verificationStatus?: 'domain_verified' | 'website_verified' | 'pending_review' | 'under_review' | 'rejected';
+  verificationStatus?: 'domain_verified' | 'website_verified' | 'approved' | 'pending_review' | 'under_review' | 'rejected';
   rejectionReason?: string;
   suspensionReason?: string;
   reactivationReason?: string;
   reviewReason?: string;
+  domainMatch?: boolean;
+  websiteReachable?: boolean;
+  lastEmailStatus?: '' | 'sent' | 'failed' | 'not_configured';
+  lastEmailDecision?: string;
+  lastEmailError?: string;
+  lastEmailAt?: Timestamp;
   onboardingCompleted?: boolean;
   hrReplyToEmail?: string;
   emailSignature?: string;

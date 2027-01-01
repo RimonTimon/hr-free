@@ -307,6 +307,7 @@ export const SuperAdminPanel: React.FC<SuperAdminPanelProps> = ({
   >('all');
   const [busyUserUid, setBusyUserUid] = useState<string | null>(null);
   const [removeTargetUser, setRemoveTargetUser] = useState<UserProfile | null>(null);
+  const [removeCascadeArchive, setRemoveCascadeArchive] = useState(true);
   const [inspectedUser, setInspectedUser] = useState<UserProfile | null>(null);
   const [accountHistory, setAccountHistory] = useState<AccountActionLog[]>([]);
   const [loadingAccountHistory, setLoadingAccountHistory] = useState(false);
@@ -559,11 +560,6 @@ export const SuperAdminPanel: React.FC<SuperAdminPanelProps> = ({
     [adminsList, staffRoleByEmail]
   );
 
-  const userIsAdmin = useCallback(
-    (u: UserProfile) => getUserStaffBadge(u) === 'admin',
-    [getUserStaffBadge]
-  );
-
   const getAccountBucket = useCallback(
     (u: UserProfile): 'pending_review' | 'rejected' | 'suspended' | 'under_review' | 'active' => {
       if (u.verificationStatus === 'pending_review') return 'pending_review';
@@ -601,6 +597,40 @@ export const SuperAdminPanel: React.FC<SuperAdminPanelProps> = ({
     }
     return map;
   }, [allJobs]);
+
+  const duplicateCompanySignals = useMemo(() => {
+    const nameCounts = new Map<string, number>();
+    const hostCounts = new Map<string, number>();
+    const normHost = (raw?: string) => {
+      if (!raw) return '';
+      try {
+        const parsed = new URL(/^https?:\/\//i.test(raw) ? raw : `https://${raw}`);
+        return parsed.hostname.toLowerCase().replace(/^www\./, '');
+      } catch {
+        return '';
+      }
+    };
+    for (const u of usersList) {
+      const nameKey = (u.companyName || '').trim().toLowerCase().replace(/\s+/g, ' ');
+      if (nameKey.length >= 3) nameCounts.set(nameKey, (nameCounts.get(nameKey) || 0) + 1);
+      const host = normHost(u.companyWebsite);
+      if (host) hostCounts.set(host, (hostCounts.get(host) || 0) + 1);
+    }
+    const map = new Map<string, string>();
+    for (const u of usersList) {
+      const reasons: string[] = [];
+      const nameKey = (u.companyName || '').trim().toLowerCase().replace(/\s+/g, ' ');
+      const host = normHost(u.companyWebsite);
+      if (nameKey.length >= 3 && (nameCounts.get(nameKey) || 0) > 1) {
+        reasons.push('duplicate name');
+      }
+      if (host && (hostCounts.get(host) || 0) > 1) {
+        reasons.push('duplicate domain');
+      }
+      if (reasons.length > 0) map.set(u.uid, reasons.join(' · '));
+    }
+    return map;
+  }, [usersList]);
 
   const userSearchIndex = useMemo(() => {
     const map = new Map<string, string>();
@@ -1575,28 +1605,181 @@ export const SuperAdminPanel: React.FC<SuperAdminPanelProps> = ({
     }
   };
 
-  const recordAccountActionLog = async (
+  const addAccountHistoryToBatch = (
+    batch: ReturnType<typeof writeBatch>,
     targetUid: string,
     action: AccountActionType,
     previousStatus: string,
     nextStatus: string,
     reason: string
   ) => {
-    try {
+    const actorEmail = (currentEmail || user.email || 'admin@hireme.app').trim().toLowerCase();
+    const logRef = doc(collection(db, 'users', targetUid, 'account_history'));
+    batch.set(logRef, {
+      userId: targetUid,
+      action,
+      previousStatus: previousStatus.slice(0, 60),
+      nextStatus: nextStatus.slice(0, 60),
+      actorUid: user.uid,
+      actorEmail: actorEmail.slice(0, 140),
+      actorRole: isAdminUser ? 'super_admin' : 'moderator',
+      reason: reason.trim().slice(0, 600),
+      createdAt: serverTimestamp(),
+    });
+  };
+
+  const addBadgeHideCascadeToBatch = async (
+    batch: ReturnType<typeof writeBatch>,
+    targetUid: string,
+    reason: string
+  ): Promise<boolean> => {
+    let hidBadge = false;
+    const [companySnap, pubSnap] = await Promise.all([
+      getDoc(doc(db, 'companies', targetUid)).catch(() => null),
+      getDoc(doc(db, 'public_companies', targetUid)).catch(() => null),
+    ]);
+    if (companySnap?.exists() && companySnap.data()?.companyVerificationStatus === 'verified') {
+      batch.update(doc(db, 'companies', targetUid), {
+        companyVerificationStatus: 'suspended',
+        trustedBadgeSource: '',
+        verifiedAt: null,
+        verificationReason: reason.trim().slice(0, 600),
+        updatedAt: serverTimestamp(),
+      });
+      const vLogRef = doc(collection(db, 'companies', targetUid, 'verification_history'));
       const actorEmail = (currentEmail || user.email || 'admin@hireme.app').trim().toLowerCase();
-      await addDoc(collection(db, 'users', targetUid, 'account_history'), {
-        userId: targetUid,
-        action,
-        previousStatus: previousStatus.slice(0, 60),
-        nextStatus: nextStatus.slice(0, 60),
+      batch.set(vLogRef, {
+        companyId: targetUid,
+        action: 'suspended',
+        previousStatus: 'verified',
+        nextStatus: 'suspended',
         actorUid: user.uid,
         actorEmail: actorEmail.slice(0, 140),
         actorRole: isAdminUser ? 'super_admin' : 'moderator',
-        reason: reason.trim().slice(0, 600),
+        reason: reason.trim().slice(0, 600) || 'Account restricted by administrator.',
         createdAt: serverTimestamp(),
       });
-    } catch (logErr) {
-      console.error('Failed to write account action audit log:', logErr);
+      hidBadge = true;
+    }
+    if (pubSnap?.exists() && pubSnap.data()?.verificationBadgeStatus === 'verified') {
+      batch.update(doc(db, 'public_companies', targetUid), {
+        verificationBadgeStatus: 'none',
+        trustedBadgeSource: '',
+        verifiedAt: null,
+        updatedAt: serverTimestamp(),
+      });
+      hidBadge = true;
+    }
+    return hidBadge;
+  };
+
+  const dispatchAndRecordDecisionEmail = async (
+    target: UserProfile,
+    decision: Parameters<typeof apiSendCompanyDecisionEmail>[0]['decision'],
+    reason?: string
+  ): Promise<string> => {
+    if (!target.email) return '';
+    let emailStatus: 'sent' | 'failed' | 'not_configured' = 'not_configured';
+    let emailError = '';
+    let note = '';
+    try {
+      const mailRes = await apiSendCompanyDecisionEmail({
+        decision,
+        recipientEmail: target.email,
+        companyName: target.companyName || 'Your Company',
+        contactName: target.displayName || '',
+        reason,
+        dashboardUrl: `${window.location.origin}/dashboard`,
+      });
+      if (mailRes.emailSent) {
+        emailStatus = 'sent';
+        note = ` Email sent to ${target.email}.`;
+      } else if (mailRes.smtpConfigured) {
+        emailStatus = 'failed';
+        emailError = (mailRes.error || 'unknown error').slice(0, 300);
+        note = ` Email failed: ${emailError}.`;
+      } else {
+        emailStatus = 'not_configured';
+        emailError = 'Mail transport not configured.';
+        note = ' Email not sent (mail not configured).';
+      }
+    } catch (mailErr) {
+      emailStatus = 'failed';
+      emailError = (mailErr instanceof Error ? mailErr.message : 'delivery error').slice(0, 300);
+      note = ` Email failed: ${emailError}.`;
+    }
+    await updateDoc(doc(db, 'users', target.uid), {
+      lastEmailStatus: emailStatus,
+      lastEmailDecision: decision,
+      lastEmailError: emailError,
+      lastEmailAt: serverTimestamp(),
+      updatedAt: serverTimestamp(),
+    }).catch(() => undefined);
+    setUsersList((prev) =>
+      prev.map((u) =>
+        u.uid === target.uid
+          ? {
+              ...u,
+              lastEmailStatus: emailStatus,
+              lastEmailDecision: decision,
+              lastEmailError: emailError,
+            }
+          : u
+      )
+    );
+    setInspectedUser((prev) =>
+      prev && prev.uid === target.uid
+        ? {
+            ...prev,
+            lastEmailStatus: emailStatus,
+            lastEmailDecision: decision,
+            lastEmailError: emailError,
+          }
+        : prev
+    );
+    return note;
+  };
+
+  const handleResendLastEmail = async (target: UserProfile) => {
+    setBusyUserUid(target.uid);
+    try {
+      const bucket = getAccountBucket(target);
+      if (!target.lastEmailDecision && bucket === 'pending_review') {
+        setNotice({ type: 'error', text: 'No decision email has been sent for this pending account yet.' });
+        return;
+      }
+      const fallbackDecision =
+        bucket === 'rejected'
+          ? 'account_rejected'
+          : bucket === 'suspended'
+            ? 'account_suspended'
+            : bucket === 'under_review'
+              ? 'account_under_review'
+              : target.reactivationReason
+                ? 'account_reactivated'
+                : 'account_approved';
+      const decision = (target.lastEmailDecision || fallbackDecision) as Parameters<
+        typeof apiSendCompanyDecisionEmail
+      >[0]['decision'];
+      const reason =
+        decision === 'account_rejected'
+          ? target.rejectionReason
+          : decision === 'account_suspended'
+            ? target.suspensionReason
+            : decision === 'account_reactivated'
+              ? target.reactivationReason
+              : decision === 'account_under_review'
+                ? target.reviewReason
+                : undefined;
+      const emailNote = await dispatchAndRecordDecisionEmail(target, decision, reason || undefined);
+      setNotice({
+        type: 'info',
+        text: `Resent notification for ${target.companyName}.${emailNote}`,
+      });
+    } catch (err) {
+      setNotice({ type: 'error', text: err instanceof Error ? err.message : 'Unable to resend email.' });
+    } finally {
+      setBusyUserUid(null);
     }
   };
 
@@ -1617,7 +1800,7 @@ export const SuperAdminPanel: React.FC<SuperAdminPanelProps> = ({
     const nextStatus = mode === 'suspend' ? 'suspended' : 'active';
     const nextVerification =
       mode === 'suspend' && target.verificationStatus === 'under_review'
-        ? 'website_verified'
+        ? 'approved'
         : target.verificationStatus;
     setBusyUserUid(target.uid);
     setStatusModalError('');
@@ -1630,7 +1813,7 @@ export const SuperAdminPanel: React.FC<SuperAdminPanelProps> = ({
               reactivationReason: '',
               reviewReason: '',
               ...(target.verificationStatus === 'under_review'
-                ? { verificationStatus: 'website_verified' as const }
+                ? { verificationStatus: 'approved' as const }
                 : {}),
               updatedAt: serverTimestamp(),
             }
@@ -1641,14 +1824,21 @@ export const SuperAdminPanel: React.FC<SuperAdminPanelProps> = ({
               updatedAt: serverTimestamp(),
             };
 
-      await updateDoc(doc(db, 'users', target.uid), updatePayload);
-      await recordAccountActionLog(
+      const batch = writeBatch(db);
+      batch.update(doc(db, 'users', target.uid), updatePayload);
+      addAccountHistoryToBatch(
+        batch,
         target.uid,
         mode === 'suspend' ? 'suspended' : 'reactivated',
         previousBucket,
         nextStatus,
         reason
       );
+      let hidBadge = false;
+      if (mode === 'suspend') {
+        hidBadge = await addBadgeHideCascadeToBatch(batch, target.uid, reason);
+      }
+      await batch.commit();
       await apiClearUserAuthCache(target.uid).catch(() => undefined);
 
       const patchUser = (u: UserProfile): UserProfile =>
@@ -1668,30 +1858,15 @@ export const SuperAdminPanel: React.FC<SuperAdminPanelProps> = ({
         setInspectedUser(patchUser(inspectedUser));
       }
 
-      let emailNote = '';
-      if (target.email) {
-        try {
-          const mailRes = await apiSendCompanyDecisionEmail({
-            decision: mode === 'suspend' ? 'account_suspended' : 'account_reactivated',
-            recipientEmail: target.email,
-            companyName: target.companyName || 'Your Company',
-            contactName: target.displayName || '',
-            reason,
-            dashboardUrl: `${window.location.origin}/dashboard`,
-          });
-          emailNote = mailRes.emailSent
-            ? ` Email sent to ${target.email}.`
-            : mailRes.smtpConfigured
-              ? ` Email failed: ${mailRes.error || 'unknown error'}.`
-              : ' Email not sent (mail not configured).';
-        } catch (mailErr) {
-          emailNote = ` Email failed: ${mailErr instanceof Error ? mailErr.message : 'delivery error'}.`;
-        }
-      }
+      const emailNote = await dispatchAndRecordDecisionEmail(
+        target,
+        mode === 'suspend' ? 'account_suspended' : 'account_reactivated',
+        reason
+      );
       setStatusModalTarget(null);
       setNotice({
         type: 'info',
-        text: `${target.companyName} ${mode === 'suspend' ? 'suspended' : 'reactivated'}.${emailNote}`,
+        text: `${target.companyName} ${mode === 'suspend' ? 'suspended' : 'reactivated'}${hidBadge ? ' (Trusted badge hidden)' : ''}.${emailNote}`,
       });
     } catch (err) {
       setStatusModalError(err instanceof Error ? err.message : 'Unable to update account status.');
@@ -1705,8 +1880,9 @@ export const SuperAdminPanel: React.FC<SuperAdminPanelProps> = ({
     const previousBucket = getAccountBucket(target);
     try {
       const nextVerification =
-        target.verificationStatus === 'domain_verified' ? 'domain_verified' : 'website_verified';
-      await updateDoc(doc(db, 'users', target.uid), {
+        target.verificationStatus === 'domain_verified' ? 'domain_verified' : 'approved';
+      const batch = writeBatch(db);
+      batch.update(doc(db, 'users', target.uid), {
         verificationStatus: nextVerification,
         status: 'active',
         rejectionReason: '',
@@ -1714,14 +1890,10 @@ export const SuperAdminPanel: React.FC<SuperAdminPanelProps> = ({
         reviewReason: '',
         updatedAt: serverTimestamp(),
       });
-      await recordAccountActionLog(
-        target.uid,
-        'approved',
-        previousBucket,
-        'active',
-        'Account approved.'
-      );
+      addAccountHistoryToBatch(batch, target.uid, 'approved', previousBucket, 'active', 'Account approved.');
+      await batch.commit();
       await apiClearUserAuthCache(target.uid).catch(() => undefined);
+
       setUsersList((prev) =>
         prev.map((u) =>
           u.uid === target.uid
@@ -1746,25 +1918,7 @@ export const SuperAdminPanel: React.FC<SuperAdminPanelProps> = ({
           reviewReason: '',
         });
       }
-      let emailNote = '';
-      if (target.email) {
-        try {
-          const mailRes = await apiSendCompanyDecisionEmail({
-            decision: 'account_approved',
-            recipientEmail: target.email,
-            companyName: target.companyName || 'Your Company',
-            contactName: target.displayName || '',
-            dashboardUrl: `${window.location.origin}/dashboard`,
-          });
-          emailNote = mailRes.emailSent
-            ? ` Email sent to ${target.email}.`
-            : mailRes.smtpConfigured
-              ? ` Email failed: ${mailRes.error || 'unknown error'}.`
-              : ' Email not sent (mail not configured).';
-        } catch (mailErr) {
-          emailNote = ` Email failed: ${mailErr instanceof Error ? mailErr.message : 'delivery error'}.`;
-        }
-      }
+      const emailNote = await dispatchAndRecordDecisionEmail(target, 'account_approved');
       setNotice({
         type: 'info',
         text: `${target.companyName} approved.${emailNote}`,
@@ -1793,15 +1947,19 @@ export const SuperAdminPanel: React.FC<SuperAdminPanelProps> = ({
     setBusyUserUid(target.uid);
     setRejectError('');
     try {
-      await updateDoc(doc(db, 'users', target.uid), {
+      const batch = writeBatch(db);
+      batch.update(doc(db, 'users', target.uid), {
         verificationStatus: 'rejected',
         status: 'suspended',
         rejectionReason: reason,
         reviewReason: '',
         updatedAt: serverTimestamp(),
       });
-      await recordAccountActionLog(target.uid, 'rejected', previousBucket, 'rejected', reason);
+      addAccountHistoryToBatch(batch, target.uid, 'rejected', previousBucket, 'rejected', reason);
+      const hidBadge = await addBadgeHideCascadeToBatch(batch, target.uid, reason);
+      await batch.commit();
       await apiClearUserAuthCache(target.uid).catch(() => undefined);
+
       setUsersList((prev) =>
         prev.map((u) =>
           u.uid === target.uid
@@ -1824,30 +1982,11 @@ export const SuperAdminPanel: React.FC<SuperAdminPanelProps> = ({
           reviewReason: '',
         });
       }
-      let emailNote = '';
-      if (target.email) {
-        try {
-          const mailRes = await apiSendCompanyDecisionEmail({
-            decision: 'account_rejected',
-            recipientEmail: target.email,
-            companyName: target.companyName || 'Your Company',
-            contactName: target.displayName || '',
-            reason,
-            dashboardUrl: `${window.location.origin}/dashboard`,
-          });
-          emailNote = mailRes.emailSent
-            ? ` Email sent to ${target.email}.`
-            : mailRes.smtpConfigured
-              ? ` Email failed: ${mailRes.error || 'unknown error'}.`
-              : ' Email not sent (mail not configured).';
-        } catch (mailErr) {
-          emailNote = ` Email failed: ${mailErr instanceof Error ? mailErr.message : 'delivery error'}.`;
-        }
-      }
+      const emailNote = await dispatchAndRecordDecisionEmail(target, 'account_rejected', reason);
       setRejectTargetUser(null);
       setNotice({
         type: 'info',
-        text: `${target.companyName} rejected.${emailNote}`,
+        text: `${target.companyName} rejected${hidBadge ? ' (Trusted badge hidden)' : ''}.${emailNote}`,
       });
     } catch (err) {
       setRejectError(err instanceof Error ? err.message : 'Unable to reject account.');
@@ -1873,13 +2012,16 @@ export const SuperAdminPanel: React.FC<SuperAdminPanelProps> = ({
     setBusyUserUid(target.uid);
     setUnderReviewError('');
     try {
-      await updateDoc(doc(db, 'users', target.uid), {
+      const batch = writeBatch(db);
+      batch.update(doc(db, 'users', target.uid), {
         verificationStatus: 'under_review',
         reviewReason: reason,
         updatedAt: serverTimestamp(),
       });
-      await recordAccountActionLog(target.uid, 'under_review', previousBucket, 'under_review', reason);
+      addAccountHistoryToBatch(batch, target.uid, 'under_review', previousBucket, 'under_review', reason);
+      await batch.commit();
       await apiClearUserAuthCache(target.uid).catch(() => undefined);
+
       setUsersList((prev) =>
         prev.map((u) =>
           u.uid === target.uid
@@ -1890,26 +2032,7 @@ export const SuperAdminPanel: React.FC<SuperAdminPanelProps> = ({
       if (inspectedUser?.uid === target.uid) {
         setInspectedUser({ ...inspectedUser, verificationStatus: 'under_review', reviewReason: reason });
       }
-      let emailNote = '';
-      if (target.email) {
-        try {
-          const mailRes = await apiSendCompanyDecisionEmail({
-            decision: 'account_under_review',
-            recipientEmail: target.email,
-            companyName: target.companyName || 'Your Company',
-            contactName: target.displayName || '',
-            reason,
-            dashboardUrl: `${window.location.origin}/dashboard`,
-          });
-          emailNote = mailRes.emailSent
-            ? ` Email sent to ${target.email}.`
-            : mailRes.smtpConfigured
-              ? ` Email failed: ${mailRes.error || 'unknown error'}.`
-              : ' Email not sent (mail not configured).';
-        } catch (mailErr) {
-          emailNote = ` Email failed: ${mailErr instanceof Error ? mailErr.message : 'delivery error'}.`;
-        }
-      }
+      const emailNote = await dispatchAndRecordDecisionEmail(target, 'account_under_review', reason);
       setUnderReviewTargetUser(null);
       setNotice({
         type: 'info',
@@ -1926,52 +2049,31 @@ export const SuperAdminPanel: React.FC<SuperAdminPanelProps> = ({
     setBusyUserUid(target.uid);
     const previousBucket = getAccountBucket(target);
     try {
-      await updateDoc(doc(db, 'users', target.uid), {
-        verificationStatus: 'website_verified',
+      const batch = writeBatch(db);
+      batch.update(doc(db, 'users', target.uid), {
+        verificationStatus: 'approved',
         reviewReason: '',
         updatedAt: serverTimestamp(),
       });
-      await recordAccountActionLog(
-        target.uid,
-        'review_cleared',
-        previousBucket,
-        'active',
-        'Review completed.'
-      );
+      addAccountHistoryToBatch(batch, target.uid, 'review_cleared', previousBucket, 'active', 'Review completed.');
+      await batch.commit();
       await apiClearUserAuthCache(target.uid).catch(() => undefined);
+
       setUsersList((prev) =>
         prev.map((u) =>
           u.uid === target.uid
-            ? { ...u, verificationStatus: 'website_verified', reviewReason: '' }
+            ? { ...u, verificationStatus: 'approved', reviewReason: '' }
             : u
         )
       );
       if (inspectedUser?.uid === target.uid) {
         setInspectedUser({
           ...inspectedUser,
-          verificationStatus: 'website_verified',
+          verificationStatus: 'approved',
           reviewReason: '',
         });
       }
-      let emailNote = '';
-      if (target.email) {
-        try {
-          const mailRes = await apiSendCompanyDecisionEmail({
-            decision: 'account_review_cleared',
-            recipientEmail: target.email,
-            companyName: target.companyName || 'Your Company',
-            contactName: target.displayName || '',
-            dashboardUrl: `${window.location.origin}/dashboard`,
-          });
-          emailNote = mailRes.emailSent
-            ? ` Email sent to ${target.email}.`
-            : mailRes.smtpConfigured
-              ? ` Email failed: ${mailRes.error || 'unknown error'}.`
-              : ' Email not sent (mail not configured).';
-        } catch (mailErr) {
-          emailNote = ` Email failed: ${mailErr instanceof Error ? mailErr.message : 'delivery error'}.`;
-        }
-      }
+      const emailNote = await dispatchAndRecordDecisionEmail(target, 'account_review_cleared');
       setNotice({
         type: 'info',
         text: `Review completed for ${target.companyName}.${emailNote}`,
@@ -2013,21 +2115,46 @@ export const SuperAdminPanel: React.FC<SuperAdminPanelProps> = ({
     setBusyUserUid(target.uid);
     const previousBucket = getAccountBucket(target);
     try {
-      await recordAccountActionLog(
+      const batch = writeBatch(db);
+      addAccountHistoryToBatch(
+        batch,
         target.uid,
         'removed',
         previousBucket,
         'removed',
-        `Workspace account removed by administrator (${target.email}).`
+        removeCascadeArchive
+          ? `Workspace removed and company profile archived (${target.email}).`
+          : `Workspace account removed (${target.email}).`
       );
-      await deleteDoc(doc(db, 'users', target.uid));
+      batch.delete(doc(db, 'users', target.uid));
+      let pausedJobs = 0;
+      if (removeCascadeArchive) {
+        const [compSnap, pubSnap] = await Promise.all([
+          getDoc(doc(db, 'companies', target.uid)).catch(() => null),
+          getDoc(doc(db, 'public_companies', target.uid)).catch(() => null),
+        ]);
+        if (compSnap?.exists()) batch.delete(doc(db, 'companies', target.uid));
+        if (pubSnap?.exists()) batch.delete(doc(db, 'public_companies', target.uid));
+        const liveJobs = allJobs.filter((j) => j.companyId === target.uid && j.status === 'published');
+        for (const j of liveJobs.slice(0, 200)) {
+          batch.update(doc(db, 'jobs', j.id), {
+            status: 'draft',
+            updatedAt: serverTimestamp(),
+          });
+          pausedJobs += 1;
+        }
+      } else {
+        await addBadgeHideCascadeToBatch(batch, target.uid, 'Workspace account removed.');
+      }
+      await batch.commit();
       await apiClearUserAuthCache(target.uid).catch(() => undefined);
       setUsersList((prev) => prev.filter((u) => u.uid !== target.uid));
       setRemoveTargetUser(null);
+      setRemoveCascadeArchive(true);
       if (inspectedUser?.uid === target.uid) setInspectedUser(null);
       setNotice({
         type: 'info',
-        text: `Removed workspace access for ${target.companyName} (${target.email}).`,
+        text: `Removed ${target.companyName} (${target.email})${pausedJobs > 0 ? `, paused ${pausedJobs} live job(s)` : ''}.`,
       });
     } catch (err) {
       setNotice({
@@ -2646,8 +2773,8 @@ export const SuperAdminPanel: React.FC<SuperAdminPanelProps> = ({
                       u.uid === user.uid ||
                       (Boolean(currentEmail) && (u.email || '').toLowerCase() === currentEmail.toLowerCase());
                     const userStaffBadge = getUserStaffBadge(u);
-                    const isAdminAccount = userStaffBadge === 'admin' || isBootstrapAdminEmail(u.email);
-                    const canModifyTarget = !isSelf && (isAdminUser || !isAdminAccount);
+                    const isStaffAccount = Boolean(userStaffBadge) || isBootstrapAdminEmail(u.email);
+                    const canModifyTarget = !isSelf && (isAdminUser || !isStaffAccount);
                     const bucket = getAccountBucket(u);
                     const isPending = bucket === 'pending_review';
                     const isRejected = bucket === 'rejected';
@@ -2752,6 +2879,21 @@ export const SuperAdminPanel: React.FC<SuperAdminPanelProps> = ({
                             <span className="font-mono tabular-nums">{userJobsCount} job(s)</span>
                             {u.country && <span>· {u.country}</span>}
                             {u.industry && <span>· {u.industry}</span>}
+                            {typeof u.domainMatch === 'boolean' && (
+                              <span className={u.domainMatch ? 'text-emerald-700 font-medium' : 'text-amber-700'}>
+                                · {u.domainMatch ? 'Domain match' : 'No domain match'}
+                              </span>
+                            )}
+                            {typeof u.websiteReachable === 'boolean' && u.companyWebsite && (
+                              <span className={u.websiteReachable ? 'text-emerald-700' : 'text-amber-700'}>
+                                · {u.websiteReachable ? 'Site live' : 'Site unreachable'}
+                              </span>
+                            )}
+                            {duplicateCompanySignals.has(u.uid) && (
+                              <span className="text-red-700 font-medium">
+                                · Possible {duplicateCompanySignals.get(u.uid)}
+                              </span>
+                            )}
                             {safeWebsite && (
                               <a
                                 href={safeWebsite}
@@ -2781,7 +2923,9 @@ export const SuperAdminPanel: React.FC<SuperAdminPanelProps> = ({
                           {isSelf ? (
                             <span className="text-[11px] font-mono text-zinc-400 pl-1">Your Account</span>
                           ) : !canModifyTarget ? (
-                            <span className="text-[11px] font-mono text-zinc-400 pl-1">Protected Admin</span>
+                            <span className="text-[11px] font-mono text-zinc-400 pl-1">
+                              {userStaffBadge === 'moderator' ? 'Protected Moderator' : 'Protected Admin'}
+                            </span>
                           ) : (
                             <>
                               {isPending && (
@@ -5075,7 +5219,7 @@ export const SuperAdminPanel: React.FC<SuperAdminPanelProps> = ({
             </div>
 
             <div className="flex-1 overflow-y-auto p-6 space-y-5 text-xs">
-              {(isAdminUser || (!userIsAdmin(inspectedUser) && inspectedUser.uid !== user.uid)) &&
+              {(isAdminUser || (!getUserStaffBadge(inspectedUser) && !isBootstrapAdminEmail(inspectedUser.email))) &&
                 inspectedUser.uid !== user.uid && (
                   <div className="rounded-xl bg-zinc-50 p-3.5 flex flex-wrap items-center gap-2">
                     {inspectedUser.verificationStatus === 'pending_review' ? (
@@ -5226,13 +5370,67 @@ export const SuperAdminPanel: React.FC<SuperAdminPanelProps> = ({
                         ? 'Under Review'
                         : inspectedUser.verificationStatus === 'rejected'
                           ? 'Rejected'
-                          : inspectedUser.verificationStatus === 'website_verified'
-                            ? 'Approved'
-                            : inspectedUser.verificationStatus === 'domain_verified'
-                              ? 'Domain Verified'
-                              : 'Approved'}
+                          : inspectedUser.verificationStatus === 'domain_verified'
+                            ? 'Domain Verified'
+                            : 'Approved'}
                   </p>
                 </div>
+                {(typeof inspectedUser.domainMatch === 'boolean' ||
+                  typeof inspectedUser.websiteReachable === 'boolean' ||
+                  duplicateCompanySignals.has(inspectedUser.uid)) && (
+                  <div className="col-span-2 pt-2 border-t border-zinc-950/[0.06] flex flex-wrap gap-x-4 gap-y-1 text-[11px]">
+                    {typeof inspectedUser.domainMatch === 'boolean' && (
+                      <span className={inspectedUser.domainMatch ? 'text-emerald-700 font-medium' : 'text-amber-700'}>
+                        Email domain: {inspectedUser.domainMatch ? 'Matches website' : 'Does not match'}
+                      </span>
+                    )}
+                    {typeof inspectedUser.websiteReachable === 'boolean' && inspectedUser.companyWebsite && (
+                      <span className={inspectedUser.websiteReachable ? 'text-emerald-700 font-medium' : 'text-amber-700'}>
+                        Website: {inspectedUser.websiteReachable ? 'Reachable' : 'Unreachable'}
+                      </span>
+                    )}
+                    {duplicateCompanySignals.has(inspectedUser.uid) && (
+                      <span className="text-red-700 font-medium">
+                        Flag: Possible {duplicateCompanySignals.get(inspectedUser.uid)}
+                      </span>
+                    )}
+                  </div>
+                )}
+                {inspectedUser.email && (
+                  <div className="col-span-2 pt-2 border-t border-zinc-950/[0.06] flex items-center justify-between gap-2 text-[11px]">
+                    <span className="text-zinc-500">
+                      Last email:{' '}
+                      <span
+                        className={
+                          inspectedUser.lastEmailStatus === 'sent'
+                            ? 'text-emerald-700 font-medium'
+                            : inspectedUser.lastEmailStatus === 'failed'
+                              ? 'text-red-700 font-medium'
+                              : 'text-zinc-700 font-medium'
+                        }
+                      >
+                        {inspectedUser.lastEmailStatus === 'sent'
+                          ? 'Sent'
+                          : inspectedUser.lastEmailStatus === 'failed'
+                            ? `Failed${inspectedUser.lastEmailError ? ` (${inspectedUser.lastEmailError})` : ''}`
+                            : inspectedUser.lastEmailStatus === 'not_configured'
+                              ? 'Not configured'
+                              : 'None recorded'}
+                      </span>
+                    </span>
+                    {(Boolean(inspectedUser.lastEmailDecision) ||
+                      getAccountBucket(inspectedUser) !== 'pending_review') && (
+                      <button
+                        type="button"
+                        disabled={busyUserUid === inspectedUser.uid}
+                        onClick={() => void handleResendLastEmail(inspectedUser)}
+                        className="px-2.5 py-1 rounded-md border border-zinc-950/[0.12] bg-white text-zinc-800 font-medium hover:bg-zinc-100 disabled:opacity-50 whitespace-nowrap shrink-0"
+                      >
+                        Resend Email
+                      </button>
+                    )}
+                  </div>
+                )}
                 <div>
                   <p className="text-zinc-400">Jobs Posted</p>
                   <p className="font-mono font-semibold text-zinc-900 mt-0.5 tabular-nums">
@@ -5523,11 +5721,23 @@ export const SuperAdminPanel: React.FC<SuperAdminPanelProps> = ({
               {jobCountByCompanyId.get(removeTargetUser.uid) || 0} job(s) linked. Use{' '}
               <span className="font-semibold">Suspend</span> to restore access later.
             </div>
+            <label className="flex items-start gap-2 text-xs text-zinc-700 cursor-pointer">
+              <input
+                type="checkbox"
+                checked={removeCascadeArchive}
+                onChange={(e) => setRemoveCascadeArchive(e.target.checked)}
+                className="mt-0.5 rounded border-zinc-300 accent-zinc-950"
+              />
+              <span>Also delete company profile &amp; pause any live published jobs</span>
+            </label>
             <div className="flex items-center justify-end gap-2 pt-1">
               <button
                 type="button"
                 disabled={busyUserUid === removeTargetUser.uid}
-                onClick={() => setRemoveTargetUser(null)}
+                onClick={() => {
+                  setRemoveTargetUser(null);
+                  setRemoveCascadeArchive(true);
+                }}
                 className="px-3.5 py-2 rounded-lg border border-zinc-950/10 text-xs font-medium text-zinc-700 hover:bg-zinc-50 disabled:opacity-50"
               >
                 Cancel

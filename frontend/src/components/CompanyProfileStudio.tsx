@@ -13,6 +13,7 @@ import {
   setDoc,
   Timestamp,
   updateDoc,
+  writeBatch,
 } from 'firebase/firestore';
 import {
   AlertCircle,
@@ -34,7 +35,7 @@ import {
   Users,
 } from 'lucide-react';
 import { db, generateSafeId, hashEmailKey } from '../lib/firebase';
-import { apiValidateCompanyProfile } from '../lib/api';
+import { apiNotifyAdminEvent, apiValidateCompanyProfile } from '../lib/api';
 import {
   COMPANY_COUNTRIES,
   COMPANY_INDUSTRIES,
@@ -293,8 +294,30 @@ export const CompanyProfileStudio: React.FC<CompanyProfileStudioProps> = ({
         ? ((existingSnap.data().companyVerificationStatus as CompanyVerificationStatus) || 'incomplete')
         : 'incomplete';
 
+      const coreIdentityKeys = [
+        'companyName',
+        'website',
+        'registrationNumber',
+        'officialEmail',
+        'country',
+        'companyType',
+      ] as const;
+      const existingData = existingSnap.exists() ? (existingSnap.data() as Record<string, unknown>) : {};
+      const coreIdentityChanged =
+        existingSnap.exists() &&
+        coreIdentityKeys.some(
+          (k) => String(existingData[k] || '').trim() !== String(norm[k] || '').trim()
+        );
+
+      if (prevStatus === 'verified' && coreIdentityChanged && !isOwner) {
+        throw new Error(
+          'Only the workspace Owner can edit core verified identity details (name, website, registration ID, email, country, or type).'
+        );
+      }
+
       let nextStatus: CompanyVerificationStatus = prevStatus;
       let includeRequestTs = false;
+      let identityDemoted = false;
 
       if (requestVerificationAfter) {
         if (!comp.requiredComplete || comp.overallPercentage < 95) {
@@ -302,8 +325,11 @@ export const CompanyProfileStudio: React.FC<CompanyProfileStudioProps> = ({
         }
         nextStatus = 'pending_review';
         includeRequestTs = true;
+      } else if (prevStatus === 'verified' && coreIdentityChanged) {
+        nextStatus = 'changes_requested';
+        identityDemoted = true;
       } else if (prevStatus === 'verified' || prevStatus === 'suspended' || prevStatus === 'pending_review') {
-        // Owner never alters admin-locked status during ordinary profile edits
+        // Owner never alters admin-locked status during non-core profile edits
         nextStatus = prevStatus;
       } else {
         nextStatus = comp.eligibleForVerification ? 'eligible' : 'incomplete';
@@ -348,29 +374,64 @@ export const CompanyProfileStudio: React.FC<CompanyProfileStudioProps> = ({
         companyPayload.verificationRequestedAt = serverTimestamp();
       }
 
-      if (!existingSnap.exists()) {
-        await setDoc(companyRef, {
-          ...companyPayload,
+      const pubFields = buildPublicCompanyProjectionFields(userUid, norm, comp.overallPercentage);
+      if (identityDemoted) {
+        const batch = writeBatch(db);
+        batch.update(companyRef, companyPayload);
+        if (existingPubSnap.exists()) {
+          batch.update(pubRef, {
+            ...pubFields,
+            verificationBadgeStatus: 'none',
+            trustedBadgeSource: '',
+            verifiedAt: null,
+            updatedAt: serverTimestamp(),
+          });
+        } else {
+          batch.set(pubRef, {
+            ...pubFields,
+            verificationBadgeStatus: 'none',
+            trustedBadgeSource: '',
+            verifiedAt: null,
+            updatedAt: serverTimestamp(),
+          });
+        }
+        const logRef = doc(collection(db, 'companies', userUid, 'verification_history'));
+        batch.set(logRef, {
+          companyId: userUid,
+          action: 'changes_requested',
+          previousStatus: 'verified',
+          nextStatus: 'changes_requested',
+          actorUid: userUid,
+          actorEmail: userEmail.toLowerCase(),
+          actorRole: 'owner',
+          reason: 'Core company identity details updated — re-verification required.',
           createdAt: serverTimestamp(),
         });
+        await batch.commit();
       } else {
-        await updateDoc(companyRef, companyPayload);
-      }
+        if (!existingSnap.exists()) {
+          await setDoc(companyRef, {
+            ...companyPayload,
+            createdAt: serverTimestamp(),
+          });
+        } else {
+          await updateDoc(companyRef, companyPayload);
+        }
 
-      // Sync ONLY safe public fields; never touch verificationBadgeStatus or verifiedAt
-      const pubFields = buildPublicCompanyProjectionFields(userUid, norm, comp.overallPercentage);
-      if (!existingPubSnap.exists()) {
-        await setDoc(pubRef, {
-          ...pubFields,
-          verificationBadgeStatus: 'none',
-          verifiedAt: null,
-          updatedAt: serverTimestamp(),
-        });
-      } else {
-        await updateDoc(pubRef, {
-          ...pubFields,
-          updatedAt: serverTimestamp(),
-        });
+        // Sync ONLY safe public fields; never touch verificationBadgeStatus or verifiedAt
+        if (!existingPubSnap.exists()) {
+          await setDoc(pubRef, {
+            ...pubFields,
+            verificationBadgeStatus: 'none',
+            verifiedAt: null,
+            updatedAt: serverTimestamp(),
+          });
+        } else {
+          await updateDoc(pubRef, {
+            ...pubFields,
+            updatedAt: serverTimestamp(),
+          });
+        }
       }
 
       // Sync safe summary fields to users/{uid} so dashboard header, overview & job studio share one source of truth
@@ -421,6 +482,13 @@ export const CompanyProfileStudio: React.FC<CompanyProfileStudioProps> = ({
           reason: `Company profile reached ${comp.overallPercentage}% completion (95%+ eligible) and was submitted for Super Admin verification.`,
           createdAt: serverTimestamp(),
         });
+        void apiNotifyAdminEvent({
+          event: 'verification_requested',
+          companyName: norm.companyName,
+          contactEmail: norm.officialEmail || userEmail,
+          companyWebsite: norm.website || '',
+          adminUrl: `${window.location.origin}/admin`,
+        });
       }
 
       setForm(norm);
@@ -428,8 +496,10 @@ export const CompanyProfileStudio: React.FC<CompanyProfileStudioProps> = ({
       setBanner({
         type: 'ok',
         text: requestVerificationAfter
-          ? 'Verification request submitted. A HireMe Super Admin will review your company profile shortly.'
-          : `Company profile saved (${comp.overallPercentage}% complete).`,
+          ? 'Verification request submitted. A Super Admin will review your company profile shortly.'
+          : identityDemoted
+            ? 'Saved. Core identity details changed — your Trusted badge is paused until re-verified.'
+            : `Company profile saved (${comp.overallPercentage}% complete).`,
       });
       onSaved?.();
     } catch (err) {

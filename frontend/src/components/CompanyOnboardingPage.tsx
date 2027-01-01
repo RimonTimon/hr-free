@@ -3,7 +3,7 @@ import type { User } from 'firebase/auth';
 import { doc, getDoc, serverTimestamp, setDoc, updateDoc } from 'firebase/firestore';
 import { Building2, CheckCircle2, Globe, Loader2, LogOut, ShieldCheck } from 'lucide-react';
 import { db, getEffectiveUserEmail } from '../lib/firebase';
-import { apiVerifyCompanyOnboarding } from '../lib/api';
+import { apiNotifyAdminEvent, apiVerifyCompanyOnboarding } from '../lib/api';
 import { buildPublicCompanyProjectionFields, computeCompanyCompletion } from '../lib/companyProfile';
 import type { UserProfile } from '../types';
 
@@ -11,6 +11,7 @@ interface CompanyOnboardingPageProps {
   user: User;
   existingProfile?: UserProfile | null;
   onComplete: (profile: UserProfile) => void;
+  onCancel?: () => void;
   onSignOut: () => Promise<void>;
   onNavigate: (path: string) => void;
 }
@@ -73,6 +74,7 @@ export const CompanyOnboardingPage: React.FC<CompanyOnboardingPageProps> = ({
   user,
   existingProfile,
   onComplete,
+  onCancel,
   onSignOut,
   onNavigate,
 }) => {
@@ -190,6 +192,7 @@ export const CompanyOnboardingPage: React.FC<CompanyOnboardingPageProps> = ({
       const userRef = doc(db, 'users', user.uid);
       const displayName = (user.displayName || 'Recruiter').slice(0, 120);
 
+      const isResubmittingRejected = existingProfile?.verificationStatus === 'rejected';
       if (existingProfile) {
         await updateDoc(userRef, {
           displayName,
@@ -200,7 +203,16 @@ export const CompanyOnboardingPage: React.FC<CompanyOnboardingPageProps> = ({
           industry: result.normalized.industry,
           recruiterRole: result.normalized.recruiterRole,
           linkedInUrl: result.normalized.linkedInUrl,
+          domainMatch: Boolean(result.domainMatch),
+          websiteReachable: Boolean(result.websiteReachable),
           onboardingCompleted: true,
+          ...(isResubmittingRejected
+            ? {
+                verificationStatus: 'pending_review' as const,
+                status: 'active' as const,
+                rejectionReason: '',
+              }
+            : {}),
           updatedAt: serverTimestamp(),
         });
       } else {
@@ -215,12 +227,26 @@ export const CompanyOnboardingPage: React.FC<CompanyOnboardingPageProps> = ({
           industry: result.normalized.industry,
           recruiterRole: result.normalized.recruiterRole,
           linkedInUrl: result.normalized.linkedInUrl,
+          domainMatch: Boolean(result.domainMatch),
+          websiteReachable: Boolean(result.websiteReachable),
           verificationStatus: result.verificationStatus,
           onboardingCompleted: true,
           role: 'company' as const,
           status: 'active' as const,
           createdAt: serverTimestamp(),
           updatedAt: serverTimestamp(),
+        });
+      }
+
+      if (!existingProfile || isResubmittingRejected) {
+        void apiNotifyAdminEvent({
+          event: 'company_signup_pending',
+          companyName: result.normalized.companyName,
+          contactEmail: resolvedAccountEmail,
+          companyWebsite: result.normalized.companyWebsite,
+          domainMatch: Boolean(result.domainMatch),
+          websiteReachable: Boolean(result.websiteReachable),
+          adminUrl: `${window.location.origin}/admin`,
         });
       }
 
@@ -285,7 +311,9 @@ export const CompanyOnboardingPage: React.FC<CompanyOnboardingPageProps> = ({
           industry: result.normalized.industry,
           recruiterRole: result.normalized.recruiterRole,
           linkedInUrl: result.normalized.linkedInUrl,
-          verificationStatus: result.verificationStatus,
+          domainMatch: Boolean(result.domainMatch),
+          websiteReachable: Boolean(result.websiteReachable),
+          verificationStatus: isResubmittingRejected ? 'pending_review' : result.verificationStatus,
           onboardingCompleted: true,
           role: 'company',
           status: 'active',
@@ -533,20 +561,32 @@ export const CompanyOnboardingPage: React.FC<CompanyOnboardingPageProps> = ({
                 <span>Administrators verify your profile before activating job publishing.</span>
               </div>
 
-              <button
-                type="submit"
-                disabled={submitting}
-                className="saas-btn-primary px-5 py-2.5 text-xs whitespace-nowrap shrink-0"
-              >
-                {submitting && <Loader2 className="w-3.5 h-3.5 animate-spin" />}
-                <span>
-                  {submitting
-                    ? 'Submitting...'
-                    : existingProfile
-                      ? 'Save & Submit for Approval'
-                      : 'Submit for Approval'}
-                </span>
-              </button>
+              <div className="flex items-center gap-2 shrink-0">
+                {onCancel && (
+                  <button
+                    type="button"
+                    disabled={submitting}
+                    onClick={onCancel}
+                    className="px-4 py-2.5 rounded-lg border border-zinc-950/[0.12] bg-white text-xs font-medium text-zinc-700 hover:bg-zinc-50 disabled:opacity-50 whitespace-nowrap"
+                  >
+                    Cancel
+                  </button>
+                )}
+                <button
+                  type="submit"
+                  disabled={submitting}
+                  className="saas-btn-primary px-5 py-2.5 text-xs whitespace-nowrap shrink-0"
+                >
+                  {submitting && <Loader2 className="w-3.5 h-3.5 animate-spin" />}
+                  <span>
+                    {submitting
+                      ? 'Submitting...'
+                      : existingProfile
+                        ? 'Save & Submit for Approval'
+                        : 'Submit for Approval'}
+                  </span>
+                </button>
+              </div>
             </div>
           </form>
         </div>

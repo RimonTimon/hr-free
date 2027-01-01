@@ -54,6 +54,9 @@ const CandidateStatusPage = lazy(() =>
 const PublicCompanyProfilePage = lazy(() =>
   import('./components/PublicCompanyProfilePage').then((m) => ({ default: m.PublicCompanyProfilePage }))
 );
+const CompanyAccountStatusCard = lazy(() =>
+  import('./components/CompanyAccountStatusCard').then((m) => ({ default: m.CompanyAccountStatusCard }))
+);
 
 function RouteLoader() {
   return (
@@ -532,27 +535,6 @@ function AppShell() {
         </div>
       );
     }
-    if (profile?.status === 'suspended' && !staffRole) {
-      return (
-        <div className="min-h-screen bg-[#FAFAFA] flex items-center justify-center p-6">
-          <div className="max-w-md w-full saas-surface rounded-2xl p-8 text-center">
-            <h1 className="font-display text-xl font-bold tracking-tight text-zinc-950">
-              Account Suspended
-            </h1>
-            <p className="mt-2 text-sm text-zinc-600 leading-relaxed">
-              Your company workspace has been paused by the platform administrator.
-            </p>
-            <button
-              type="button"
-              onClick={() => void handleSignOut()}
-              className="mt-6 saas-btn-primary px-5 py-2.5 text-sm"
-            >
-              Sign Out
-            </button>
-          </div>
-        </div>
-      );
-    }
     if (!profile || profile.onboardingCompleted === false || editingOnboarding) {
       return (
         <Suspense fallback={<RouteLoader />}>
@@ -563,10 +545,56 @@ function AppShell() {
               setProfile(verifiedProfile);
               setEditingOnboarding(false);
             }}
+            onCancel={editingOnboarding ? () => setEditingOnboarding(false) : undefined}
             onSignOut={handleSignOut}
             onNavigate={navigate}
           />
         </Suspense>
+      );
+    }
+    if (profile.status === 'suspended' && !staffRole) {
+      const isRejected = profile.verificationStatus === 'rejected';
+      return (
+        <div className="min-h-screen bg-[#FAFAFA] text-zinc-900 flex flex-col">
+          <header className="h-14 border-b border-zinc-950/[0.08] bg-white/90 backdrop-blur-md px-4 sm:px-6 lg:px-8 flex items-center justify-between gap-6">
+            <button
+              type="button"
+              onClick={() => navigate('/')}
+              className="font-display text-sm font-bold tracking-tight text-zinc-950 flex items-center gap-2 whitespace-nowrap shrink-0"
+            >
+              <span className="inline-flex h-6 w-6 items-center justify-center rounded-md bg-zinc-950 text-[11px] font-bold text-white">
+                H
+              </span>
+              <span>HireMe</span>
+            </button>
+            <div className="flex items-center gap-4 text-xs shrink-0">
+              <span className="hidden sm:inline text-zinc-500 truncate max-w-[220px]">
+                {getEffectiveUserEmail(user) || profile.email}
+              </span>
+              <button
+                type="button"
+                onClick={() => void handleSignOut()}
+                className="inline-flex items-center gap-1.5 font-medium text-zinc-600 hover:text-zinc-950 transition-colors whitespace-nowrap shrink-0"
+              >
+                <LogOut className="w-3.5 h-3.5" />
+                <span>Sign Out</span>
+              </button>
+            </div>
+          </header>
+          <main className="flex-1 flex items-center justify-center p-4 sm:p-8">
+            <div className="w-full max-w-2xl space-y-4">
+              <Suspense fallback={<RouteLoader />}>
+                <CompanyAccountStatusCard
+                  userId={user.uid}
+                  userEmail={getEffectiveUserEmail(user) || profile.email || ''}
+                  profile={profile}
+                  isSuperAdmin={false}
+                  onEditResubmit={isRejected ? () => setEditingOnboarding(true) : undefined}
+                />
+              </Suspense>
+            </div>
+          </main>
+        </div>
       );
     }
     // Company account creation gate: hold non-staff new signups at a clean preview card until Admin/Moderator approves

@@ -40,6 +40,7 @@ interface CompanyAccountStatusCardProps {
   userEmail: string;
   profile: UserProfile | null;
   isSuperAdmin: boolean;
+  onEditResubmit?: () => void;
 }
 
 interface ParsedReason {
@@ -270,6 +271,7 @@ export const CompanyAccountStatusCard: React.FC<CompanyAccountStatusCardProps> =
   userEmail,
   profile,
   isSuperAdmin,
+  onEditResubmit,
 }) => {
   const [history, setHistory] = useState<AccountActionLog[]>([]);
   const [ack, setAck] = useState<AccountNotificationAck | null>(null);
@@ -428,7 +430,16 @@ export const CompanyAccountStatusCard: React.FC<CompanyAccountStatusCardProps> =
             </div>
           </div>
 
-          <div className="flex items-center gap-2 shrink-0 sm:pl-2">
+          <div className="flex flex-wrap items-center gap-2 shrink-0 sm:pl-2">
+            {onEditResubmit && (
+              <button
+                type="button"
+                onClick={onEditResubmit}
+                className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-red-700 text-xs font-medium text-white hover:bg-red-800 transition-colors whitespace-nowrap"
+              >
+                <span>Edit &amp; Resubmit</span>
+              </button>
+            )}
             <a
               href={buildSupportMailto('rejected', companyName, accountEmail, dateLabel)}
               className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg border border-red-300 bg-white text-xs font-medium text-red-800 hover:bg-red-100/70 transition-colors whitespace-nowrap"

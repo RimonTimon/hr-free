@@ -4923,11 +4923,14 @@ export const CompanyDashboard: React.FC<CompanyDashboardProps> = ({
                           <span className="text-[11px] font-medium text-zinc-600">
                             {profile?.verificationStatus === 'domain_verified'
                               ? 'Domain Verified'
-                              : profile?.verificationStatus === 'website_verified'
-                                ? 'Website Verified'
-                                : profile?.verificationStatus === 'pending_review'
-                                  ? 'Pending Review'
-                                  : 'Profile Setup Needed'}
+                              : profile?.verificationStatus === 'approved' ||
+                                  profile?.verificationStatus === 'website_verified'
+                                ? 'Approved'
+                                : profile?.verificationStatus === 'under_review'
+                                  ? 'Under Review'
+                                  : profile?.verificationStatus === 'pending_review'
+                                    ? 'Pending Review'
+                                    : 'Profile Setup Needed'}
                           </span>
                         )}
                       </div>

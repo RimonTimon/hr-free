@@ -1179,4 +1179,23 @@ export async function apiSendCompanyDecisionEmail(payload: {
   }>(res);
 }
 
-
+export async function apiNotifyAdminEvent(payload: {
+  event: 'company_signup_pending' | 'verification_requested';
+  companyName: string;
+  contactEmail?: string;
+  companyWebsite?: string;
+  domainMatch?: boolean;
+  websiteReachable?: boolean;
+  adminUrl?: string;
+}) {
+  try {
+    const headers = await getAuthHeaders();
+    await fetch(apiUrl('/api/company/notify-admin'), {
+      method: 'POST',
+      headers,
+      body: JSON.stringify(payload),
+    });
+  } catch {
+    // Non-blocking alert — never interrupt onboarding or verification submission
+  }
+}

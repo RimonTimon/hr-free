@@ -22,6 +22,7 @@ import {
   requireFirebaseAuth,
   requireStaffAdmin,
   requireSuperAdmin,
+  SUPER_ADMIN_EMAIL,
 } from './authVerify.ts';
 import {
   getEmailTemplateCatalog,
@@ -871,11 +872,12 @@ app.post('/api/onboarding/verify-company', requireFirebaseAuth, async (req, res)
     if (linkedInUrl) {
       try {
         const li = new URL(/^https?:\/\//i.test(linkedInUrl) ? linkedInUrl : `https://${linkedInUrl}`);
-        if (!li.hostname.toLowerCase().endsWith('linkedin.com')) {
+        const liHost = li.hostname.toLowerCase();
+        if (liHost !== 'linkedin.com' && !liHost.endsWith('.linkedin.com')) {
           res.status(400).json({ error: 'LinkedIn URL must point to linkedin.com.' });
           return;
         }
-        linkedInUrl = `https://${li.hostname}${li.pathname}`.slice(0, 240);
+        linkedInUrl = `https://${liHost}${li.pathname}`.slice(0, 240);
       } catch {
         res.status(400).json({ error: 'Please enter a valid LinkedIn company page URL or leave it blank.' });
         return;
@@ -910,6 +912,124 @@ app.post('/api/onboarding/verify-company', requireFirebaseAuth, async (req, res)
     });
   } catch (err) {
     res.status(500).json({ error: sanitizeServerError(err, 'Unable to verify company details') });
+  }
+});
+
+// Phase 3: Lightweight admin email alert when a company enters pending approval or requests Trusted verification
+app.post('/api/company/notify-admin', requireFirebaseAuth, async (req, res) => {
+  try {
+    const uid = req.firebaseUser!.uid;
+    const clientIp = getClientIp(req);
+    if (
+      !checkPublicRateLimit(`notify_adm:uid:${uid}`, 5, 15 * 60_000) ||
+      !checkPublicRateLimit(`notify_adm:ip:${clientIp}`, 12, 15 * 60_000)
+    ) {
+      res.json({ ok: true, emailed: false, rateLimited: true });
+      return;
+    }
+
+    const event = String(req.body?.event || '').trim();
+    if (event !== 'company_signup_pending' && event !== 'verification_requested') {
+      res.status(400).json({ error: 'Invalid admin alert event.' });
+      return;
+    }
+
+    const adminEmail = (SUPER_ADMIN_EMAIL || '').trim().toLowerCase();
+    if (!isStrictSingleEmail(adminEmail)) {
+      res.json({ ok: true, emailed: false });
+      return;
+    }
+
+    const cleanSingleLine = (val: unknown, max: number) =>
+      String(val || '')
+        .replace(/[\r\n\t]+/g, ' ')
+        .trim()
+        .slice(0, max);
+
+    const companyName = cleanSingleLine(req.body?.companyName, 120) || 'Unnamed Company';
+    const contactEmail = cleanSingleLine(req.firebaseUser?.email || req.body?.contactEmail, 140);
+    const website = cleanSingleLine(req.body?.companyWebsite, 200);
+    const domainMatch = typeof req.body?.domainMatch === 'boolean' ? req.body.domainMatch : undefined;
+    const websiteReachable = typeof req.body?.websiteReachable === 'boolean' ? req.body.websiteReachable : undefined;
+
+    let safeAdminUrl = '';
+    const appUrlEnv = String(process.env.APP_URL || '').trim();
+    const rawAdminUrl = cleanSingleLine(req.body?.adminUrl, 300);
+    if (appUrlEnv && /^https?:\/\//i.test(appUrlEnv)) {
+      safeAdminUrl = `${appUrlEnv.replace(/\/+$/, '')}/admin`;
+    } else if (/^https?:\/\//i.test(rawAdminUrl)) {
+      try {
+        const parsed = new URL(rawAdminUrl);
+        const reqHost = String(req.get('host') || '').toLowerCase();
+        const hostLower = parsed.hostname.toLowerCase();
+        if (
+          parsed.host.toLowerCase() === reqHost ||
+          hostLower === 'localhost' ||
+          hostLower === '127.0.0.1'
+        ) {
+          safeAdminUrl = `${parsed.origin}/admin`;
+        }
+      } catch {
+        safeAdminUrl = '';
+      }
+    }
+
+    const isSignup = event === 'company_signup_pending';
+    const subject = isSignup
+      ? `New Company Pending Approval — ${companyName}`
+      : `Verification Requested — ${companyName}`;
+
+    const lines = [
+      isSignup ? 'A new company account is waiting for review.' : 'A company requested Trusted badge verification.',
+      '',
+      `Company: ${companyName}`,
+      `Email: ${contactEmail || '—'}`,
+      ...(website ? [`Website: ${website}`] : []),
+      ...(domainMatch !== undefined ? [`Domain match: ${domainMatch ? 'Yes' : 'No'}`] : []),
+      ...(websiteReachable !== undefined ? [`Website reachable: ${websiteReachable ? 'Yes' : 'No'}`] : []),
+      ...(safeAdminUrl ? ['', `Review in Admin Panel: ${safeAdminUrl}`] : []),
+    ];
+    const textBody = lines.join('\n');
+
+    const esc = (v: string) =>
+      v.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;');
+    const htmlRows = [
+      ['Company', esc(companyName)],
+      ['Email', esc(contactEmail || '—')],
+      ...(website ? [['Website', esc(website)]] : []),
+      ...(domainMatch !== undefined ? [['Domain match', domainMatch ? 'Yes' : 'No']] : []),
+      ...(websiteReachable !== undefined ? [['Website reachable', websiteReachable ? 'Yes' : 'No']] : []),
+    ]
+      .map(
+        ([k, v]) =>
+          `<tr><td style="padding:6px 12px 6px 0;color:#71717a;font-size:12px;">${k}</td><td style="padding:6px 0;color:#09090b;font-size:12px;font-weight:600;">${v}</td></tr>`
+      )
+      .join('');
+    const ctaHtml = safeAdminUrl
+      ? `<p style="margin:18px 0 0;"><a href="${esc(safeAdminUrl)}" style="display:inline-block;background:#09090b;color:#ffffff;text-decoration:none;font-size:13px;font-weight:600;padding:10px 18px;border-radius:8px;">Open Admin Panel</a></p>`
+      : '';
+    const htmlBody = `<div style="font-family:-apple-system,BlinkMacSystemFont,'Segoe UI',Roboto,sans-serif;max-width:520px;margin:0 auto;padding:24px;border:1px solid #e4e4e7;border-radius:12px;background:#ffffff;">
+      <p style="margin:0 0 6px;font-size:11px;font-weight:700;letter-spacing:0.06em;text-transform:uppercase;color:#71717a;">HireMe Admin Alert</p>
+      <h2 style="margin:0 0 12px;font-size:17px;color:#09090b;">${esc(subject)}</h2>
+      <table style="border-collapse:collapse;width:100%;border-top:1px solid #f4f4f5;border-bottom:1px solid #f4f4f5;padding:8px 0;">${htmlRows}</table>
+      ${ctaHtml}
+    </div>`;
+
+    const dispatchResult = await dispatchEmailBatch([
+      {
+        candidateId: `admin-alert-${event}`,
+        fullName: 'HireMe Admin',
+        email: adminEmail,
+        subject,
+        textBody,
+        htmlBody,
+        senderName: 'HireMe',
+      },
+    ]);
+    const item = dispatchResult.results[0];
+    res.json({ ok: true, emailed: item?.status === 'sent_smtp' });
+  } catch {
+    res.json({ ok: true, emailed: false });
   }
 });
 
