@@ -97,7 +97,8 @@ service cloud.firestore {
         && data.keys().hasOnly([
           'uid', 'displayName', 'email', 'companyName',
           'companyWebsite', 'country', 'companySize', 'industry',
-          'recruiterRole', 'linkedInUrl', 'verificationStatus', 'rejectionReason', 'onboardingCompleted',
+          'recruiterRole', 'linkedInUrl', 'verificationStatus', 'rejectionReason',
+          'suspensionReason', 'reactivationReason', 'onboardingCompleted',
           'hrReplyToEmail', 'emailSignature',
           'role', 'status', 'createdAt', 'updatedAt'
         ])
@@ -113,6 +114,8 @@ service cloud.firestore {
         && (!('linkedInUrl' in data) || isValidString(data.linkedInUrl, 0, 240))
         && (!('verificationStatus' in data) || data.verificationStatus in ['domain_verified', 'website_verified', 'pending_review', 'rejected'])
         && (!('rejectionReason' in data) || isValidString(data.rejectionReason, 0, 600))
+        && (!('suspensionReason' in data) || isValidString(data.suspensionReason, 0, 600))
+        && (!('reactivationReason' in data) || isValidString(data.reactivationReason, 0, 600))
         && (!('onboardingCompleted' in data) || data.onboardingCompleted is bool)
         && (!('hrReplyToEmail' in data) || isValidString(data.hrReplyToEmail, 0, 140))
         && (!('emailSignature' in data) || isValidString(data.emailSignature, 0, 300))
@@ -746,7 +749,7 @@ service cloud.firestore {
             && request.auth.uid != userId
             && !isTargetAdmin(userId)
             && incoming().diff(existing()).affectedKeys().hasOnly([
-              'verificationStatus', 'rejectionReason', 'status', 'updatedAt'
+              'verificationStatus', 'rejectionReason', 'suspensionReason', 'reactivationReason', 'status', 'updatedAt'
             ])) ||
           (request.auth.uid == userId
             && incoming().diff(existing()).affectedKeys().hasOnly([

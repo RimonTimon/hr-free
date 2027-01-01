@@ -515,8 +515,9 @@ export const CompanyDashboard: React.FC<CompanyDashboardProps> = ({
     isUserEmailEffectivelyVerified(user) &&
     (Boolean(staffRole) || isBootstrapAdminEmail(getEffectiveUserEmail(user)));
   const isRejected = !isSuperAdmin && profile?.verificationStatus === 'rejected';
+  const isSuspended = !isSuperAdmin && !isRejected && profile?.status === 'suspended';
   const isPendingReview =
-    !isSuperAdmin && (profile?.verificationStatus === 'pending_review' || isRejected);
+    !isSuperAdmin && (profile?.verificationStatus === 'pending_review' || isRejected || isSuspended);
 
   useEffect(() => {
     const resolvedCompanyName = companyDoc?.companyName || profile?.companyName;
@@ -4661,6 +4662,26 @@ export const CompanyDashboard: React.FC<CompanyDashboardProps> = ({
               </div>
               <span className="font-mono text-[11px] font-semibold text-red-800 whitespace-nowrap shrink-0">
                 Rejected
+              </span>
+            </div>
+          ) : isSuspended ? (
+            <div className="rounded-xl border border-amber-300 bg-amber-50 px-4 py-3 text-xs text-amber-950 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+              <div className="space-y-0.5">
+                <p className="font-semibold text-amber-950">
+                  Your workspace is currently suspended by an administrator.
+                </p>
+                {profile?.suspensionReason ? (
+                  <p className="text-amber-900 leading-relaxed whitespace-pre-line">
+                    Reason: {profile.suspensionReason}
+                  </p>
+                ) : (
+                  <p className="text-amber-900">
+                    Publishing and AI screening are paused until your account is restored.
+                  </p>
+                )}
+              </div>
+              <span className="font-mono text-[11px] font-semibold text-amber-900 whitespace-nowrap shrink-0">
+                Suspended
               </span>
             </div>
           ) : isPendingReview ? (

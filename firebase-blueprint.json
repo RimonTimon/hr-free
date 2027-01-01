@@ -17,6 +17,8 @@
         "linkedInUrl": { "type": "string", "maxLength": 240 },
         "verificationStatus": { "type": "string", "enum": ["domain_verified", "website_verified", "pending_review", "rejected"] },
         "rejectionReason": { "type": "string", "maxLength": 600 },
+        "suspensionReason": { "type": "string", "maxLength": 600 },
+        "reactivationReason": { "type": "string", "maxLength": 600 },
         "onboardingCompleted": { "type": "boolean" },
         "hrReplyToEmail": { "type": "string", "format": "email", "maxLength": 140 },
         "emailSignature": { "type": "string", "maxLength": 300 },

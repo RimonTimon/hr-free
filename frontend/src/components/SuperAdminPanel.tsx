@@ -82,7 +82,11 @@ import {
   type UserProfile,
 } from '../types';
 import { getJobStageMeta, isJobEditable, isJobPipelineActive } from '../lib/workflow';
-import { COMPANY_REJECTION_REASONS } from '../lib/companyProfile';
+import {
+  ACCOUNT_REACTIVATION_REASONS,
+  ACCOUNT_SUSPENSION_REASONS,
+  COMPANY_REJECTION_REASONS,
+} from '../lib/companyProfile';
 import { AdminCompanyVerificationTab } from './AdminCompanyVerificationTab';
 import { RejectionReasonModal } from './RejectionReasonModal';
 
@@ -302,6 +306,11 @@ export const SuperAdminPanel: React.FC<SuperAdminPanelProps> = ({
   const [editCompanyName, setEditCompanyName] = useState('');
   const [rejectTargetUser, setRejectTargetUser] = useState<UserProfile | null>(null);
   const [rejectError, setRejectError] = useState('');
+  const [statusModalTarget, setStatusModalTarget] = useState<{
+    user: UserProfile;
+    mode: 'suspend' | 'reactivate';
+  } | null>(null);
+  const [statusModalError, setStatusModalError] = useState('');
 
   const [jobSearch, setJobSearch] = useState('');
   const [jobStatusFilter, setJobStatusFilter] = useState<'all' | JobStatus>('all');
@@ -1511,33 +1520,64 @@ export const SuperAdminPanel: React.FC<SuperAdminPanelProps> = ({
     }
   };
 
-  const handleToggleUserStatus = async (target: UserProfile) => {
-    const nextStatus = target.status === 'active' ? 'suspended' : 'active';
+  const openStatusModal = (target: UserProfile, mode: 'suspend' | 'reactivate') => {
+    setStatusModalTarget({ user: target, mode });
+    setStatusModalError('');
+  };
+
+  const handleConfirmStatusChange = async (selectedReason: string) => {
+    if (!statusModalTarget) return;
+    const reason = selectedReason.trim().slice(0, 600);
+    if (reason.length < 4) {
+      setStatusModalError('Please choose at least one valid reason or write a custom reason.');
+      return;
+    }
+    const { user: target, mode } = statusModalTarget;
+    const nextStatus = mode === 'suspend' ? 'suspended' : 'active';
     setBusyUserUid(target.uid);
+    setStatusModalError('');
     try {
-      await updateDoc(doc(db, 'users', target.uid), {
-        status: nextStatus,
-        updatedAt: serverTimestamp(),
-      });
+      const updatePayload =
+        mode === 'suspend'
+          ? {
+              status: 'suspended' as const,
+              suspensionReason: reason,
+              reactivationReason: '',
+              updatedAt: serverTimestamp(),
+            }
+          : {
+              status: 'active' as const,
+              suspensionReason: '',
+              reactivationReason: reason,
+              updatedAt: serverTimestamp(),
+            };
+
+      await updateDoc(doc(db, 'users', target.uid), updatePayload);
       await apiClearUserAuthCache(target.uid).catch(() => undefined);
-      setUsersList((prev) =>
-        prev.map((u) => (u.uid === target.uid ? { ...u, status: nextStatus } : u))
-      );
+
+      const patchUser = (u: UserProfile): UserProfile =>
+        mode === 'suspend'
+          ? { ...u, status: nextStatus, suspensionReason: reason, reactivationReason: '' }
+          : { ...u, status: nextStatus, suspensionReason: '', reactivationReason: reason };
+
+      setUsersList((prev) => prev.map((u) => (u.uid === target.uid ? patchUser(u) : u)));
       if (inspectedUser?.uid === target.uid) {
-        setInspectedUser({ ...inspectedUser, status: nextStatus });
+        setInspectedUser(patchUser(inspectedUser));
       }
+
       let emailNote = '';
-      if (nextStatus === 'suspended' && target.email) {
+      if (target.email) {
         try {
           const mailRes = await apiSendCompanyDecisionEmail({
-            decision: 'account_suspended',
+            decision: mode === 'suspend' ? 'account_suspended' : 'account_reactivated',
             recipientEmail: target.email,
             companyName: target.companyName || 'Your Company',
             contactName: target.displayName || '',
+            reason,
             dashboardUrl: `${window.location.origin}/dashboard`,
           });
           emailNote = mailRes.emailSent
-            ? ` Notification sent to ${target.email}.`
+            ? ` ${mode === 'suspend' ? 'Suspension' : 'Reactivation'} email with reason sent to ${target.email}.`
             : mailRes.smtpConfigured
               ? ` Email delivery failed: ${mailRes.error || 'unknown error'}.`
               : ' Email not sent (configure mail transport in API Keys & Mail).';
@@ -1545,12 +1585,13 @@ export const SuperAdminPanel: React.FC<SuperAdminPanelProps> = ({
           emailNote = ` Email not sent: ${mailErr instanceof Error ? mailErr.message : 'delivery error'}.`;
         }
       }
+      setStatusModalTarget(null);
       setNotice({
         type: 'info',
-        text: `${target.companyName} (${target.email}) is now ${nextStatus}.${emailNote}`,
+        text: `${target.companyName} (${target.email}) is now ${mode === 'suspend' ? 'suspended' : 'active again'}.${emailNote}`,
       });
     } catch (err) {
-      setNotice({ type: 'error', text: err instanceof Error ? err.message : 'Unable to update user status.' });
+      setStatusModalError(err instanceof Error ? err.message : 'Unable to update account status.');
     } finally {
       setBusyUserUid(null);
     }
@@ -2439,7 +2480,12 @@ export const SuperAdminPanel: React.FC<SuperAdminPanelProps> = ({
                           </p>
                           {vStatus === 'rejected' && u.rejectionReason && (
                             <p className="text-[11px] text-red-700 line-clamp-1">
-                              Reason: {u.rejectionReason}
+                              Rejection reason: {u.rejectionReason}
+                            </p>
+                          )}
+                          {isSuspended && vStatus !== 'rejected' && u.suspensionReason && (
+                            <p className="text-[11px] text-amber-800 line-clamp-1">
+                              Suspension reason: {u.suspensionReason}
                             </p>
                           )}
                           <div className="flex flex-wrap items-center gap-x-2.5 text-[11px] text-zinc-400">
@@ -2511,14 +2557,14 @@ export const SuperAdminPanel: React.FC<SuperAdminPanelProps> = ({
                               <button
                                 type="button"
                                 disabled={rowBusy}
-                                onClick={() => void handleToggleUserStatus(u)}
+                                onClick={() => openStatusModal(u, isSuspended ? 'reactivate' : 'suspend')}
                                 className={`px-3 py-1.5 rounded-lg font-medium border transition-colors disabled:opacity-50 whitespace-nowrap ${
                                   isSuspended
-                                    ? 'border-zinc-950 bg-zinc-950 text-white hover:bg-zinc-800'
-                                    : 'border-zinc-950/20 bg-zinc-100 text-zinc-900 hover:bg-zinc-200'
+                                    ? 'border-emerald-700 bg-emerald-700 text-white hover:bg-emerald-800'
+                                    : 'border-amber-300 bg-amber-50 text-amber-900 hover:bg-amber-100'
                                 }`}
                               >
-                                {isSuspended ? 'Activate' : 'Suspend'}
+                                {isSuspended ? 'Unsuspend' : 'Suspend'}
                               </button>
                               {isAdminUser && (
                                 confirmingDelete ? (
@@ -4805,14 +4851,19 @@ export const SuperAdminPanel: React.FC<SuperAdminPanelProps> = ({
                     <button
                       type="button"
                       disabled={busyUserUid === inspectedUser.uid}
-                      onClick={() => void handleToggleUserStatus(inspectedUser)}
+                      onClick={() =>
+                        openStatusModal(
+                          inspectedUser,
+                          inspectedUser.status === 'suspended' ? 'reactivate' : 'suspend'
+                        )
+                      }
                       className={`px-3 py-2 rounded-lg font-medium border transition-colors disabled:opacity-50 ${
                         inspectedUser.status === 'suspended'
-                          ? 'border-zinc-950 bg-zinc-950 text-white hover:bg-zinc-800'
-                          : 'border-zinc-950/20 bg-zinc-100 text-zinc-900 hover:bg-zinc-200'
+                          ? 'border-emerald-700 bg-emerald-700 text-white hover:bg-emerald-800'
+                          : 'border-amber-300 bg-amber-50 text-amber-900 hover:bg-amber-100'
                       }`}
                     >
-                      {inspectedUser.status === 'suspended' ? 'Activate' : 'Suspend'}
+                      {inspectedUser.status === 'suspended' ? 'Unsuspend with Reason' : 'Suspend with Reason'}
                     </button>
                   </div>
                 )}
@@ -4820,7 +4871,23 @@ export const SuperAdminPanel: React.FC<SuperAdminPanelProps> = ({
               {inspectedUser.verificationStatus === 'rejected' && inspectedUser.rejectionReason && (
                 <div className="rounded-xl border border-red-200 bg-red-50 px-3.5 py-2.5 text-xs text-red-900">
                   <p className="font-semibold">Rejection Reason</p>
-                  <p className="mt-0.5 leading-relaxed">{inspectedUser.rejectionReason}</p>
+                  <p className="mt-0.5 leading-relaxed whitespace-pre-line">{inspectedUser.rejectionReason}</p>
+                </div>
+              )}
+
+              {inspectedUser.status === 'suspended' &&
+                inspectedUser.verificationStatus !== 'rejected' &&
+                inspectedUser.suspensionReason && (
+                  <div className="rounded-xl border border-amber-200 bg-amber-50 px-3.5 py-2.5 text-xs text-amber-950">
+                    <p className="font-semibold">Suspension Reason</p>
+                    <p className="mt-0.5 leading-relaxed whitespace-pre-line">{inspectedUser.suspensionReason}</p>
+                  </div>
+                )}
+
+              {inspectedUser.status === 'active' && inspectedUser.reactivationReason && (
+                <div className="rounded-xl border border-emerald-200 bg-emerald-50 px-3.5 py-2.5 text-xs text-emerald-950">
+                  <p className="font-semibold">Last Reactivation Reason</p>
+                  <p className="mt-0.5 leading-relaxed whitespace-pre-line">{inspectedUser.reactivationReason}</p>
                 </div>
               )}
 
@@ -4969,6 +5036,60 @@ export const SuperAdminPanel: React.FC<SuperAdminPanelProps> = ({
           setRejectError('');
         }}
         onConfirm={(reason) => void handleConfirmRejectUser(reason)}
+      />
+
+      <RejectionReasonModal
+        open={Boolean(statusModalTarget)}
+        tone={statusModalTarget?.mode === 'reactivate' ? 'success' : 'warning'}
+        title={
+          statusModalTarget?.mode === 'reactivate'
+            ? 'Unsuspend / Restore Account'
+            : 'Suspend Company Account'
+        }
+        companyName={statusModalTarget?.user.companyName || 'Unnamed Company'}
+        recipientEmail={statusModalTarget?.user.email || ''}
+        description={
+          statusModalTarget?.mode === 'reactivate'
+            ? `Choose a valid reason for restoring access. The account will be reactivated immediately and a confirmation email will be sent to ${statusModalTarget?.user.email || 'the company email'}.`
+            : `Choose one or more valid reasons for suspending this active account. Recruiting access will be paused immediately and a formal suspension email will be sent to ${statusModalTarget?.user.email || 'the company email'}.`
+        }
+        presets={
+          statusModalTarget?.mode === 'reactivate'
+            ? ACCOUNT_REACTIVATION_REASONS
+            : ACCOUNT_SUSPENSION_REASONS
+        }
+        pickerLabel={
+          statusModalTarget?.mode === 'reactivate'
+            ? 'Choose reactivation reason(s)'
+            : 'Choose suspension reason(s)'
+        }
+        previewLabel={
+          statusModalTarget?.mode === 'reactivate'
+            ? 'Will be included in the reactivation email'
+            : 'Will be included in the suspension email'
+        }
+        notePlaceholder={
+          statusModalTarget?.mode === 'reactivate'
+            ? 'Add a clear note explaining why access is being restored...'
+            : 'Add specific details explaining why this account is being suspended...'
+        }
+        submitLabel={
+          statusModalTarget?.mode === 'reactivate'
+            ? 'Unsuspend & Send Email'
+            : 'Suspend & Send Email'
+        }
+        busyLabel={
+          statusModalTarget?.mode === 'reactivate'
+            ? 'Restoring & Sending...'
+            : 'Suspending & Sending...'
+        }
+        submitting={Boolean(statusModalTarget && busyUserUid === statusModalTarget.user.uid)}
+        error={statusModalError}
+        onClose={() => {
+          setStatusModalTarget(null);
+          setStatusModalError('');
+        }}
+        onConfirm={(reason) => void handleConfirmStatusChange(reason)}
       />
     </div>
   );

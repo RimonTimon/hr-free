@@ -436,3 +436,93 @@ export const VERIFICATION_REJECTION_REASONS: RejectionReasonPreset[] = [
   },
 ];
 
+export const ACCOUNT_SUSPENSION_REASONS: RejectionReasonPreset[] = [
+  {
+    id: 'suspicious_activity',
+    label: 'Suspicious account activity',
+    text: 'Unusual or suspicious login, posting, or candidate-contact activity was detected on your workspace.',
+  },
+  {
+    id: 'policy_violation',
+    label: 'Terms or policy violation',
+    text: 'One or more job posts or actions violated HireMe employer terms of service or acceptable use guidelines.',
+  },
+  {
+    id: 'misleading_jobs',
+    label: 'Misleading or fraudulent job post',
+    text: 'Reported or detected job listings contained misleading, inaccurate, or unverified role information.',
+  },
+  {
+    id: 'candidate_complaints',
+    label: 'Candidate reports or complaints',
+    text: 'Multiple candidate complaints were raised regarding communication, hiring process, or privacy concerns.',
+  },
+  {
+    id: 'compliance_review',
+    label: 'Pending compliance / identity check',
+    text: 'Your workspace is temporarily paused while our team completes a routine business identity or compliance check.',
+  },
+  {
+    id: 'unauthorized_spam',
+    label: 'Spam or unsolicited messaging',
+    text: 'The account sent excessive, unsolicited, or irrelevant automated communications through HireMe.',
+  },
+  {
+    id: 'billing_or_admin',
+    label: 'Administrative hold',
+    text: 'Your hiring workspace has been placed on a temporary administrative hold pending review.',
+  },
+];
+
+export const ACCOUNT_REACTIVATION_REASONS: RejectionReasonPreset[] = [
+  {
+    id: 'issue_resolved',
+    label: 'Reported issue resolved',
+    text: 'The issue that triggered your temporary suspension has been verified as resolved by our team.',
+  },
+  {
+    id: 'verification_passed',
+    label: 'Identity & compliance verified',
+    text: 'Your company identity and supporting documentation passed our administrator compliance review.',
+  },
+  {
+    id: 'appeal_approved',
+    label: 'Appeal reviewed & approved',
+    text: 'We reviewed your appeal and supporting details and approved restoring full workspace access.',
+  },
+  {
+    id: 'hold_lifted',
+    label: 'Temporary hold completed',
+    text: 'The scheduled administrative review hold is complete and your account is now active again.',
+  },
+  {
+    id: 'policy_acknowledged',
+    label: 'Policy corrections completed',
+    text: 'Required updates to your job listings or workspace settings were completed in line with HireMe policy.',
+  },
+];
+
+export const VERIFICATION_SUSPENSION_REASONS: RejectionReasonPreset[] = [
+  {
+    id: 'badge_compliance',
+    label: 'Pending compliance re-check',
+    text: 'Your public Trusted badge is paused while our team re-verifies your company credentials.',
+  },
+  {
+    id: 'outdated_details',
+    label: 'Outdated or changed business info',
+    text: 'Key company details (website, domain, or registration info) changed and require re-verification.',
+  },
+  {
+    id: 'badge_misuse',
+    label: 'Reported badge or listing concern',
+    text: 'A report involving your job listings or company profile is under review before restoring the badge.',
+  },
+  {
+    id: 'domain_unreachable',
+    label: 'Website or domain unreachable',
+    text: 'Your listed company website or official email domain could not be reached during audit.',
+  },
+];
+
+

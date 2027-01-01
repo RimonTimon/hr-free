@@ -1145,6 +1145,7 @@ export type CompanyDecisionEmailType =
   | 'account_approved'
   | 'account_rejected'
   | 'account_suspended'
+  | 'account_reactivated'
   | 'verification_approved'
   | 'verification_changes_requested'
   | 'verification_rejected'

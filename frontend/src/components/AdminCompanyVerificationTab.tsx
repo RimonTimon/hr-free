@@ -30,6 +30,7 @@ import {
   VERIFICATION_ELIGIBLE_THRESHOLD,
   VERIFICATION_REJECTION_REASONS,
   VERIFICATION_STATUS_META,
+  VERIFICATION_SUSPENSION_REASONS,
   buildPublicCompanyProjectionFields,
   computeCompanyCompletion,
 } from '../lib/companyProfile';
@@ -96,6 +97,8 @@ export const AdminCompanyVerificationTab: React.FC<AdminCompanyVerificationTabPr
   const [feedback, setFeedback] = useState<{ type: 'ok' | 'err'; text: string } | null>(null);
   const [showRejectModal, setShowRejectModal] = useState(false);
   const [rejectModalError, setRejectModalError] = useState('');
+  const [showSuspendModal, setShowSuspendModal] = useState(false);
+  const [suspendModalError, setSuspendModalError] = useState('');
 
   useEffect(() => {
     const unsub = onSnapshot(
@@ -783,8 +786,11 @@ export const AdminCompanyVerificationTab: React.FC<AdminCompanyVerificationTabPr
                         <button
                           type="button"
                           disabled={acting}
-                          onClick={() => void performVerificationAction('suspended', 'suspended', true)}
-                          className="inline-flex items-center gap-1.5 border border-zinc-300 bg-white px-3 py-1.5 text-xs font-medium text-zinc-900 hover:bg-zinc-50 disabled:opacity-50 cursor-pointer"
+                          onClick={() => {
+                            setSuspendModalError('');
+                            setShowSuspendModal(true);
+                          }}
+                          className="inline-flex items-center gap-1.5 border border-amber-300 bg-amber-50 px-3 py-1.5 text-xs font-medium text-amber-950 hover:bg-amber-100 disabled:opacity-50 cursor-pointer"
                         >
                           <ShieldAlert className="w-3.5 h-3.5" /> Suspend
                         </button>
@@ -866,6 +872,38 @@ export const AdminCompanyVerificationTab: React.FC<AdminCompanyVerificationTabPr
               setShowRejectModal(false);
             } else {
               setRejectModalError('Unable to complete rejection. Please check the feedback banner and try again.');
+            }
+          })();
+        }}
+      />
+
+      <RejectionReasonModal
+        open={Boolean(showSuspendModal && selected)}
+        tone="warning"
+        title="Suspend Verification Badge"
+        companyName={selected?.companyName || ''}
+        recipientEmail={selected?.officialEmail || ''}
+        description={`Choose one or more valid reasons for suspending this company's verification. The public Trusted badge will be hidden and a suspension email will be sent to ${selected?.officialEmail || 'the official company email'}.`}
+        presets={VERIFICATION_SUSPENSION_REASONS}
+        initialReason={reasonInput}
+        pickerLabel="Choose suspension reason(s)"
+        previewLabel="Will be included in the suspension email"
+        submitLabel="Suspend & Send Email"
+        busyLabel="Suspending & Sending..."
+        submitting={acting}
+        error={suspendModalError}
+        onClose={() => {
+          setShowSuspendModal(false);
+          setSuspendModalError('');
+        }}
+        onConfirm={(reason) => {
+          void (async () => {
+            setSuspendModalError('');
+            const ok = await performVerificationAction('suspended', 'suspended', true, undefined, reason);
+            if (ok) {
+              setShowSuspendModal(false);
+            } else {
+              setSuspendModalError('Unable to complete suspension. Please check the feedback banner and try again.');
             }
           })();
         }}

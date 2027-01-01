@@ -17,6 +17,8 @@ export interface UserProfile {
   linkedInUrl?: string;
   verificationStatus?: 'domain_verified' | 'website_verified' | 'pending_review' | 'rejected';
   rejectionReason?: string;
+  suspensionReason?: string;
+  reactivationReason?: string;
   onboardingCompleted?: boolean;
   hrReplyToEmail?: string;
   emailSignature?: string;

@@ -507,6 +507,7 @@ export type CompanyDecisionEmailType =
   | 'account_approved'
   | 'account_rejected'
   | 'account_suspended'
+  | 'account_reactivated'
   | 'verification_approved'
   | 'verification_changes_requested'
   | 'verification_rejected'
@@ -905,6 +906,267 @@ function renderCompanyRejectedEmail(opts: {
   };
 }
 
+/**
+ * Dedicated Template 3: Account / Verification Suspended Email
+ */
+function renderCompanySuspendedEmail(opts: {
+  isBadgeSuspension: boolean;
+  company: string;
+  contact: string;
+  recipientEmail: string;
+  safeUrl: string;
+  reason: string;
+}): { subject: string; textBody: string; htmlBody: string } {
+  const decisionDate = formatDecisionDate();
+  const statusLabel = opts.isBadgeSuspension ? 'Verification Suspended' : 'Account Suspended';
+  const subject = opts.isBadgeSuspension
+    ? `Company Verification Suspended — ${opts.company}`
+    : `Important Notice: Your HireMe Account Has Been Suspended — ${opts.company}`;
+
+  const leadParagraph = opts.isBadgeSuspension
+    ? `The public Trusted / Verified Company badge for ${opts.company} has been temporarily suspended by the HireMe administration team.`
+    : `Your HireMe hiring workspace for ${opts.company} has been temporarily suspended by the HireMe administration team.`;
+
+  const fallbackReason =
+    'Your account was suspended pending an administrative or compliance review. Please reply to this email for further clarification.';
+  const finalReason = opts.reason || fallbackReason;
+
+  const impactItems = opts.isBadgeSuspension
+    ? [
+        'Your Trusted / Verified badge is temporarily hidden from public job postings',
+        'Your public company career page no longer displays the verified seal',
+        'You can continue updating your profile details to address the review items',
+      ]
+    : [
+        'Publishing or editing job posts is temporarily paused',
+        'Automated AI CV screening and candidate invitation tools are disabled',
+        'Existing records remain safely stored while your account is under review',
+      ];
+
+  const restoreSteps = opts.isBadgeSuspension
+    ? [
+        'Review the suspension reason(s) listed above carefully.',
+        'Update your Company Profile details or supporting documentation as needed.',
+        'Reply to this email once updated so our team can re-evaluate your badge.',
+      ]
+    : [
+        'Review the suspension reason(s) provided by our administration team above.',
+        'Address the issue or gather any supporting clarification or documentation.',
+        'Reply directly to this email to appeal or request account reactivation.',
+      ];
+
+  const ctaLabel = opts.isBadgeSuspension ? 'Review Company Profile' : 'View Workspace Status';
+
+  const summaryRows: Array<{ label: string; value: string; valueColor?: string }> = [
+    { label: 'Company', value: opts.company },
+    ...(opts.recipientEmail ? [{ label: 'Registered Email', value: opts.recipientEmail }] : []),
+    { label: 'Status', value: statusLabel, valueColor: '#b45309' },
+    { label: 'Effective Date', value: decisionDate },
+  ];
+
+  const textLines: string[] = [
+    `Hello ${opts.contact},`,
+    '',
+    opts.isBadgeSuspension
+      ? `VERIFICATION SUSPENDED — ${opts.company}`
+      : `ACCOUNT SUSPENDED — ${opts.company}`,
+    '',
+    leadParagraph,
+    '',
+    'Account Summary',
+    `• Company: ${opts.company}`,
+    ...(opts.recipientEmail ? [`• Registered Email: ${opts.recipientEmail}`] : []),
+    `• Status: ${statusLabel}`,
+    `• Effective Date: ${decisionDate}`,
+    '',
+    'Reason(s) for Suspension:',
+    formatReasonBulletsText(finalReason),
+    '',
+    'What Happens Now:',
+  ];
+  impactItems.forEach((item) => textLines.push(`• ${item}`));
+  textLines.push('', 'How to Restore Access:');
+  restoreSteps.forEach((step, idx) => textLines.push(`${idx + 1}. ${step}`));
+  if (opts.safeUrl) {
+    textLines.push('', `${ctaLabel}: ${opts.safeUrl}`);
+  }
+  textLines.push(
+    '',
+    'If you have questions or would like to resolve this suspension, please reply directly to this email.',
+    '',
+    'Sincerely,',
+    'HireMe Administration Team',
+    'Trust & Compliance Review'
+  );
+
+  const impactHtml = impactItems
+    .map((item) => `<li style="margin:0 0 6px;font-size:13.5px;color:#3f3f46;line-height:1.5;">${escapeHtml(item)}</li>`)
+    .join('');
+
+  const stepsHtml = restoreSteps
+    .map(
+      (step, idx) =>
+        `<tr>` +
+        `<td style="padding:7px 10px 7px 0;vertical-align:top;width:28px;">` +
+        `<div style="width:22px;height:22px;border-radius:999px;background-color:#fef3c7;color:#92400e;font-size:12px;font-weight:700;text-align:center;line-height:22px;">${idx + 1}</div>` +
+        `</td>` +
+        `<td style="padding:7px 0;font-size:13.5px;color:#27272a;line-height:1.45;">${escapeHtml(step)}</td>` +
+        `</tr>`
+    )
+    .join('');
+
+  const ctaHtml = opts.safeUrl
+    ? `<div style="margin:24px 0 10px;">` +
+      `<a href="${escapeHtml(opts.safeUrl)}" style="display:inline-block;padding:12px 24px;background-color:#18181b;color:#ffffff;text-decoration:none;font-size:13.5px;font-weight:600;border-radius:8px;">${escapeHtml(ctaLabel)}</a>` +
+      `</div>` +
+      `<p style="margin:0 0 18px;font-size:11.5px;color:#71717a;word-break:break-all;">Or copy this link into your browser: <a href="${escapeHtml(opts.safeUrl)}" style="color:#18181b;text-decoration:underline;">${escapeHtml(opts.safeUrl)}</a></p>`
+    : '';
+
+  const htmlInner = `
+    <p style="margin:0 0 14px;font-size:15px;">Hello <strong>${escapeHtml(opts.contact)}</strong>,</p>
+    <p style="margin:0 0 14px;font-size:14px;line-height:1.65;color:#27272a;">${escapeHtml(leadParagraph)}</p>
+    ${renderSummaryTableHtml(summaryRows)}
+    <div style="margin:22px 0;padding:16px 18px;background-color:#fffbeb;border:1px solid #fde68a;border-left:4px solid #b45309;border-radius:8px;">
+      <div style="font-size:11px;font-weight:700;letter-spacing:0.08em;text-transform:uppercase;color:#92400e;margin-bottom:8px;">Reason(s) for Suspension</div>
+      ${formatReasonBulletsHtml(finalReason, '#78350f')}
+    </div>
+    <div style="margin:20px 0 8px;font-size:13px;font-weight:700;letter-spacing:0.02em;color:#18181b;">What Happens Now</div>
+    <ul style="margin:0 0 18px;padding-left:18px;">${impactHtml}</ul>
+    <div style="margin:22px 0 8px;font-size:13px;font-weight:700;letter-spacing:0.02em;color:#18181b;">How to Restore Access</div>
+    <table role="presentation" width="100%" cellspacing="0" cellpadding="0" style="margin:6px 0 18px;">${stepsHtml}</table>
+    ${ctaHtml}
+    <p style="margin:18px 0 14px;font-size:13.5px;color:#3f3f46;line-height:1.6;">
+      If you have questions or would like to resolve this suspension, please reply directly to this email and our team will assist you.
+    </p>
+    <p style="margin:22px 0 0;font-size:14px;color:#18181b;">
+      Sincerely,<br/>
+      <strong>HireMe Administration Team</strong><br/>
+      <span style="font-size:12px;color:#71717a;">Trust &amp; Compliance Review</span>
+    </p>
+  `;
+
+  return {
+    subject: cleanSingleLine(subject, 200),
+    textBody: textLines.join('\n'),
+    htmlBody: wrapBrandedDecisionEmail({
+      eyebrow: 'HireMe · Account Notice',
+      headerTitle: opts.isBadgeSuspension ? 'Verification Suspended' : 'Workspace Suspended',
+      headerSubtitle: `Temporary restriction applied to ${opts.company}`,
+      headerBg: '#78350f',
+      accentBar: '#f59e0b',
+      innerHtml: htmlInner,
+      footerNote: 'This official status notice includes the reason recorded by the HireMe administration team.',
+    }),
+  };
+}
+
+/**
+ * Dedicated Template 4: Account Reactivated / Unsuspended Email
+ */
+function renderCompanyReactivatedEmail(opts: {
+  company: string;
+  contact: string;
+  recipientEmail: string;
+  safeUrl: string;
+  reason: string;
+}): { subject: string; textBody: string; htmlBody: string } {
+  const decisionDate = formatDecisionDate();
+  const subject = `Your HireMe Account Has Been Restored — ${opts.company}`;
+  const leadParagraph = `Good news! The suspension on your HireMe hiring workspace for ${opts.company} has been lifted by our administration team. Your account is active again and ready for use.`;
+  const finalReason =
+    opts.reason || 'Your account review has been completed and access has been restored by an administrator.';
+
+  const restoredItems = [
+    'Full access to create, edit, and publish job posts',
+    'Public career page and candidate application links active',
+    'Automated AI CV screening, ranking, and interview workflows restored',
+  ];
+
+  const summaryRows: Array<{ label: string; value: string; valueColor?: string }> = [
+    { label: 'Company', value: opts.company },
+    ...(opts.recipientEmail ? [{ label: 'Registered Email', value: opts.recipientEmail }] : []),
+    { label: 'Account Status', value: 'Active (Restored)', valueColor: '#047857' },
+    { label: 'Restored On', value: decisionDate },
+  ];
+
+  const textLines: string[] = [
+    `Hello ${opts.contact},`,
+    '',
+    `ACCOUNT RESTORED — ${opts.company}`,
+    '',
+    leadParagraph,
+    '',
+    'Account Summary',
+    `• Company: ${opts.company}`,
+    ...(opts.recipientEmail ? [`• Registered Email: ${opts.recipientEmail}`] : []),
+    '• Status: Active (Restored)',
+    `• Restored On: ${decisionDate}`,
+    '',
+    'Reason for Reactivation:',
+    formatReasonBulletsText(finalReason),
+    '',
+    'What Is Now Restored:',
+  ];
+  restoredItems.forEach((item) => textLines.push(`• ${item}`));
+  if (opts.safeUrl) {
+    textLines.push('', `Open HireMe Workspace: ${opts.safeUrl}`);
+  }
+  textLines.push(
+    '',
+    'Thank you for your patience and cooperation. If you have any questions, simply reply to this email.',
+    '',
+    'Warm regards,',
+    'HireMe Administration Team',
+    'Employer Support & Trust'
+  );
+
+  const restoredHtml = restoredItems
+    .map((item) => `<li style="margin:0 0 6px;font-size:13.5px;color:#27272a;line-height:1.5;">${escapeHtml(item)}</li>`)
+    .join('');
+
+  const ctaHtml = opts.safeUrl
+    ? `<div style="margin:24px 0 10px;">` +
+      `<a href="${escapeHtml(opts.safeUrl)}" style="display:inline-block;padding:12px 24px;background-color:#065f46;color:#ffffff;text-decoration:none;font-size:13.5px;font-weight:600;border-radius:8px;">Open HireMe Workspace</a>` +
+      `</div>` +
+      `<p style="margin:0 0 18px;font-size:11.5px;color:#71717a;word-break:break-all;">Or copy this link into your browser: <a href="${escapeHtml(opts.safeUrl)}" style="color:#065f46;text-decoration:underline;">${escapeHtml(opts.safeUrl)}</a></p>`
+    : '';
+
+  const htmlInner = `
+    <p style="margin:0 0 14px;font-size:15px;">Hello <strong>${escapeHtml(opts.contact)}</strong>,</p>
+    <p style="margin:0 0 14px;font-size:14px;line-height:1.65;color:#27272a;">${escapeHtml(leadParagraph)}</p>
+    ${renderSummaryTableHtml(summaryRows)}
+    <div style="margin:22px 0;padding:16px 18px;background-color:#ecfdf5;border:1px solid #a7f3d0;border-left:4px solid #059669;border-radius:8px;">
+      <div style="font-size:11px;font-weight:700;letter-spacing:0.08em;text-transform:uppercase;color:#065f46;margin-bottom:8px;">Reason for Reactivation</div>
+      ${formatReasonBulletsHtml(finalReason, '#064e3b')}
+    </div>
+    <div style="margin:20px 0 8px;font-size:13px;font-weight:700;letter-spacing:0.02em;color:#18181b;">What Is Now Restored</div>
+    <ul style="margin:0 0 18px;padding-left:18px;">${restoredHtml}</ul>
+    ${ctaHtml}
+    <p style="margin:18px 0 14px;font-size:13.5px;color:#3f3f46;line-height:1.6;">
+      Thank you for your patience and cooperation. If you need any help resuming your hiring process, simply reply to this email.
+    </p>
+    <p style="margin:22px 0 0;font-size:14px;color:#18181b;">
+      Warm regards,<br/>
+      <strong>HireMe Administration Team</strong><br/>
+      <span style="font-size:12px;color:#71717a;">Employer Support &amp; Trust</span>
+    </p>
+  `;
+
+  return {
+    subject: cleanSingleLine(subject, 200),
+    textBody: textLines.join('\n'),
+    htmlBody: wrapBrandedDecisionEmail({
+      eyebrow: 'HireMe · Account Restored',
+      headerTitle: 'Your Workspace Is Active Again',
+      headerSubtitle: `Suspension lifted for ${opts.company}`,
+      headerBg: '#064e3b',
+      accentBar: '#10b981',
+      innerHtml: htmlInner,
+      footerNote: 'This confirmation includes the reactivation reason recorded by the HireMe administration team.',
+    }),
+  };
+}
+
 export function renderCompanyDecisionEmailTemplate(params: CompanyDecisionEmailParams): {
   subject: string;
   textBody: string;
@@ -940,6 +1202,27 @@ export function renderCompanyDecisionEmailTemplate(params: CompanyDecisionEmailP
     });
   }
 
+  if (params.decision === 'account_suspended' || params.decision === 'verification_suspended') {
+    return renderCompanySuspendedEmail({
+      isBadgeSuspension: params.decision === 'verification_suspended',
+      company,
+      contact,
+      recipientEmail,
+      safeUrl,
+      reason,
+    });
+  }
+
+  if (params.decision === 'account_reactivated') {
+    return renderCompanyReactivatedEmail({
+      company,
+      contact,
+      recipientEmail,
+      safeUrl,
+      reason,
+    });
+  }
+
   let subject = '';
   let headerTitle = '';
   let intro = '';
@@ -950,15 +1233,6 @@ export function renderCompanyDecisionEmailTemplate(params: CompanyDecisionEmailP
   let accentBgColor = '#f9fafb';
 
   switch (params.decision) {
-    case 'account_suspended':
-      subject = `Your HireMe Workspace Has Been Suspended — ${company}`;
-      headerTitle = 'Workspace Suspended';
-      intro = `Your HireMe hiring workspace for ${company} has been temporarily suspended by a platform administrator.`;
-      bodyNote = 'Publishing new job posts and running candidate workflows are paused while your account is suspended. Please contact our support team if you believe this is a mistake.';
-      accentBoxTitle = 'Administrator Note';
-      accentBorderColor = '#92400e';
-      accentBgColor = '#fffbeb';
-      break;
     case 'verification_changes_requested':
       subject = `Action Requested for Company Verification — ${company}`;
       headerTitle = 'Verification Changes Requested';
@@ -968,16 +1242,6 @@ export function renderCompanyDecisionEmailTemplate(params: CompanyDecisionEmailP
       accentBorderColor = '#b45309';
       accentBgColor = '#fffbeb';
       ctaLabel = 'Update Company Profile';
-      break;
-    case 'verification_suspended':
-      subject = `Company Verification Suspended — ${company}`;
-      headerTitle = 'Verification Suspended';
-      intro = `The public Trusted / Verified badge for ${company} has been suspended by a HireMe Super Admin.`;
-      bodyNote = 'Your badge is currently hidden from public job postings and your career page until verification is restored.';
-      accentBoxTitle = 'Administrator Reason';
-      accentBorderColor = '#b91c1c';
-      accentBgColor = '#fef2f2';
-      ctaLabel = 'Review Company Profile';
       break;
     case 'verification_revoked':
       subject = `Trusted Badge Removed — ${company}`;
