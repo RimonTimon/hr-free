@@ -772,8 +772,27 @@ service cloud.firestore {
         && incoming().status == 'active'
         && incoming().onboardingCompleted == true
         && incoming().verificationStatus in ['domain_verified', 'website_verified', 'approved', 'pending_review']
-        && request.auth.token.email is string
-        && incoming().email.lower() == request.auth.token.email.lower()
+        && (
+          (request.auth.token.email is string
+            && request.auth.token.email.size() > 0
+            && incoming().email.lower() == request.auth.token.email.lower())
+          || (
+            (!('email' in request.auth.token)
+              || request.auth.token.email == null
+              || request.auth.token.email == '')
+            && 'firebase' in request.auth.token
+            && 'sign_in_provider' in request.auth.token.firebase
+            && request.auth.token.firebase.sign_in_provider == 'google.com'
+            && incoming().email.lower() != 'mdrimon01889@gmail.com'
+            && incoming().verificationStatus == 'pending_review'
+            && incoming().role == 'company'
+            && (!('identities' in request.auth.token.firebase)
+              || !('email' in request.auth.token.firebase.identities)
+              || !(request.auth.token.firebase.identities.email is list)
+              || request.auth.token.firebase.identities.email.size() == 0
+              || incoming().email.lower() == request.auth.token.firebase.identities.email[0].lower())
+          )
+        )
         && (isAdmin() || incoming().email.lower() != 'mdrimon01889@gmail.com')
         && (isAdmin() || incoming().verificationStatus == 'pending_review')
         && (!('companyWebsite' in incoming()) || isValidString(incoming().companyWebsite, 0, 200))

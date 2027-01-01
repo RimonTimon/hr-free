@@ -176,21 +176,41 @@ export const CompanyOnboardingPage: React.FC<CompanyOnboardingPageProps> = ({
 
     setSubmitting(true);
     try {
-      // Ensure new profile creation matches the signed-in Firebase ID token email required by Firestore rules
+      // Prefer the Firebase ID token email claim, then firebase.identities.email, then provider/contact email
+      // (some Google sessions omit top-level token.email when Firebase Auth separates accounts per provider).
       if (!existingProfile) {
         const tokenResult = await user.getIdTokenResult();
+        const claims = tokenResult.claims as {
+          email?: unknown;
+          firebase?: {
+            sign_in_provider?: unknown;
+            identities?: { email?: unknown };
+          };
+        };
         const tokenEmail =
-          typeof tokenResult.claims?.email === 'string'
-            ? tokenResult.claims.email.trim()
+          typeof claims?.email === 'string' ? claims.email.trim() : '';
+        const identitiesEmail = Array.isArray(claims?.firebase?.identities?.email)
+          ? String(claims.firebase.identities.email[0] || '').trim()
+          : '';
+        const signInProvider =
+          typeof claims?.firebase?.sign_in_provider === 'string'
+            ? claims.firebase.sign_in_provider
             : '';
-        if (!tokenEmail) {
+        const isGoogleSession =
+          signInProvider === 'google.com' ||
+          Boolean(user.providerData?.some((p) => p?.providerId === 'google.com'));
+
+        if (tokenEmail) {
+          resolvedAccountEmail = tokenEmail.slice(0, 140);
+        } else if (identitiesEmail) {
+          resolvedAccountEmail = identitiesEmail.slice(0, 140);
+        } else if (!isGoogleSession) {
           setErrorMsg(
-            'Your Google sign-in token did not include an email address. Enable "Link accounts that use the same email" in Firebase Console → Authentication → Settings → User account linking, then sign out and sign in again.'
+            'Your sign-in token did not include an email address. Enable "Link accounts that use the same email" in Firebase Console → Authentication → Settings → User account linking, then sign out and sign in again.'
           );
           setSubmitting(false);
           return;
         }
-        resolvedAccountEmail = tokenEmail.slice(0, 140);
       }
 
       const result = await apiVerifyCompanyOnboarding({
