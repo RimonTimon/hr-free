@@ -102,8 +102,8 @@ export const CandidateStatusPage: React.FC<CandidateStatusPageProps> = ({
     : 'Just updated';
 
   return (
-    <div className="min-h-screen bg-[#FAFAFA] text-zinc-900">
-      <header className="sticky top-0 z-20 bg-white/90 backdrop-blur-md border-b border-zinc-950/[0.08]">
+    <div className="min-h-screen bg-[#F7F8FA] text-zinc-900">
+      <header className="sticky top-0 z-20 bg-white/90 backdrop-blur-md border-b border-zinc-200/80">
         <div className="max-w-3xl mx-auto px-4 sm:px-6 h-14 flex items-center justify-between gap-4">
           <a
             href="/"
@@ -113,7 +113,7 @@ export const CandidateStatusPage: React.FC<CandidateStatusPageProps> = ({
             }}
             className="flex items-center gap-2 font-display text-[15px] font-bold tracking-tight text-zinc-950 whitespace-nowrap"
           >
-            <span className="inline-flex h-6 w-6 items-center justify-center rounded-md bg-zinc-950 text-[11px] font-bold text-white">
+            <span className="inline-flex h-6 w-6 items-center justify-center rounded-lg bg-blue-700 shadow-xs text-xs font-bold text-white">
               H
             </span>
             <span>HireMe</span>
@@ -132,12 +132,12 @@ export const CandidateStatusPage: React.FC<CandidateStatusPageProps> = ({
 
       <main className="max-w-3xl mx-auto px-4 sm:px-6 py-10">
         {loading ? (
-          <div className="saas-surface rounded-2xl p-12 text-center">
+          <div className="saas-surface rounded-xl p-12 text-center">
             <Loader2 className="w-5 h-5 animate-spin text-zinc-950 mx-auto mb-2.5" />
             <p className="text-xs text-zinc-500">Checking application status...</p>
           </div>
         ) : error || !record ? (
-          <div className="saas-surface rounded-2xl p-8 sm:p-10 text-center max-w-md mx-auto">
+          <div className="saas-surface rounded-xl p-8 sm:p-10 text-center max-w-md mx-auto">
             <h1 className="font-display text-lg font-bold tracking-tight text-zinc-950">
               Status Tracker Unavailable
             </h1>
@@ -153,8 +153,8 @@ export const CandidateStatusPage: React.FC<CandidateStatusPageProps> = ({
             </button>
           </div>
         ) : (
-          <div className="saas-surface rounded-2xl p-6 sm:p-8 space-y-6">
-            <div className="flex flex-wrap items-start justify-between gap-4 border-b border-zinc-950/[0.08] pb-5">
+          <div className="saas-surface rounded-xl p-6 sm:p-8 space-y-6">
+            <div className="flex flex-wrap items-start justify-between gap-4 border-b border-zinc-200/80 pb-5">
               <div>
                 <p className="text-xs font-medium text-zinc-500">{record.companyName}</p>
                 <h1 className="mt-1 font-display text-xl sm:text-2xl font-bold tracking-tight text-zinc-950">
@@ -174,7 +174,7 @@ export const CandidateStatusPage: React.FC<CandidateStatusPageProps> = ({
               </button>
             </div>
 
-            <div className="rounded-xl bg-zinc-50 border border-zinc-950/[0.06] px-4 py-4 flex flex-wrap items-center justify-between gap-3">
+            <div className="rounded-xl bg-zinc-50 border border-zinc-200/70 px-4 py-4 flex flex-wrap items-center justify-between gap-3">
               <div className="flex items-center gap-3">
                 {record.stageLabel === 'Not Selected' ? (
                   <XCircle className="w-5 h-5 text-zinc-500 shrink-0" />
@@ -189,13 +189,13 @@ export const CandidateStatusPage: React.FC<CandidateStatusPageProps> = ({
                 </div>
               </div>
               <div className="text-right">
-                <p className="text-[11px] text-zinc-500">Last updated</p>
+                <p className="text-xs text-zinc-500">Last updated</p>
                 <p className="text-xs font-mono tabular-nums text-zinc-700">{updatedLabel}</p>
               </div>
             </div>
 
             {!isClosedStage ? (
-              <div className="divide-y divide-zinc-950/[0.06] border-t border-zinc-950/[0.06]">
+              <div className="divide-y divide-zinc-200/70 border-t border-zinc-200/70">
                 {PROGRESS_STAGES.map((step, idx) => {
                   const done = idx < currentRank;
                   const active = idx === currentRank;
@@ -228,14 +228,14 @@ export const CandidateStatusPage: React.FC<CandidateStatusPageProps> = ({
                 })}
               </div>
             ) : (
-              <div className="border-t border-zinc-950/[0.08] pt-5 text-sm text-zinc-600 leading-relaxed">
+              <div className="border-t border-zinc-200/80 pt-5 text-sm text-zinc-600 leading-relaxed">
                 {record.stageLabel === 'Not Selected'
                   ? 'Thank you for applying. The hiring team has decided not to advance this application to the next stage.'
                   : 'Hiring for this position has concluded. Applicant records are scheduled for automatic privacy cleanup.'}
               </div>
             )}
 
-            <p className="text-xs text-zinc-400 border-t border-zinc-950/[0.08] pt-4">
+            <p className="text-xs text-zinc-500 border-t border-zinc-200/80 pt-4">
               Privacy notice: This live tracker displays stage progress only and exposes no personal contact or CV details.
             </p>
           </div>

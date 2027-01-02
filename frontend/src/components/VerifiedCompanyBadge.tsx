@@ -13,7 +13,7 @@ export const VerifiedCompanyBadge: React.FC<VerifiedCompanyBadgeProps> = ({
   className = '',
 }) => {
   const iconCls = size === 'md' ? 'w-4 h-4' : 'w-3.5 h-3.5';
-  const textCls = size === 'md' ? 'text-xs' : 'text-[11px]';
+  const textCls = size === 'md' ? 'text-xs' : 'text-xs';
 
   if (!showLabel) {
     return (
@@ -29,7 +29,7 @@ export const VerifiedCompanyBadge: React.FC<VerifiedCompanyBadgeProps> = ({
 
   return (
     <span
-      className={`inline-flex items-center gap-1 font-medium text-emerald-800 bg-emerald-50 border border-emerald-200 px-1.5 py-0.5 whitespace-nowrap ${textCls} ${className}`}
+      className={`inline-flex items-center gap-1 rounded-md font-medium text-emerald-800 bg-emerald-50 border border-emerald-200 px-2 py-0.5 whitespace-nowrap ${textCls} ${className}`}
       title="Verified Company — reviewed and approved by HireMe"
       aria-label="Verified Company"
     >

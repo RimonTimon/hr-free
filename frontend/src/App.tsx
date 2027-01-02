@@ -60,7 +60,7 @@ const CompanyAccountStatusCard = lazy(() =>
 
 function RouteLoader() {
   return (
-    <div className="min-h-screen bg-[#FAFAFA] flex items-center justify-center p-6">
+    <div className="min-h-screen bg-[#F7F8FA] flex items-center justify-center p-6">
       <div className="text-center">
         <Loader2 className="w-5 h-5 animate-spin text-zinc-950 mx-auto mb-2.5" />
         <p className="text-xs font-medium text-zinc-500 tracking-tight">Loading HireMe...</p>
@@ -430,9 +430,9 @@ function AppShell() {
 
   // Interactive Email Verification Screen (Shared for /dashboard and /admin)
   const renderEmailVerificationCard = () => (
-    <div className="min-h-screen bg-[#FAFAFA] flex items-center justify-center p-6">
-      <div className="max-w-md w-full saas-surface rounded-2xl p-7 sm:p-8 text-center space-y-4">
-        <div className="w-11 h-11 rounded-xl bg-zinc-100 border border-zinc-950/[0.08] flex items-center justify-center mx-auto">
+    <div className="min-h-screen bg-[#F7F8FA] flex items-center justify-center p-6">
+      <div className="max-w-md w-full saas-surface rounded-xl p-7 sm:p-8 text-center space-y-4">
+        <div className="w-11 h-11 rounded-xl bg-zinc-100 border border-zinc-200/80 flex items-center justify-center mx-auto">
           <MailCheck className="w-5 h-5 text-zinc-950" />
         </div>
         <div>
@@ -550,8 +550,8 @@ function AppShell() {
     }
     if (profileLoadError) {
       return (
-        <div className="min-h-screen bg-[#FAFAFA] flex items-center justify-center p-6">
-          <div className="max-w-md w-full saas-surface rounded-2xl p-8 text-center space-y-4">
+        <div className="min-h-screen bg-[#F7F8FA] flex items-center justify-center p-6">
+          <div className="max-w-md w-full saas-surface rounded-xl p-8 text-center space-y-4">
             <h1 className="font-display text-xl font-bold tracking-tight text-zinc-950">
               Unable to Load Account
             </h1>
@@ -579,8 +579,8 @@ function AppShell() {
     }
     if (signupBlocked) {
       return (
-        <div className="min-h-screen bg-[#FAFAFA] flex items-center justify-center p-6">
-          <div className="max-w-md w-full saas-surface rounded-2xl p-8 text-center">
+        <div className="min-h-screen bg-[#F7F8FA] flex items-center justify-center p-6">
+          <div className="max-w-md w-full saas-surface rounded-xl p-8 text-center">
             <h1 className="font-display text-xl font-bold tracking-tight text-zinc-950">
               New Signups Paused
             </h1>
@@ -618,14 +618,14 @@ function AppShell() {
     if (profile.status === 'suspended' && !staffRole) {
       const isRejected = profile.verificationStatus === 'rejected';
       return (
-        <div className="min-h-screen bg-[#FAFAFA] text-zinc-900 flex flex-col">
-          <header className="h-14 border-b border-zinc-950/[0.08] bg-white/90 backdrop-blur-md px-4 sm:px-6 lg:px-8 flex items-center justify-between gap-6">
+        <div className="min-h-screen bg-[#F7F8FA] text-zinc-900 flex flex-col">
+          <header className="h-14 border-b border-zinc-200/80 bg-white/90 backdrop-blur-md px-4 sm:px-6 lg:px-8 flex items-center justify-between gap-6">
             <button
               type="button"
               onClick={() => navigate('/')}
               className="font-display text-sm font-bold tracking-tight text-zinc-950 flex items-center gap-2 whitespace-nowrap shrink-0"
             >
-              <span className="inline-flex h-6 w-6 items-center justify-center rounded-md bg-zinc-950 text-[11px] font-bold text-white">
+              <span className="inline-flex h-6 w-6 items-center justify-center rounded-lg bg-blue-700 shadow-xs text-xs font-bold text-white">
                 H
               </span>
               <span>HireMe</span>
@@ -663,14 +663,14 @@ function AppShell() {
     // Company account creation gate: hold non-staff new signups at a clean preview card until Admin/Moderator approves
     if (profile.verificationStatus === 'pending_review' && !staffRole) {
       return (
-        <div className="min-h-screen bg-[#FAFAFA] text-zinc-900 flex flex-col">
-          <header className="h-14 border-b border-zinc-950/[0.08] bg-white/90 backdrop-blur-md px-4 sm:px-6 lg:px-8 flex items-center justify-between gap-6">
+        <div className="min-h-screen bg-[#F7F8FA] text-zinc-900 flex flex-col">
+          <header className="h-14 border-b border-zinc-200/80 bg-white/90 backdrop-blur-md px-4 sm:px-6 lg:px-8 flex items-center justify-between gap-6">
             <button
               type="button"
               onClick={() => navigate('/')}
               className="font-display text-sm font-bold tracking-tight text-zinc-950 flex items-center gap-2 whitespace-nowrap shrink-0"
             >
-              <span className="inline-flex h-6 w-6 items-center justify-center rounded-md bg-zinc-950 text-[11px] font-bold text-white">
+              <span className="inline-flex h-6 w-6 items-center justify-center rounded-lg bg-blue-700 shadow-xs text-xs font-bold text-white">
                 H
               </span>
               <span>HireMe</span>
@@ -693,7 +693,7 @@ function AppShell() {
           </header>
 
           <main className="flex-1 flex items-center justify-center p-4 sm:p-8">
-            <div className="w-full max-w-lg saas-surface rounded-2xl p-6 sm:p-8 space-y-5">
+            <div className="w-full max-w-lg saas-surface rounded-xl p-6 sm:p-8 space-y-5">
               <div>
                 <div className="inline-flex items-center gap-1.5 text-xs font-semibold text-zinc-700">
                   <Clock className="w-3.5 h-3.5" />
@@ -707,10 +707,10 @@ function AppShell() {
                 </p>
               </div>
 
-              <div className="border-t border-b border-zinc-950/[0.08] divide-y divide-zinc-950/[0.06] text-xs">
+              <div className="border-t border-b border-zinc-200/80 divide-y divide-zinc-200/70 text-xs">
                 <div className="py-2.5 flex items-center justify-between gap-4">
                   <span className="text-zinc-500 inline-flex items-center gap-1.5">
-                    <Building2 className="w-3.5 h-3.5 text-zinc-400" />
+                    <Building2 className="w-3.5 h-3.5 text-zinc-500" />
                     <span>Company</span>
                   </span>
                   <span className="font-semibold text-zinc-950 text-right">
@@ -725,7 +725,7 @@ function AppShell() {
                 </div>
                 <div className="py-2.5 flex items-center justify-between gap-4">
                   <span className="text-zinc-500">Email</span>
-                  <span className="text-zinc-800 font-mono text-[11px] text-right">
+                  <span className="text-zinc-800 font-mono text-xs text-right">
                     {profile.email}
                   </span>
                 </div>
@@ -738,7 +738,7 @@ function AppShell() {
                 {profile.companyWebsite && (
                   <div className="py-2.5 flex items-center justify-between gap-4">
                     <span className="text-zinc-500 inline-flex items-center gap-1.5">
-                      <Globe className="w-3.5 h-3.5 text-zinc-400" />
+                      <Globe className="w-3.5 h-3.5 text-zinc-500" />
                       <span>Website</span>
                     </span>
                     <span className="text-zinc-800 truncate">{profile.companyWebsite}</span>
@@ -754,7 +754,7 @@ function AppShell() {
                       ? 'bg-emerald-50 border-emerald-200 text-emerald-900'
                       : approvalFeedback.type === 'error'
                         ? 'bg-red-50 border-red-200 text-red-900'
-                        : 'bg-zinc-50 border-zinc-950/[0.08] text-zinc-700'
+                        : 'bg-zinc-50 border-zinc-200/80 text-zinc-700'
                   }`}
                 >
                   {approvalFeedback.text}

@@ -232,7 +232,7 @@ export const JobPostingPreview: React.FC<JobPostingPreviewProps> = ({
         return (
           <section key={key} className="space-y-2.5">
             <h2 className="font-display text-sm sm:text-[15px] font-semibold text-zinc-950 flex items-center gap-2">
-              <Building2 className="w-4 h-4 text-zinc-400 shrink-0" />
+              <Building2 className="w-4 h-4 text-zinc-500 shrink-0" />
               <span>About {job.companyName || 'the Company'}</span>
             </h2>
             <p className="text-[14.5px] sm:text-[15px] text-zinc-700 leading-[1.7] max-w-[66ch] whitespace-pre-line">
@@ -524,7 +524,7 @@ export const JobPostingPreview: React.FC<JobPostingPreviewProps> = ({
               >
                 {workingFacts.map((fact) => (
                   <div key={fact.label} className="min-w-0">
-                    <dt className="text-[11px] font-medium text-zinc-500">{fact.label}</dt>
+                    <dt className="text-xs font-medium text-zinc-500">{fact.label}</dt>
                     <dd className="mt-0.5 text-[13px] font-medium text-zinc-900 leading-snug">
                       {fact.value}
                     </dd>
@@ -579,7 +579,7 @@ export const JobPostingPreview: React.FC<JobPostingPreviewProps> = ({
     <article
       className={`min-w-0 ${
         mode === 'studio'
-          ? `bg-white border border-zinc-950/[0.08] rounded-xl ${
+          ? `bg-white border border-zinc-200/80 rounded-xl ${
               isCompact ? 'max-w-[390px] mx-auto p-5' : 'p-6 sm:p-8'
             }`
           : ''
@@ -656,19 +656,19 @@ export const JobPostingPreview: React.FC<JobPostingPreviewProps> = ({
           <div className="flex flex-wrap items-center gap-x-4 gap-y-1.5 text-xs sm:text-[13px] text-zinc-600 pt-0.5">
             {job.location && (
               <span className="inline-flex items-center gap-1.5">
-                <MapPin className="w-3.5 h-3.5 text-zinc-400 shrink-0" />
+                <MapPin className="w-3.5 h-3.5 text-zinc-500 shrink-0" />
                 <span>{job.location}</span>
               </span>
             )}
             {(pd.workSchedule || pd.workingDays) && (
               <span className="inline-flex items-center gap-1.5">
-                <Clock className="w-3.5 h-3.5 text-zinc-400 shrink-0" />
+                <Clock className="w-3.5 h-3.5 text-zinc-500 shrink-0" />
                 <span>{pd.workSchedule || pd.workingDays}</span>
               </span>
             )}
             {showVacancies && typeof pd.vacancies === 'number' && pd.vacancies >= 1 && (
               <span className="inline-flex items-center gap-1.5 font-mono tabular-nums">
-                <Users className="w-3.5 h-3.5 text-zinc-400 shrink-0" />
+                <Users className="w-3.5 h-3.5 text-zinc-500 shrink-0" />
                 <span>
                   {pd.vacancies} {pd.vacancies === 1 ? 'opening' : 'openings'}
                 </span>
@@ -676,7 +676,7 @@ export const JobPostingPreview: React.FC<JobPostingPreviewProps> = ({
             )}
             {formattedDeadline && (
               <span className="inline-flex items-center gap-1.5 font-mono tabular-nums">
-                <Calendar className="w-3.5 h-3.5 text-zinc-400 shrink-0" />
+                <Calendar className="w-3.5 h-3.5 text-zinc-500 shrink-0" />
                 <span>Closes {formattedDeadline}</span>
               </span>
             )}
@@ -686,13 +686,13 @@ export const JobPostingPreview: React.FC<JobPostingPreviewProps> = ({
         {/* Structured Fact Grid */}
         {metaItems.length > 0 && (
           <dl
-            className={`grid gap-x-6 gap-y-4 py-5 border-y border-zinc-950/[0.08] ${
+            className={`grid gap-x-6 gap-y-4 py-5 border-y border-zinc-200/80 ${
               isCompact ? 'grid-cols-2' : 'grid-cols-2 sm:grid-cols-3'
             }`}
           >
             {metaItems.map((fact) => (
               <div key={fact.label} className="min-w-0">
-                <dt className="text-[11px] font-medium text-zinc-500">{fact.label}</dt>
+                <dt className="text-xs font-medium text-zinc-500">{fact.label}</dt>
                 <dd
                   className={`mt-1 text-[13px] font-semibold text-zinc-950 leading-snug break-words ${
                     fact.mono ? 'font-mono tabular-nums' : ''
@@ -723,14 +723,14 @@ export const JobPostingPreview: React.FC<JobPostingPreviewProps> = ({
       {renderedSections.map((entry, idx) => (
         <div
           key={entry.key}
-          className={idx > 0 ? 'pt-6 border-t border-zinc-950/[0.08]' : ''}
+          className={idx > 0 ? 'pt-6 border-t border-zinc-200/80' : ''}
         >
           {entry.node}
         </div>
       ))}
 
       {/* Application Instructions */}
-      <footer className="pt-6 border-t border-zinc-950/[0.08] space-y-3 max-w-[66ch]">
+      <footer className="pt-6 border-t border-zinc-200/80 space-y-3 max-w-[66ch]">
         <h2 className="font-display text-sm sm:text-[15px] font-semibold text-zinc-950">
           How to Apply
         </h2>

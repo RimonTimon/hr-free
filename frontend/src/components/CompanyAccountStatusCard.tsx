@@ -364,7 +364,7 @@ export const CompanyAccountStatusCard: React.FC<CompanyAccountStatusCardProps> =
               <div className="flex flex-wrap items-center gap-x-2 gap-y-0.5">
                 <h2 className="text-sm font-semibold text-zinc-950">Pending Administrator Review</h2>
                 {dateLabel && (
-                  <span className="font-mono text-[11px] text-zinc-500 tabular-nums">
+                  <span className="font-mono text-xs text-zinc-500 tabular-nums">
                     {dateLabel}
                   </span>
                 )}
@@ -395,7 +395,7 @@ export const CompanyAccountStatusCard: React.FC<CompanyAccountStatusCardProps> =
               <div className="flex flex-wrap items-center gap-x-2.5 gap-y-0.5">
                 <h2 className="text-sm font-semibold text-red-950">Company Account Rejected</h2>
                 {dateLabel && (
-                  <span className="font-mono text-[11px] text-red-700/90 tabular-nums">
+                  <span className="font-mono text-xs text-red-700/90 tabular-nums">
                     Rejected {dateLabel}
                   </span>
                 )}
@@ -406,7 +406,7 @@ export const CompanyAccountStatusCard: React.FC<CompanyAccountStatusCardProps> =
 
               {(notification.reasons.length > 0 || notification.adminNote) && (
                 <div className="rounded-lg border border-red-200/80 bg-white/75 px-3 py-2 space-y-1 text-xs text-red-950">
-                  <p className="font-semibold text-[11px] text-red-800">Reason</p>
+                  <p className="font-semibold text-xs text-red-800">Reason</p>
                   {notification.reasons.length === 1 ? (
                     <p className="leading-relaxed">{notification.reasons[0]}</p>
                   ) : notification.reasons.length > 1 ? (
@@ -469,7 +469,7 @@ export const CompanyAccountStatusCard: React.FC<CompanyAccountStatusCardProps> =
               <div className="flex flex-wrap items-center gap-x-2.5 gap-y-0.5">
                 <h2 className="text-sm font-semibold text-orange-950">Company Account Suspended</h2>
                 {dateLabel && (
-                  <span className="font-mono text-[11px] text-orange-800/90 tabular-nums">
+                  <span className="font-mono text-xs text-orange-800/90 tabular-nums">
                     Suspended {dateLabel}
                   </span>
                 )}
@@ -482,7 +482,7 @@ export const CompanyAccountStatusCard: React.FC<CompanyAccountStatusCardProps> =
                 <div className="rounded-lg border border-orange-200/80 bg-white/75 px-3 py-2 space-y-1 text-xs text-orange-950">
                   {notification.reasons.length > 0 && (
                     <>
-                      <p className="font-semibold text-[11px] text-orange-800">
+                      <p className="font-semibold text-xs text-orange-800">
                         {notification.reasons.length > 1 ? 'Suspension reasons' : 'Suspension reason'}
                       </p>
                       {notification.reasons.length === 1 ? (
@@ -504,7 +504,7 @@ export const CompanyAccountStatusCard: React.FC<CompanyAccountStatusCardProps> =
                 </div>
               )}
 
-              <p className="text-[11px] text-orange-900/90 leading-relaxed">
+              <p className="text-xs text-orange-900/90 leading-relaxed">
                 <span className="font-semibold">Restricted features:</span> publishing new job posts, AI CV screening, mock interview generation, and candidate email invitations.
               </p>
             </div>
@@ -540,7 +540,7 @@ export const CompanyAccountStatusCard: React.FC<CompanyAccountStatusCardProps> =
               <div className="flex flex-wrap items-center gap-x-2.5 gap-y-0.5">
                 <h2 className="text-sm font-semibold text-sky-950">Company Account Under Review</h2>
                 {dateLabel && (
-                  <span className="font-mono text-[11px] text-sky-800/90 tabular-nums">
+                  <span className="font-mono text-xs text-sky-800/90 tabular-nums">
                     Started {dateLabel}
                   </span>
                 )}
@@ -551,7 +551,7 @@ export const CompanyAccountStatusCard: React.FC<CompanyAccountStatusCardProps> =
 
               {(notification.reasons.length > 0 || notification.adminNote) && (
                 <div className="rounded-lg border border-sky-200/80 bg-white/75 px-3 py-2 space-y-1 text-xs text-sky-950">
-                  <p className="font-semibold text-[11px] text-sky-800">Review reason</p>
+                  <p className="font-semibold text-xs text-sky-800">Review reason</p>
                   {notification.reasons.length === 1 ? (
                     <p className="leading-relaxed">{notification.reasons[0]}</p>
                   ) : notification.reasons.length > 1 ? (
@@ -569,7 +569,7 @@ export const CompanyAccountStatusCard: React.FC<CompanyAccountStatusCardProps> =
                 </div>
               )}
 
-              <p className="text-[11px] text-sky-900/90 leading-relaxed">
+              <p className="text-xs text-sky-900/90 leading-relaxed">
                 You can continue using HireMe normally during this review unless an Admin separately restricts specific features.
               </p>
             </div>
@@ -607,7 +607,7 @@ export const CompanyAccountStatusCard: React.FC<CompanyAccountStatusCardProps> =
             <div className="flex flex-wrap items-center gap-x-2.5 gap-y-0.5">
               <h2 className="text-sm font-semibold text-emerald-950">Company Account Reactivated</h2>
               {dateLabel && (
-                <span className="font-mono text-[11px] text-emerald-800/90 tabular-nums">
+                <span className="font-mono text-xs text-emerald-800/90 tabular-nums">
                   Reactivated {dateLabel}
                 </span>
               )}
@@ -616,7 +616,7 @@ export const CompanyAccountStatusCard: React.FC<CompanyAccountStatusCardProps> =
               Your company account has been successfully reactivated. You can now continue using HireMe.
             </p>
             {(notification.reasons.length > 0 || notification.adminNote) && (
-              <p className="text-[11px] text-emerald-800 leading-relaxed">
+              <p className="text-xs text-emerald-800 leading-relaxed">
                 {notification.reasons.join(' ')}
                 {notification.adminNote ? ` ${notification.adminNote}` : ''}
               </p>

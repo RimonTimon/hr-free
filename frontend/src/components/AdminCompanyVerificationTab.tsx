@@ -435,28 +435,27 @@ export const AdminCompanyVerificationTab: React.FC<AdminCompanyVerificationTabPr
   const selectedLive = selected ? computeCompanyCompletion(selected) : null;
 
   return (
-    <div className="space-y-4">
-      <div className="border border-zinc-200 bg-white rounded-2xl p-5 space-y-4">
-        <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
-          <div>
-            <h2 className="text-base font-semibold text-zinc-950">Company Verification Review</h2>
-            <p className="text-xs text-zinc-500 mt-0.5">
-              Completion percentages are recalculated live from company fields. Only Super Admins can approve, reject, suspend, or revoke the public Verified badge.
-            </p>
-          </div>
-          <div className="relative w-full sm:w-64">
-            <Search className="w-3.5 h-3.5 text-zinc-400 absolute left-3 top-1/2 -translate-y-1/2" />
+    <div className="space-y-6">
+      {/* Search & Status Filter Toolbar */}
+      <div className="bg-white border border-zinc-200 rounded-xl p-4 sm:p-5 space-y-4">
+        <div className="flex flex-col md:flex-row md:items-center justify-between gap-3">
+          <div className="relative flex-1 max-w-md">
+            <Search className="w-4 h-4 text-zinc-400 absolute left-3 top-1/2 -translate-y-1/2 pointer-events-none" />
             <input
               type="text"
               value={searchQuery}
               onChange={(e) => setSearchQuery(e.target.value)}
-              placeholder="Search company, email, city..."
-              className="w-full border border-zinc-200 rounded-lg pl-8 pr-3 py-1.5 text-xs focus:border-zinc-900 focus:outline-none"
+              placeholder="Search company, email, industry, or city..."
+              className="saas-input pl-9 h-9 text-[13px]"
             />
           </div>
+          <p className="text-xs text-zinc-500 tabular-nums shrink-0">
+            Showing <span className="font-semibold text-zinc-900">{filtered.length}</span> of{' '}
+            {enriched.length} profiles
+          </p>
         </div>
 
-        <div className="flex flex-wrap gap-1.5">
+        <div className="flex flex-wrap items-center gap-1 p-1 bg-zinc-100 rounded-lg w-fit max-w-full">
           {FILTER_OPTIONS.map((opt) => {
             const active = filterStatus === opt.key;
             return (
@@ -464,136 +463,197 @@ export const AdminCompanyVerificationTab: React.FC<AdminCompanyVerificationTabPr
                 key={opt.key}
                 type="button"
                 onClick={() => setFilterStatus(opt.key)}
-                className={`px-2.5 py-1 text-[11px] font-medium border transition-colors cursor-pointer ${
+                className={`px-3 py-1.5 rounded-md text-xs font-medium transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
                   active
-                    ? 'border-zinc-900 bg-zinc-900 text-white'
-                    : 'border-zinc-200 bg-white text-zinc-600 hover:text-zinc-950'
+                    ? 'bg-white text-zinc-950 shadow-xs'
+                    : 'text-zinc-600 hover:text-zinc-950'
                 }`}
               >
-                {opt.label} ({counts[opt.key] || 0})
+                {opt.label}{' '}
+                <span className={`tabular-nums ${active ? 'text-zinc-500' : 'text-zinc-400'}`}>
+                  {counts[opt.key] || 0}
+                </span>
               </button>
             );
           })}
         </div>
       </div>
 
-      <div className="grid grid-cols-1 lg:grid-cols-12 gap-4 items-start">
+      <div className="grid grid-cols-1 xl:grid-cols-12 gap-6 items-start">
         {/* Queue List */}
-        <div className="lg:col-span-5 border border-zinc-200 bg-white rounded-2xl overflow-hidden divide-y divide-zinc-100">
-          {loading ? (
-            <div className="p-8 text-center text-xs text-zinc-500">Loading company profiles...</div>
-          ) : filtered.length === 0 ? (
-            <div className="p-8 text-center text-xs text-zinc-500">
-              No company profiles match this filter.
-            </div>
-          ) : (
-            filtered.map(({ doc: c, liveCompletion }) => {
-              const meta = VERIFICATION_STATUS_META[c.companyVerificationStatus];
-              const isSelected = c.companyId === selectedId;
-              return (
-                <button
-                  key={c.companyId}
-                  type="button"
-                  onClick={() => setSelectedId(c.companyId)}
-                  className={`w-full text-left p-4 transition-colors cursor-pointer ${
-                    isSelected ? 'bg-zinc-100' : 'hover:bg-zinc-50'
-                  }`}
-                >
-                  <div className="flex items-start justify-between gap-2">
-                    <div className="min-w-0">
-                      <div className="flex items-center gap-1.5">
-                        <span className="text-sm font-semibold text-zinc-950 truncate">
-                          {c.companyName}
-                        </span>
-                        {c.companyVerificationStatus === 'verified' && <VerifiedCompanyBadge showLabel={false} />}
+        <div className="xl:col-span-5 bg-white border border-zinc-200 rounded-xl overflow-hidden">
+          <div className="px-5 py-3.5 border-b border-zinc-100 flex items-center justify-between">
+            <h3 className="text-[13px] font-semibold text-zinc-950">Review Queue</h3>
+            <span className="text-xs text-zinc-500 tabular-nums">{filtered.length}</span>
+          </div>
+          <div className="divide-y divide-zinc-100 max-h-[640px] overflow-y-auto">
+            {loading ? (
+              <div className="p-8 space-y-3">
+                {[1, 2, 3].map((i) => (
+                  <div key={i} className="space-y-2 animate-pulse">
+                    <div className="h-4 bg-zinc-100 rounded w-2/3" />
+                    <div className="h-3 bg-zinc-100 rounded w-1/2" />
+                  </div>
+                ))}
+              </div>
+            ) : filtered.length === 0 ? (
+              <div className="p-10 text-center space-y-1">
+                <p className="text-sm font-medium text-zinc-900">No matching profiles</p>
+                <p className="text-xs text-zinc-500">
+                  Adjust the search query or status filter to view company profiles.
+                </p>
+              </div>
+            ) : (
+              filtered.map(({ doc: c, liveCompletion }) => {
+                const meta = VERIFICATION_STATUS_META[c.companyVerificationStatus];
+                const isSelected = c.companyId === selectedId;
+                return (
+                  <button
+                    key={c.companyId}
+                    type="button"
+                    onClick={() => setSelectedId(c.companyId)}
+                    className={`w-full text-left px-5 py-4 transition-colors cursor-pointer ${
+                      isSelected ? 'bg-zinc-50' : 'hover:bg-zinc-50/60'
+                    }`}
+                  >
+                    <div className="flex items-start justify-between gap-3">
+                      <div className="min-w-0">
+                        <div className="flex items-center gap-1.5">
+                          <span className={`text-sm font-semibold truncate ${isSelected ? 'text-zinc-950' : 'text-zinc-900'}`}>
+                            {c.companyName}
+                          </span>
+                          {c.companyVerificationStatus === 'verified' && <VerifiedCompanyBadge showLabel={false} />}
+                        </div>
+                        <p className="text-xs text-zinc-500 truncate mt-0.5">
+                          {[c.industry, c.city, c.country].filter(Boolean).join(' · ') || 'No industry or location added'}
+                        </p>
                       </div>
-                      <p className="text-[11px] text-zinc-500 truncate mt-0.5">
-                        {[c.industry, c.city, c.country].filter(Boolean).join(' · ') || 'No industry/location'}
-                      </p>
+                      <span className="text-xs font-semibold tabular-nums text-zinc-900 shrink-0 mt-0.5">
+                        {liveCompletion.overallPercentage}%
+                      </span>
                     </div>
-                    <span className="text-xs font-semibold tabular-nums text-zinc-900 shrink-0">
-                      {liveCompletion.overallPercentage}%
-                    </span>
-                  </div>
-                  <div className="mt-2 flex items-center justify-between gap-2">
-                    <span className={`inline-flex border px-1.5 py-0.5 text-[10px] font-medium ${meta.toneClass}`}>
-                      {meta.label}
-                    </span>
-                    <span className="text-[10px] text-zinc-400">
-                      {liveCompletion.requiredComplete ? 'Required complete' : `${liveCompletion.missingRequired.length} req. missing`}
-                    </span>
-                  </div>
-                </button>
-              );
-            })
-          )}
+
+                    <div className="mt-2.5 h-1.5 w-full rounded-full bg-zinc-100 overflow-hidden">
+                      <div
+                        className={`h-full rounded-full transition-all ${
+                          liveCompletion.overallPercentage >= VERIFICATION_ELIGIBLE_THRESHOLD
+                            ? 'bg-emerald-600'
+                            : 'bg-zinc-400'
+                        }`}
+                        style={{ width: `${Math.min(100, Math.max(0, liveCompletion.overallPercentage))}%` }}
+                      />
+                    </div>
+
+                    <div className="mt-2 flex items-center justify-between gap-2 text-xs text-zinc-500">
+                      <span className="font-medium text-zinc-700">
+                        {meta.label}
+                      </span>
+                      <span>
+                        {liveCompletion.requiredComplete
+                          ? 'Required complete'
+                          : `${liveCompletion.missingRequired.length} required missing`}
+                      </span>
+                    </div>
+                  </button>
+                );
+              })
+            )}
+          </div>
         </div>
 
         {/* Detail Review Pane */}
-        <div className="lg:col-span-7 border border-zinc-200 bg-white rounded-2xl p-5 sm:p-6">
+        <div className="xl:col-span-7 bg-white border border-zinc-200 rounded-xl p-5 sm:p-6">
           {!selected || !selectedLive ? (
-            <div className="py-12 text-center text-xs text-zinc-500">
-              Select a company profile on the left to review business details, private documents, and verification actions.
+            <div className="py-16 text-center max-w-sm mx-auto space-y-2">
+              <ShieldCheck className="w-8 h-8 text-zinc-300 mx-auto" />
+              <p className="text-sm font-semibold text-zinc-900">Select a company to review</p>
+              <p className="text-[13px] text-zinc-500 leading-relaxed">
+                Choose a profile from the review queue to inspect business details, submitted documents, completion score, and verification actions.
+              </p>
             </div>
           ) : (
-            <div className="space-y-5">
-              <div className="flex flex-wrap items-start justify-between gap-3 border-b border-zinc-100 pb-4">
-                <div>
+            <div className="space-y-6">
+              {/* Header */}
+              <div className="flex flex-wrap items-start justify-between gap-4 border-b border-zinc-100 pb-5">
+                <div className="space-y-1.5 min-w-0">
                   <div className="flex flex-wrap items-center gap-2">
-                    <h3 className="text-lg font-semibold text-zinc-950">{selected.companyName}</h3>
+                    <h3 className="font-display text-lg font-semibold text-zinc-950 tracking-tight">
+                      {selected.companyName}
+                    </h3>
                     {selected.companyVerificationStatus === 'verified' && <VerifiedCompanyBadge size="md" />}
-                    <span className={`border px-2 py-0.5 text-[11px] font-medium ${VERIFICATION_STATUS_META[selected.companyVerificationStatus].toneClass}`}>
+                  </div>
+                  <div className="flex flex-wrap items-center gap-x-2 gap-y-1 text-xs text-zinc-600">
+                    <span className="font-medium text-zinc-900">
                       {VERIFICATION_STATUS_META[selected.companyVerificationStatus].label}
                     </span>
-                  </div>
-                  <p className="text-xs text-zinc-500 mt-1">
-                    Live completion: <span className="font-semibold text-zinc-900 tabular-nums">{selectedLive.overallPercentage}%</span>
-                    {' '}· Required complete: <span className="font-medium">{selectedLive.requiredComplete ? 'Yes' : 'No'}</span>
+                    <span aria-hidden="true" className="text-zinc-300">·</span>
+                    <span className="tabular-nums">
+                      {selectedLive.overallPercentage}% complete
+                    </span>
+                    <span aria-hidden="true" className="text-zinc-300">·</span>
+                    <span>
+                      {selectedLive.requiredComplete ? 'Required fields complete' : `${selectedLive.missingRequired.length} required missing`}
+                    </span>
                     {selected.companyVerificationStatus === 'verified' && selected.trustedBadgeSource && (
                       <>
-                        {' '}· Badge source:{' '}
-                        <span className="font-semibold text-emerald-800">
+                        <span aria-hidden="true" className="text-zinc-300">·</span>
+                        <span className="font-medium text-emerald-700">
                           {resolveTrustSourceLabel(selected.trustedBadgeSource)}
                         </span>
                       </>
                     )}
-                  </p>
+                  </div>
                 </div>
                 <a
                   href={`/company/${encodeURIComponent(selected.companyId)}`}
                   target="_blank"
                   rel="noreferrer"
-                  className="inline-flex items-center gap-1 border border-zinc-200 px-2.5 py-1.5 text-xs font-medium text-zinc-800 hover:bg-zinc-50"
+                  className="saas-btn-secondary px-3 py-1.5 text-xs whitespace-nowrap shrink-0"
                 >
-                  Public Page <ExternalLink className="w-3 h-3" />
+                  <span>Public Page</span>
+                  <ExternalLink className="w-3.5 h-3.5" />
                 </a>
+              </div>
+
+              {/* Completion Bar & Badge Status */}
+              <div className="space-y-3">
+                <div className="flex items-center justify-between text-xs">
+                  <span className="font-medium text-zinc-700">Profile Completion (live calculated)</span>
+                  <span className="font-semibold text-zinc-950 tabular-nums">{selectedLive.overallPercentage}%</span>
+                </div>
+                <div className="h-2 w-full rounded-full bg-zinc-100 overflow-hidden">
+                  <div
+                    className={`h-full rounded-full transition-all ${
+                      selectedLive.overallPercentage >= VERIFICATION_ELIGIBLE_THRESHOLD
+                        ? 'bg-emerald-600'
+                        : 'bg-zinc-900'
+                    }`}
+                    style={{ width: `${Math.min(100, Math.max(0, selectedLive.overallPercentage))}%` }}
+                  />
+                </div>
               </div>
 
               {isSuperAdmin && (
                 <div
-                  className={`border p-3.5 flex flex-col sm:flex-row sm:items-center justify-between gap-3 ${
+                  className={`rounded-xl border p-4 flex flex-col sm:flex-row sm:items-center justify-between gap-4 ${
                     selected.companyVerificationStatus === 'verified'
-                      ? 'border-emerald-200 bg-emerald-50/70'
-                      : 'border-zinc-200 bg-zinc-50'
+                      ? 'border-emerald-200 bg-emerald-50/60'
+                      : 'border-zinc-200 bg-zinc-50/80'
                   }`}
                 >
-                  <div className="space-y-0.5 text-xs">
-                    <div className="flex flex-wrap items-center gap-2">
-                      <span className="font-semibold text-zinc-950">Trusted Badge Control</span>
-                      <span className="text-[11px] font-medium text-zinc-700">
-                        {selectedLive.overallPercentage >= 100
-                          ? '100% Complete — Eligible'
-                          : selectedLive.overallPercentage >= VERIFICATION_ELIGIBLE_THRESHOLD
-                            ? `${selectedLive.overallPercentage}% Complete (95%+ Eligible)`
-                            : `${selectedLive.overallPercentage}% Complete — Admin Trust Override`}
+                  <div className="space-y-1">
+                    <p className="text-[13px] font-semibold text-zinc-950">
+                      Public Verified Badge{' '}
+                      <span className={`font-normal ${selected.companyVerificationStatus === 'verified' ? 'text-emerald-700' : 'text-zinc-500'}`}>
+                        · {selected.companyVerificationStatus === 'verified' ? 'Enabled' : 'Hidden'}
                       </span>
-                    </div>
-                    <p className="text-[11px] text-zinc-600">
+                    </p>
+                    <p className="text-xs text-zinc-600 leading-relaxed">
                       {selected.companyVerificationStatus === 'verified'
-                        ? `Badge is currently ON${selected.trustedBadgeSource ? ` via ${resolveTrustSourceLabel(selected.trustedBadgeSource)}` : ''}. Shown on all job posts and public career pages.`
+                        ? `Displayed on all job posts and the public company profile${selected.trustedBadgeSource ? ` (${resolveTrustSourceLabel(selected.trustedBadgeSource)})` : ''}.`
                         : selectedLive.overallPercentage >= VERIFICATION_ELIGIBLE_THRESHOLD
-                          ? 'Profile meets the 95%+ threshold. Toggle ON to grant the Trusted / Verified badge and notify the company.'
-                          : 'Below 95% completion. Super Admins can still toggle ON the badge via Admin Trust Override.'}
+                          ? `Meets the ${VERIFICATION_ELIGIBLE_THRESHOLD}% eligibility threshold. Enabling notifies the company by email.`
+                          : `Below the ${VERIFICATION_ELIGIBLE_THRESHOLD}% threshold. You can still grant the badge using Admin Trust Override.`}
                     </p>
                   </div>
                   <button
@@ -613,97 +673,163 @@ export const AdminCompanyVerificationTab: React.FC<AdminCompanyVerificationTabPr
                         void performVerificationAction('verified', 'verified', false, source);
                       }
                     }}
-                    className={`inline-flex items-center justify-center gap-1.5 px-3.5 py-2 text-xs font-medium shrink-0 disabled:opacity-50 transition-colors cursor-pointer ${
+                    className={`inline-flex items-center justify-center gap-1.5 rounded-lg px-4 py-2 text-xs font-semibold shrink-0 disabled:opacity-50 transition-colors whitespace-nowrap cursor-pointer ${
                       selected.companyVerificationStatus === 'verified'
-                        ? 'border border-red-300 bg-white text-red-800 hover:bg-red-50'
+                        ? 'border border-red-200 bg-white text-red-700 hover:bg-red-50'
                         : 'bg-emerald-700 text-white hover:bg-emerald-800'
                     }`}
                   >
                     <ShieldCheck className="w-3.5 h-3.5" />
-                    {selected.companyVerificationStatus === 'verified'
-                      ? 'Turn Off Trusted Badge'
-                      : 'Turn On Trusted Badge'}
+                    <span>
+                      {selected.companyVerificationStatus === 'verified'
+                        ? 'Disable Badge'
+                        : 'Grant Verified Badge'}
+                    </span>
                   </button>
                 </div>
               )}
 
               {feedback && (
                 <div
-                  className={`flex items-start gap-2 border px-3 py-2 text-xs ${
+                  role="status"
+                  className={`flex items-start gap-2.5 rounded-lg border px-3.5 py-2.5 text-[13px] ${
                     feedback.type === 'ok'
                       ? 'border-emerald-200 bg-emerald-50 text-emerald-950'
                       : 'border-red-200 bg-red-50 text-red-950'
                   }`}
                 >
                   {feedback.type === 'ok' ? (
-                    <Check className="w-3.5 h-3.5 mt-0.5 text-emerald-700 shrink-0" />
+                    <Check className="w-4 h-4 mt-0.5 text-emerald-700 shrink-0" />
                   ) : (
-                    <AlertCircle className="w-3.5 h-3.5 mt-0.5 text-red-700 shrink-0" />
+                    <AlertCircle className="w-4 h-4 mt-0.5 text-red-700 shrink-0" />
                   )}
                   <span>{feedback.text}</span>
                 </div>
               )}
 
               {/* Private & Public Profile Snapshot */}
-              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 text-xs">
-                <div className="border border-zinc-100 bg-zinc-50 p-3 space-y-1">
-                  <p className="text-[10px] uppercase tracking-wider text-zinc-500 font-semibold">Business Details</p>
-                  <p><span className="text-zinc-500">Industry:</span> {selected.industry || '—'}</p>
-                  <p><span className="text-zinc-500">Type:</span> {selected.companyType || '—'}</p>
-                  <p><span className="text-zinc-500">Size:</span> {selected.companySize || '—'}</p>
-                  <p><span className="text-zinc-500">Founded:</span> {selected.foundedYear || '—'}</p>
-                  <p className="truncate"><span className="text-zinc-500">Website:</span> {selected.website || '—'}</p>
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+                <div className="rounded-xl border border-zinc-200/80 bg-zinc-50/60 p-4 space-y-2.5">
+                  <p className="text-xs font-semibold text-zinc-900">Business Details</p>
+                  <dl className="space-y-1.5 text-[13px]">
+                    <div className="flex justify-between gap-3">
+                      <dt className="text-zinc-500 shrink-0">Industry</dt>
+                      <dd className="text-zinc-900 text-right truncate">{selected.industry || '—'}</dd>
+                    </div>
+                    <div className="flex justify-between gap-3">
+                      <dt className="text-zinc-500 shrink-0">Type</dt>
+                      <dd className="text-zinc-900 text-right truncate">{selected.companyType || '—'}</dd>
+                    </div>
+                    <div className="flex justify-between gap-3">
+                      <dt className="text-zinc-500 shrink-0">Size</dt>
+                      <dd className="text-zinc-900 text-right tabular-nums">{selected.companySize || '—'}</dd>
+                    </div>
+                    <div className="flex justify-between gap-3">
+                      <dt className="text-zinc-500 shrink-0">Founded</dt>
+                      <dd className="text-zinc-900 text-right tabular-nums">{selected.foundedYear || '—'}</dd>
+                    </div>
+                    <div className="flex justify-between gap-3">
+                      <dt className="text-zinc-500 shrink-0">Website</dt>
+                      <dd className="text-zinc-900 text-right truncate">{selected.website || '—'}</dd>
+                    </div>
+                  </dl>
                 </div>
-                <div className="border border-zinc-100 bg-zinc-50 p-3 space-y-1">
-                  <p className="text-[10px] uppercase tracking-wider text-zinc-500 font-semibold inline-flex items-center gap-1">
-                    <Lock className="w-3 h-3" /> Private Contact & Reg.
+
+                <div className="rounded-xl border border-zinc-200/80 bg-zinc-50/60 p-4 space-y-2.5">
+                  <p className="text-xs font-semibold text-zinc-900 inline-flex items-center gap-1.5">
+                    <Lock className="w-3.5 h-3.5 text-zinc-500" />
+                    <span>Private Contact &amp; Registration</span>
                   </p>
-                  <p className="truncate"><span className="text-zinc-500">Email:</span> {selected.officialEmail || '—'}</p>
-                  <p><span className="text-zinc-500">Phone:</span> {selected.officialPhone || '—'}</p>
-                  <p><span className="text-zinc-500">Role:</span> {selected.contactPersonRole || '—'}</p>
-                  <p><span className="text-zinc-500">Reg. ID:</span> {selected.registrationNumber || '—'}</p>
-                  <p><span className="text-zinc-500">HQ:</span> {[selected.headquarters, selected.city, selected.country].filter(Boolean).join(', ') || '—'}</p>
+                  <dl className="space-y-1.5 text-[13px]">
+                    <div className="flex justify-between gap-3">
+                      <dt className="text-zinc-500 shrink-0">Email</dt>
+                      <dd className="text-zinc-900 text-right truncate">{selected.officialEmail || '—'}</dd>
+                    </div>
+                    <div className="flex justify-between gap-3">
+                      <dt className="text-zinc-500 shrink-0">Phone</dt>
+                      <dd className="text-zinc-900 text-right tabular-nums">{selected.officialPhone || '—'}</dd>
+                    </div>
+                    <div className="flex justify-between gap-3">
+                      <dt className="text-zinc-500 shrink-0">Role</dt>
+                      <dd className="text-zinc-900 text-right truncate">{selected.contactPersonRole || '—'}</dd>
+                    </div>
+                    <div className="flex justify-between gap-3">
+                      <dt className="text-zinc-500 shrink-0">Reg. ID</dt>
+                      <dd className="text-zinc-900 text-right font-mono text-xs">{selected.registrationNumber || '—'}</dd>
+                    </div>
+                    <div className="flex justify-between gap-3">
+                      <dt className="text-zinc-500 shrink-0">HQ</dt>
+                      <dd className="text-zinc-900 text-right truncate">
+                        {[selected.headquarters, selected.city, selected.country].filter(Boolean).join(', ') || '—'}
+                      </dd>
+                    </div>
+                  </dl>
                 </div>
               </div>
 
               {selected.description && (
-                <div className="text-xs space-y-1 border border-zinc-100 p-3">
-                  <p className="text-[10px] uppercase tracking-wider text-zinc-500 font-semibold">About Company</p>
-                  {selected.tagline && <p className="font-medium text-zinc-900">{selected.tagline}</p>}
-                  <p className="text-zinc-700 leading-relaxed whitespace-pre-line">{selected.description}</p>
+                <div className="space-y-1.5 pt-1">
+                  <p className="text-xs font-semibold text-zinc-900">About Company</p>
+                  {selected.tagline && (
+                    <p className="text-[13px] font-medium text-zinc-800">{selected.tagline}</p>
+                  )}
+                  <p className="text-[13px] text-zinc-600 leading-relaxed whitespace-pre-line">
+                    {selected.description}
+                  </p>
                 </div>
               )}
 
               {(selectedLive.missingRequired.length > 0 || selectedLive.missingOptional.length > 0) && (
-                <div className="border border-amber-200 bg-amber-50 p-3 text-xs space-y-1">
-                  <p className="font-semibold text-amber-950">Missing Fields</p>
+                <div className="rounded-xl border border-amber-200 bg-amber-50/70 p-4 text-[13px] space-y-1.5">
+                  <p className="text-xs font-semibold text-amber-950">Missing Profile Fields</p>
                   {selectedLive.missingRequired.length > 0 && (
-                    <p className="text-red-900">Required: {selectedLive.missingRequired.join(', ')}</p>
+                    <p className="text-red-900">
+                      <span className="font-medium">Required:</span> {selectedLive.missingRequired.join(', ')}
+                    </p>
                   )}
                   {selectedLive.missingOptional.length > 0 && (
-                    <p className="text-amber-900">Optional: {selectedLive.missingOptional.join(', ')}</p>
+                    <p className="text-amber-900">
+                      <span className="font-medium">Optional:</span> {selectedLive.missingOptional.join(', ')}
+                    </p>
                   )}
                 </div>
               )}
 
               {/* Private Documents */}
-              <div className="space-y-2">
-                <p className="text-xs font-semibold text-zinc-900 inline-flex items-center gap-1.5">
-                  <Lock className="w-3.5 h-3.5 text-zinc-500" /> Submitted Verification Documents ({docs.length})
-                </p>
+              <div className="space-y-2.5">
+                <div className="flex items-center justify-between">
+                  <p className="text-xs font-semibold text-zinc-900 inline-flex items-center gap-1.5">
+                    <Lock className="w-3.5 h-3.5 text-zinc-500" />
+                    <span>Submitted Documents</span>
+                  </p>
+                  <span className="text-xs text-zinc-500 tabular-nums">{docs.length}</span>
+                </div>
                 {docs.length === 0 ? (
-                  <p className="text-xs text-zinc-500">No private verification documents attached.</p>
+                  <p className="text-[13px] text-zinc-500">No private verification documents attached.</p>
                 ) : (
-                  <div className="border border-zinc-200 divide-y divide-zinc-100">
+                  <div className="rounded-xl border border-zinc-200 divide-y divide-zinc-100">
                     {docs.map((d) => (
-                      <div key={d.id} className="p-3 flex items-start justify-between gap-3 text-xs">
-                        <div>
-                          <p className="font-medium text-zinc-950">{d.label} <span className="text-zinc-500 font-normal">({d.docType.replace('_', ' ')})</span></p>
-                          {d.referenceNote && <p className="text-zinc-600 mt-0.5">{d.referenceNote}</p>}
+                      <div key={d.id} className="p-3.5 flex items-start justify-between gap-3 text-[13px]">
+                        <div className="min-w-0">
+                          <p className="font-medium text-zinc-950">
+                            {d.label}{' '}
+                            <span className="text-xs text-zinc-500 font-normal">
+                              · {d.docType.replace('_', ' ')}
+                            </span>
+                          </p>
+                          {d.referenceNote && (
+                            <p className="text-xs text-zinc-600 mt-0.5 leading-relaxed">{d.referenceNote}</p>
+                          )}
                         </div>
                         {d.documentUrl && (
-                          <a href={d.documentUrl} target="_blank" rel="noreferrer" className="underline text-zinc-900 shrink-0">
-                            Open
+                          <a
+                            href={d.documentUrl}
+                            target="_blank"
+                            rel="noreferrer"
+                            className="inline-flex items-center gap-1 text-xs font-medium text-zinc-900 hover:underline shrink-0"
+                          >
+                            <span>Open</span>
+                            <ExternalLink className="w-3 h-3" />
                           </a>
                         )}
                       </div>
@@ -714,45 +840,49 @@ export const AdminCompanyVerificationTab: React.FC<AdminCompanyVerificationTabPr
 
               {/* Super Admin Decision / Moderator Review Panel */}
               {(isSuperAdmin || isModerator) && (
-                <div className="border-t border-zinc-200 pt-4 space-y-3">
-                  {!isSuperAdmin && isModerator && (
-                    <div className="border border-zinc-200 bg-zinc-50 px-3 py-2 text-[11px] text-zinc-700">
-                      <span className="font-semibold text-zinc-950">Moderator mode:</span> Add internal notes or request changes on pending reviews. Badge decisions require a Super Admin.
-                    </div>
-                  )}
-                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                <div className="border-t border-zinc-100 pt-5 space-y-4">
+                  <div className="flex items-center justify-between gap-2">
+                    <p className="text-sm font-semibold text-zinc-950">Review Decision</p>
+                    {!isSuperAdmin && isModerator && (
+                      <span className="text-xs text-zinc-500">
+                        Moderator mode (notes &amp; change requests only)
+                      </span>
+                    )}
+                  </div>
+
+                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
                     <div>
-                      <label className="block text-[11px] font-medium text-zinc-700 mb-1">
-                        Decision Reason (sent to company)
+                      <label className="block text-xs font-medium text-zinc-700 mb-1.5">
+                        Reason sent to company
                       </label>
                       <textarea
-                        rows={2}
+                        rows={3}
                         value={reasonInput}
                         onChange={(e) => setReasonInput(e.target.value)}
-                        placeholder="Reason for decision or requested changes..."
-                        className="w-full border border-zinc-200 px-2.5 py-1.5 text-xs focus:border-zinc-900 focus:outline-none"
+                        placeholder="Explain your decision or requested updates..."
+                        className="saas-input text-[13px] leading-relaxed"
                       />
                     </div>
                     <div>
-                      <label className="block text-[11px] font-medium text-zinc-700 mb-1">
-                        Internal Note (staff only)
+                      <label className="block text-xs font-medium text-zinc-700 mb-1.5">
+                        Internal staff note (private)
                       </label>
                       <textarea
-                        rows={2}
+                        rows={3}
                         value={adminNotesInput}
                         onChange={(e) => setAdminNotesInput(e.target.value)}
-                        placeholder="Internal verification checks..."
-                        className="w-full border border-zinc-200 px-2.5 py-1.5 text-xs focus:border-zinc-900 focus:outline-none"
+                        placeholder="Record internal verification findings..."
+                        className="saas-input text-[13px] leading-relaxed"
                       />
                     </div>
                   </div>
 
-                  <div className="flex flex-wrap gap-2">
+                  <div className="flex flex-wrap items-center gap-2">
                     <button
                       type="button"
                       disabled={acting}
                       onClick={() => void saveInternalNoteOnly()}
-                      className="inline-flex items-center gap-1.5 border border-zinc-200 bg-white px-3 py-1.5 text-xs font-medium text-zinc-800 hover:bg-zinc-50 disabled:opacity-50 cursor-pointer"
+                      className="saas-btn-secondary px-3.5 py-2 text-xs whitespace-nowrap"
                     >
                       Save Note
                     </button>
@@ -761,18 +891,11 @@ export const AdminCompanyVerificationTab: React.FC<AdminCompanyVerificationTabPr
                         <button
                           type="button"
                           disabled={acting}
-                          onClick={() => void performVerificationAction('verified', 'verified', false)}
-                          className="inline-flex items-center gap-1.5 bg-emerald-700 px-3 py-1.5 text-xs font-medium text-white hover:bg-emerald-800 disabled:opacity-50 cursor-pointer"
-                        >
-                          <ShieldCheck className="w-3.5 h-3.5" /> Approve & Verify
-                        </button>
-                        <button
-                          type="button"
-                          disabled={acting}
                           onClick={() => void performVerificationAction('changes_requested', 'changes_requested', true)}
-                          className="inline-flex items-center gap-1.5 border border-amber-300 bg-amber-50 px-3 py-1.5 text-xs font-medium text-amber-950 hover:bg-amber-100 disabled:opacity-50 cursor-pointer"
+                          className="inline-flex items-center gap-1.5 rounded-lg border border-amber-300 bg-amber-50 px-3.5 py-2 text-xs font-medium text-amber-950 hover:bg-amber-100 disabled:opacity-50 whitespace-nowrap cursor-pointer"
                         >
-                          <CheckCircle2 className="w-3.5 h-3.5" /> Request Changes
+                          <CheckCircle2 className="w-3.5 h-3.5" />
+                          <span>Request Changes</span>
                         </button>
                         <button
                           type="button"
@@ -781,9 +904,10 @@ export const AdminCompanyVerificationTab: React.FC<AdminCompanyVerificationTabPr
                             setRejectModalError('');
                             setShowRejectModal(true);
                           }}
-                          className="inline-flex items-center gap-1.5 border border-red-200 bg-red-50 px-3 py-1.5 text-xs font-medium text-red-900 hover:bg-red-100 disabled:opacity-50 cursor-pointer"
+                          className="inline-flex items-center gap-1.5 rounded-lg border border-red-200 bg-red-50 px-3.5 py-2 text-xs font-medium text-red-800 hover:bg-red-100 disabled:opacity-50 whitespace-nowrap cursor-pointer"
                         >
-                          <XCircle className="w-3.5 h-3.5" /> Reject
+                          <XCircle className="w-3.5 h-3.5" />
+                          <span>Reject</span>
                         </button>
                         <button
                           type="button"
@@ -792,16 +916,17 @@ export const AdminCompanyVerificationTab: React.FC<AdminCompanyVerificationTabPr
                             setSuspendModalError('');
                             setShowSuspendModal(true);
                           }}
-                          className="inline-flex items-center gap-1.5 border border-amber-300 bg-amber-50 px-3 py-1.5 text-xs font-medium text-amber-950 hover:bg-amber-100 disabled:opacity-50 cursor-pointer"
+                          className="inline-flex items-center gap-1.5 rounded-lg border border-amber-300 bg-white px-3.5 py-2 text-xs font-medium text-amber-900 hover:bg-amber-50 disabled:opacity-50 whitespace-nowrap cursor-pointer"
                         >
-                          <ShieldAlert className="w-3.5 h-3.5" /> Suspend
+                          <ShieldAlert className="w-3.5 h-3.5" />
+                          <span>Suspend</span>
                         </button>
                         {selected.companyVerificationStatus === 'verified' && (
                           <button
                             type="button"
                             disabled={acting}
                             onClick={() => void performVerificationAction('revoked', 'changes_requested', true)}
-                            className="inline-flex items-center gap-1.5 border border-red-300 bg-white px-3 py-1.5 text-xs font-medium text-red-700 hover:bg-red-50 disabled:opacity-50 cursor-pointer"
+                            className="inline-flex items-center gap-1.5 rounded-lg border border-red-200 bg-white px-3.5 py-2 text-xs font-medium text-red-700 hover:bg-red-50 disabled:opacity-50 whitespace-nowrap cursor-pointer"
                           >
                             Revoke Badge
                           </button>
@@ -813,9 +938,10 @@ export const AdminCompanyVerificationTab: React.FC<AdminCompanyVerificationTabPr
                           type="button"
                           disabled={acting}
                           onClick={() => void performModeratorRequestChanges()}
-                          className="inline-flex items-center gap-1.5 border border-amber-300 bg-amber-50 px-3 py-1.5 text-xs font-medium text-amber-950 hover:bg-amber-100 disabled:opacity-50 cursor-pointer"
+                          className="inline-flex items-center gap-1.5 rounded-lg border border-amber-300 bg-amber-50 px-3.5 py-2 text-xs font-medium text-amber-950 hover:bg-amber-100 disabled:opacity-50 whitespace-nowrap cursor-pointer"
                         >
-                          <CheckCircle2 className="w-3.5 h-3.5" /> Request Changes
+                          <CheckCircle2 className="w-3.5 h-3.5" />
+                          <span>Request Changes</span>
                         </button>
                       )
                     )}
@@ -824,23 +950,29 @@ export const AdminCompanyVerificationTab: React.FC<AdminCompanyVerificationTabPr
               )}
 
               {/* Immutable History Log */}
-              <div className="border-t border-zinc-100 pt-4 space-y-2">
-                <p className="text-xs font-semibold text-zinc-900 inline-flex items-center gap-1.5">
-                  <History className="w-3.5 h-3.5 text-zinc-500" /> Verification History ({logs.length})
-                </p>
+              <div className="border-t border-zinc-100 pt-5 space-y-3">
+                <div className="flex items-center justify-between">
+                  <p className="text-xs font-semibold text-zinc-900 inline-flex items-center gap-1.5">
+                    <History className="w-3.5 h-3.5 text-zinc-500" />
+                    <span>Verification History</span>
+                  </p>
+                  <span className="text-xs text-zinc-500 tabular-nums">{logs.length}</span>
+                </div>
                 {logs.length === 0 ? (
-                  <p className="text-xs text-zinc-500">No verification actions recorded yet.</p>
+                  <p className="text-[13px] text-zinc-500">No verification actions recorded yet.</p>
                 ) : (
-                  <div className="border border-zinc-200 divide-y divide-zinc-100 max-h-56 overflow-y-auto">
+                  <div className="rounded-xl border border-zinc-200 divide-y divide-zinc-100 max-h-64 overflow-y-auto">
                     {logs.map((l) => (
-                      <div key={l.id} className="p-2.5 text-xs space-y-0.5">
-                        <div className="flex justify-between gap-2">
-                          <span className="font-semibold uppercase text-zinc-950">{l.action.replace('_', ' ')}</span>
-                          <span className="text-[10px] text-zinc-500 tabular-nums">{fmtTime(l.createdAt)}</span>
+                      <div key={l.id} className="p-3.5 space-y-1">
+                        <div className="flex flex-wrap items-center justify-between gap-2">
+                          <span className="text-xs font-semibold text-zinc-950 capitalize">
+                            {l.action.replace('_', ' ')}
+                          </span>
+                          <span className="text-xs text-zinc-500 tabular-nums">{fmtTime(l.createdAt)}</span>
                         </div>
-                        <p className="text-zinc-700">{l.reason}</p>
-                        <p className="text-[10px] text-zinc-500">
-                          {l.previousStatus} → {l.nextStatus} · {l.actorEmail} ({l.actorRole})
+                        <p className="text-[13px] text-zinc-700 leading-relaxed">{l.reason}</p>
+                        <p className="text-xs text-zinc-500">
+                          {l.previousStatus} → {l.nextStatus} · {l.actorEmail} ({l.actorRole.replace('_', ' ')})
                         </p>
                       </div>
                     ))}

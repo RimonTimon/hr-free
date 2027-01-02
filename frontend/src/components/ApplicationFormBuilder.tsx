@@ -109,7 +109,7 @@ export const ApplicationFormBuilder: React.FC<ApplicationFormBuilderProps> = ({
 
   return (
     <div className="space-y-5">
-      <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 pb-4 border-b border-zinc-950/[0.08]">
+      <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 pb-4 border-b border-zinc-200/80">
         <div>
           <h4 className="font-display text-sm font-semibold text-zinc-950">
             Custom Application Form ({fields.length}/15)
@@ -141,14 +141,14 @@ export const ApplicationFormBuilder: React.FC<ApplicationFormBuilderProps> = ({
 
       {/* Role-Specific Quick Presets */}
       <div className="space-y-1.5">
-        <p className="text-[11px] font-medium text-zinc-500">Quick Question Presets</p>
+        <p className="text-xs font-medium text-zinc-500">Quick Question Presets</p>
         <div className="flex flex-wrap gap-1.5">
           {ROLE_PRESETS.map((preset) => (
             <button
               key={preset.label}
               type="button"
               onClick={() => applyPreset(preset.fields)}
-              className="px-2.5 py-1 text-[11px] font-medium rounded-md border border-zinc-950/[0.1] bg-white text-zinc-700 hover:bg-zinc-100 transition-colors"
+              className="px-2.5 py-1 text-xs font-medium rounded-md border border-zinc-200 bg-white text-zinc-700 hover:bg-zinc-100 transition-colors"
             >
               + {preset.label}
             </button>
@@ -157,10 +157,10 @@ export const ApplicationFormBuilder: React.FC<ApplicationFormBuilderProps> = ({
       </div>
 
       {previewMode ? (
-        <div className="rounded-xl border border-zinc-950/[0.08] bg-zinc-50/60 p-5 space-y-4">
-          <div className="border-b border-zinc-950/[0.08] pb-3">
+        <div className="rounded-xl border border-zinc-200/80 bg-zinc-50/60 p-5 space-y-4">
+          <div className="border-b border-zinc-200/80 pb-3">
             <p className="text-xs font-semibold text-zinc-950">Candidate Form Preview</p>
-            <p className="text-[11px] text-zinc-500 mt-0.5">
+            <p className="text-xs text-zinc-500 mt-0.5">
               Appears right below standard Name, Email, Phone, Education, Skills, Summary &amp; CV Upload fields.
             </p>
           </div>
@@ -177,7 +177,7 @@ export const ApplicationFormBuilder: React.FC<ApplicationFormBuilderProps> = ({
                     {field.required && <span className="text-red-600 ml-0.5">*</span>}
                   </label>
                   {field.description && (
-                    <p className="text-[11px] text-zinc-500">{field.description}</p>
+                    <p className="text-xs text-zinc-500">{field.description}</p>
                   )}
                   {field.type === 'long_text' ? (
                     <textarea
@@ -214,7 +214,7 @@ export const ApplicationFormBuilder: React.FC<ApplicationFormBuilderProps> = ({
                       </span>
                     </div>
                   ) : field.type === 'file' ? (
-                    <div className="rounded-lg border border-dashed border-zinc-300 bg-white px-3 py-2 text-[11px] text-zinc-500">
+                    <div className="rounded-lg border border-dashed border-zinc-300 bg-white px-3 py-2 text-xs text-zinc-500">
                       File selector (stores verified filename &amp; link/note safely — main CV upload handles parsing)
                     </div>
                   ) : (
@@ -231,7 +231,7 @@ export const ApplicationFormBuilder: React.FC<ApplicationFormBuilderProps> = ({
           )}
         </div>
       ) : fields.length === 0 ? (
-        <div className="py-10 text-center rounded-xl border border-dashed border-zinc-950/[0.12] bg-zinc-50/60 px-4">
+        <div className="py-10 text-center rounded-xl border border-dashed border-zinc-200 bg-zinc-50/60 px-4">
           <p className="text-xs text-zinc-600">
             No custom questions yet. Use a preset above or click <span className="font-semibold">Add Field</span> to collect portfolios, links, or role-specific screening answers.
           </p>
@@ -243,10 +243,10 @@ export const ApplicationFormBuilder: React.FC<ApplicationFormBuilderProps> = ({
             return (
               <div
                 key={field.id}
-                className="rounded-xl border border-zinc-950/[0.08] bg-white p-4 space-y-3"
+                className="rounded-xl border border-zinc-200/80 bg-white p-4 space-y-3"
               >
                 <div className="flex items-center justify-between gap-2">
-                  <span className="text-[11px] font-mono tabular-nums text-zinc-400">
+                  <span className="text-xs font-mono tabular-nums text-zinc-500">
                     Field {idx + 1} · {FIELD_TYPE_LABELS[field.type]}
                   </span>
                   <div className="flex items-center gap-1">
@@ -281,7 +281,7 @@ export const ApplicationFormBuilder: React.FC<ApplicationFormBuilderProps> = ({
 
                 <div className="grid grid-cols-1 sm:grid-cols-3 gap-2.5">
                   <div className="sm:col-span-2">
-                    <label className="block text-[11px] font-medium text-zinc-600 mb-1">Label</label>
+                    <label className="block text-xs font-medium text-zinc-600 mb-1">Label</label>
                     <input
                       type="text"
                       maxLength={100}
@@ -292,7 +292,7 @@ export const ApplicationFormBuilder: React.FC<ApplicationFormBuilderProps> = ({
                     />
                   </div>
                   <div>
-                    <label className="block text-[11px] font-medium text-zinc-600 mb-1">Field Type</label>
+                    <label className="block text-xs font-medium text-zinc-600 mb-1">Field Type</label>
                     <select
                       value={field.type}
                       onChange={(e) =>
@@ -311,7 +311,7 @@ export const ApplicationFormBuilder: React.FC<ApplicationFormBuilderProps> = ({
 
                 <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
                   <div>
-                    <label className="block text-[11px] font-medium text-zinc-600 mb-1">
+                    <label className="block text-xs font-medium text-zinc-600 mb-1">
                       Helper Description (optional)
                     </label>
                     <input
@@ -324,7 +324,7 @@ export const ApplicationFormBuilder: React.FC<ApplicationFormBuilderProps> = ({
                     />
                   </div>
                   <div>
-                    <label className="block text-[11px] font-medium text-zinc-600 mb-1">
+                    <label className="block text-xs font-medium text-zinc-600 mb-1">
                       Placeholder (optional)
                     </label>
                     <input
@@ -340,7 +340,7 @@ export const ApplicationFormBuilder: React.FC<ApplicationFormBuilderProps> = ({
 
                 {needsOptions && (
                   <div>
-                    <label className="block text-[11px] font-medium text-zinc-600 mb-1">
+                    <label className="block text-xs font-medium text-zinc-600 mb-1">
                       Options (comma separated)
                     </label>
                     <input
@@ -362,7 +362,7 @@ export const ApplicationFormBuilder: React.FC<ApplicationFormBuilderProps> = ({
                 )}
 
                 {field.type === 'file' && (
-                  <p className="text-[11px] text-zinc-500">
+                  <p className="text-xs text-zinc-500">
                     For security and storage limits, extra file fields record the selected file name/size metadata rather than raw blobs. Ask for URLs (e.g. Google Drive / portfolio) for large work samples.
                   </p>
                 )}

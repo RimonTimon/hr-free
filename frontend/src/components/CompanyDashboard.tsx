@@ -1159,7 +1159,7 @@ export const CompanyDashboard: React.FC<CompanyDashboardProps> = ({
               {res.fullName} ({res.email})
             </p>
             {variant === 'card' && <p className="text-zinc-500 truncate">{res.subject}</p>}
-            {res.error && <p className="text-red-700 font-medium text-[11px] truncate">{res.error}</p>}
+            {res.error && <p className="text-red-700 font-medium text-xs truncate">{res.error}</p>}
           </div>
           <div className="flex flex-wrap items-center gap-3 shrink-0">
             <span className={`font-medium ${statusMeta.className}`}>{statusMeta.label}</span>
@@ -4568,16 +4568,16 @@ export const CompanyDashboard: React.FC<CompanyDashboardProps> = ({
 
   return (
     <>
-    <div className={printScorecardOpen ? 'min-h-screen bg-[#FAFAFA] text-zinc-900 flex no-print' : 'min-h-screen bg-[#FAFAFA] text-zinc-900 flex'}>
+    <div className={printScorecardOpen ? 'min-h-screen bg-[#F7F8FA] text-zinc-900 flex no-print' : 'min-h-screen bg-[#F7F8FA] text-zinc-900 flex'}>
       {/* Desktop Sidebar (252px SaaS rail) */}
-      <aside className="hidden lg:flex lg:flex-col lg:w-[252px] bg-white border-r border-zinc-950/[0.08] shrink-0">
-        <div className="h-14 px-4 flex items-center justify-between border-b border-zinc-950/[0.08]">
+      <aside className="hidden lg:flex lg:flex-col lg:w-[252px] bg-white border-r border-zinc-200/80 shrink-0">
+        <div className="h-14 px-4 flex items-center justify-between border-b border-zinc-200/80">
           <button
             type="button"
             onClick={() => onNavigate('/')}
             className="flex items-center gap-2 font-display text-sm font-bold tracking-tight text-zinc-950 whitespace-nowrap"
           >
-            <span className="inline-flex h-6 w-6 items-center justify-center rounded-md bg-zinc-950 text-[11px] font-bold text-white">
+            <span className="inline-flex h-6 w-6 items-center justify-center rounded-lg bg-blue-700 shadow-xs text-xs font-bold text-white">
               H
             </span>
             <span>HireMe</span>
@@ -4592,13 +4592,13 @@ export const CompanyDashboard: React.FC<CompanyDashboardProps> = ({
               setCommandQuery('');
               setCommandOpen(true);
             }}
-            className="w-full flex items-center justify-between px-2.5 py-2 text-xs text-zinc-500 bg-zinc-50/80 border border-zinc-950/[0.08] rounded-lg hover:border-zinc-950/[0.16] hover:text-zinc-950 transition-colors"
+            className="w-full flex items-center justify-between px-2.5 py-2 text-xs text-zinc-500 bg-zinc-50/80 border border-zinc-200/80 rounded-lg hover:border-zinc-300 hover:text-zinc-950 transition-colors"
           >
             <span className="flex items-center gap-2">
-              <Search className="w-3.5 h-3.5 text-zinc-400" />
+              <Search className="w-3.5 h-3.5 text-zinc-500" />
               <span>{t('quickJump')}</span>
             </span>
-            <kbd className="inline-flex items-center gap-0.5 px-1.5 py-0.5 text-[10px] font-mono text-zinc-400 bg-white rounded border border-zinc-950/[0.08]">
+            <kbd className="inline-flex items-center gap-0.5 px-1.5 py-0.5 text-xs font-mono text-zinc-500 bg-white rounded border border-zinc-200/80">
               <Command className="w-2.5 h-2.5" />K
             </kbd>
           </button>
@@ -4615,18 +4615,18 @@ export const CompanyDashboard: React.FC<CompanyDashboardProps> = ({
                 onClick={() => setActiveTab(item.key)}
                 className={`w-full flex items-center gap-2.5 px-3 py-2 text-[13px] rounded-lg transition-colors whitespace-nowrap ${
                   active
-                    ? 'bg-zinc-100 text-zinc-950 font-semibold'
+                    ? 'bg-blue-50/90 text-blue-800 font-semibold'
                     : 'text-zinc-600 hover:text-zinc-950 hover:bg-zinc-50 font-medium'
                 }`}
               >
-                <Icon className={`w-4 h-4 shrink-0 ${active ? 'text-zinc-950' : 'text-zinc-400'}`} />
+                <Icon className={`w-4 h-4 shrink-0 ${active ? 'text-blue-700' : 'text-zinc-500'}`} />
                 <span className="truncate">{item.label}</span>
               </button>
             );
           })}
 
           {isSuperAdmin && (
-            <div className="pt-3 mt-3 border-t border-zinc-950/[0.08]">
+            <div className="pt-3 mt-3 border-t border-zinc-200/80">
               <button
                 type="button"
                 onClick={() => onNavigate('/admin')}
@@ -4639,10 +4639,10 @@ export const CompanyDashboard: React.FC<CompanyDashboardProps> = ({
           )}
         </nav>
 
-        <div className="p-3 border-t border-zinc-950/[0.08] space-y-2.5">
+        <div className="p-3 border-t border-zinc-200/80 space-y-2.5">
           <div className="px-1 min-w-0">
             <p className="text-xs font-semibold text-zinc-950 truncate">{profile?.companyName || companyNameInput}</p>
-            <p className="text-[11px] text-zinc-500 truncate">{getEffectiveUserEmail(user) || profile?.email}</p>
+            <p className="text-xs text-zinc-500 truncate">{getEffectiveUserEmail(user) || profile?.email}</p>
           </div>
           <button
             type="button"
@@ -4659,8 +4659,8 @@ export const CompanyDashboard: React.FC<CompanyDashboardProps> = ({
       {mobileMenuOpen && (
         <div className="fixed inset-0 z-50 lg:hidden flex">
           <div className="fixed inset-0 bg-zinc-950/25 backdrop-blur-[1px]" onClick={() => setMobileMenuOpen(false)} />
-          <div className="relative w-72 max-w-[85vw] bg-white h-full flex flex-col z-10 border-r border-zinc-950/[0.08]">
-            <div className="h-14 px-4 flex items-center justify-between border-b border-zinc-950/[0.08]">
+          <div className="relative w-72 max-w-[85vw] bg-white h-full flex flex-col z-10 border-r border-zinc-200/80">
+            <div className="h-14 px-4 flex items-center justify-between border-b border-zinc-200/80">
               <span className="font-display text-sm font-bold text-zinc-950">HireMe</span>
               <button
                 type="button"
@@ -4687,7 +4687,7 @@ export const CompanyDashboard: React.FC<CompanyDashboardProps> = ({
                       active ? 'bg-zinc-100 text-zinc-950 font-semibold' : 'text-zinc-600 hover:bg-zinc-50'
                     }`}
                   >
-                    <Icon className={`w-4 h-4 shrink-0 ${active ? 'text-zinc-950' : 'text-zinc-400'}`} />
+                    <Icon className={`w-4 h-4 shrink-0 ${active ? 'text-zinc-950' : 'text-zinc-500'}`} />
                     <span>{item.label}</span>
                   </button>
                 );
@@ -4706,7 +4706,7 @@ export const CompanyDashboard: React.FC<CompanyDashboardProps> = ({
                 </button>
               )}
             </nav>
-            <div className="p-4 border-t border-zinc-950/[0.08]">
+            <div className="p-4 border-t border-zinc-200/80">
               <button
                 type="button"
                 onClick={() => void onSignOut()}
@@ -4723,7 +4723,7 @@ export const CompanyDashboard: React.FC<CompanyDashboardProps> = ({
       {/* Main Content Area */}
       <div className="flex-1 min-w-0 flex flex-col">
         {/* Translucent Breadcrumb Header */}
-        <header className="sticky top-0 z-20 h-14 bg-white/90 backdrop-blur-md border-b border-zinc-950/[0.08] px-4 sm:px-6 lg:px-8 flex items-center justify-between gap-4">
+        <header className="sticky top-0 z-20 h-14 bg-white/90 backdrop-blur-md border-b border-zinc-200/80 px-4 sm:px-6 lg:px-8 flex items-center justify-between gap-4">
           <div className="flex items-center gap-3 min-w-0">
             <button
               type="button"
@@ -4734,7 +4734,7 @@ export const CompanyDashboard: React.FC<CompanyDashboardProps> = ({
               <Menu className="w-5 h-5" />
             </button>
             <div className="flex items-center gap-2 text-[13px] truncate">
-              <span className="text-zinc-400 hidden sm:inline">{t('workspace')}</span>
+              <span className="text-zinc-500 hidden sm:inline">{t('workspace')}</span>
               <span className="text-zinc-300 hidden sm:inline">/</span>
               <span className="font-display font-bold text-zinc-950 truncate">
                 {navItems.find((n) => n.key === activeTab)?.label}
@@ -4748,7 +4748,7 @@ export const CompanyDashboard: React.FC<CompanyDashboardProps> = ({
                 value={selectedJobId}
                 onChange={(e) => setSelectedJobId(e.target.value)}
                 aria-label="Select active job pipeline"
-                className="max-w-[180px] sm:max-w-[260px] rounded-lg border border-zinc-950/[0.12] bg-white px-2.5 py-1.5 text-xs font-medium text-zinc-800 focus:outline-none focus:border-zinc-950 truncate"
+                className="max-w-[180px] sm:max-w-[260px] rounded-lg border border-zinc-200 bg-white px-2.5 py-1.5 text-xs font-medium text-zinc-800 focus:outline-none focus:border-zinc-950 truncate"
               >
                 {jobs.map((j) => (
                   <option key={j.id} value={j.id}>
@@ -4808,7 +4808,7 @@ export const CompanyDashboard: React.FC<CompanyDashboardProps> = ({
           )}
 
           {loadingData ? (
-            <div className="saas-surface rounded-2xl p-12 text-center">
+            <div className="saas-surface rounded-xl p-12 text-center">
               <Loader2 className="w-5 h-5 animate-spin text-zinc-950 mx-auto mb-3" />
               <p className="text-xs text-zinc-500">Loading HireMe workspace...</p>
             </div>
@@ -4824,11 +4824,11 @@ export const CompanyDashboard: React.FC<CompanyDashboardProps> = ({
                   const visibleSteps = HIRING_WORKFLOW_STEPS.slice(0, 6);
                   const ungradedSubmittedMocks = activeJobInterviews.filter((i) => i.status === 'submitted').length;
                   return (
-                    <div className="saas-surface rounded-2xl p-4 sm:p-5 space-y-3.5">
+                    <div className="saas-surface rounded-xl p-4 sm:p-5 space-y-3.5">
                       <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-3">
                         <div className="min-w-0">
                           <div className="flex flex-wrap items-center gap-2">
-                            <span className="text-xs font-mono font-medium text-zinc-400">
+                            <span className="text-xs font-mono font-medium text-zinc-500">
                               Stage {Math.min(currentStepNum, 6)} of 6
                             </span>
                             <span aria-hidden="true" className="text-zinc-300">·</span>
@@ -4935,22 +4935,22 @@ export const CompanyDashboard: React.FC<CompanyDashboardProps> = ({
                         </div>
                       </div>
 
-                      <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-6 gap-1.5 pt-2.5 border-t border-zinc-950/[0.06]">
+                      <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-6 gap-1.5 pt-2.5 border-t border-zinc-200/70">
                         {visibleSteps.map((st) => {
                           const isDone = currentStepNum > st.step;
                           const isCurrent = currentStepNum === st.step;
                           return (
                             <div
                               key={st.status}
-                              className={`px-2.5 py-1.5 rounded-lg text-[11px] flex items-center gap-1.5 truncate ${
+                              className={`px-2.5 py-1.5 rounded-lg text-xs flex items-center gap-1.5 truncate border ${
                                 isCurrent
-                                  ? 'bg-zinc-950 text-white font-semibold'
+                                  ? 'bg-zinc-100 text-zinc-950 border-zinc-300 font-semibold'
                                   : isDone
-                                    ? 'bg-zinc-100 text-zinc-900 font-medium'
-                                    : 'bg-zinc-50 text-zinc-400'
+                                    ? 'bg-emerald-50/70 text-emerald-800 border-emerald-200/60 font-medium'
+                                    : 'bg-zinc-50 text-zinc-500 border-transparent'
                               }`}
                             >
-                              <span className="font-mono text-[10px] shrink-0">
+                              <span className="font-mono text-xs shrink-0">
                                 {isDone ? '✓' : `${st.step}.`}
                               </span>
                               <span className="truncate">{st.shortLabel}</span>
@@ -4966,7 +4966,7 @@ export const CompanyDashboard: React.FC<CompanyDashboardProps> = ({
               {activeTab === 'overview' && (
                 <div className="space-y-6">
                   {/* Unified 4-Column Symmetrical Hairline KPI Bar */}
-                  <div className="saas-grid-frame rounded-2xl overflow-hidden grid grid-cols-2 lg:grid-cols-4 gap-px">
+                  <div className="saas-grid-frame rounded-xl overflow-hidden grid grid-cols-2 lg:grid-cols-4 gap-px">
                     <div className="bg-white p-5">
                       <p className="text-xs font-medium text-zinc-500">
                         {t('publishedJobsKpi')}
@@ -5002,7 +5002,7 @@ export const CompanyDashboard: React.FC<CompanyDashboardProps> = ({
                   </div>
 
                   {/* Compact Read-Only Workspace Identity Strip (Edit inside Company Profile tab) */}
-                  <div className="saas-surface rounded-2xl px-5 py-4 flex flex-col sm:flex-row sm:items-center justify-between gap-4">
+                  <div className="saas-surface rounded-xl px-5 py-4 flex flex-col sm:flex-row sm:items-center justify-between gap-4">
                     <div className="min-w-0 space-y-1">
                       <div className="flex flex-wrap items-center gap-2">
                         <span className="font-display text-sm font-bold text-zinc-950 truncate">
@@ -5012,12 +5012,12 @@ export const CompanyDashboard: React.FC<CompanyDashboardProps> = ({
                           <VerifiedCompanyBadge size="sm" />
                         ) : companyDoc?.companyVerificationStatus ? (
                           <span
-                            className={`inline-flex items-center border px-2 py-0.5 text-[11px] font-medium ${VERIFICATION_STATUS_META[companyDoc.companyVerificationStatus].toneClass}`}
+                            className={`inline-flex items-center border px-2 py-0.5 text-xs font-medium ${VERIFICATION_STATUS_META[companyDoc.companyVerificationStatus].toneClass}`}
                           >
                             {VERIFICATION_STATUS_META[companyDoc.companyVerificationStatus].label}
                           </span>
                         ) : (
-                          <span className="text-[11px] font-medium text-zinc-600">
+                          <span className="text-xs font-medium text-zinc-600">
                             {profile?.verificationStatus === 'domain_verified'
                               ? 'Domain Verified'
                               : profile?.verificationStatus === 'approved' ||
@@ -5085,13 +5085,13 @@ export const CompanyDashboard: React.FC<CompanyDashboardProps> = ({
                     const activeJobsList = jobs.filter((j) => j.postingDetails?.publishingState !== 'archived');
                     const visibleJobs = jobListFilter === 'archived' ? archivedJobs : activeJobsList;
                     return (
-                  <div className="saas-surface rounded-2xl overflow-hidden">
-                    <div className="px-5 py-3.5 border-b border-zinc-950/[0.08] flex flex-wrap items-center justify-between gap-3">
+                  <div className="saas-surface rounded-xl overflow-hidden">
+                    <div className="px-5 py-3.5 border-b border-zinc-200/80 flex flex-wrap items-center justify-between gap-3">
                       <div className="flex items-center gap-3">
                         <h2 className="font-display text-sm font-bold text-zinc-950">
                           {t('hiringPipelines')}
                         </h2>
-                        <div className="inline-flex items-center p-0.5 bg-zinc-100 rounded-lg text-[11px]">
+                        <div className="inline-flex items-center p-0.5 bg-zinc-100 rounded-lg text-xs">
                           <button
                             type="button"
                             onClick={() => setJobListFilter('active')}
@@ -5116,7 +5116,7 @@ export const CompanyDashboard: React.FC<CompanyDashboardProps> = ({
                           </button>
                         </div>
                       </div>
-                      <span className="text-xs text-zinc-400 font-mono tabular-nums">
+                      <span className="text-xs text-zinc-500 font-mono tabular-nums">
                         {jobs.length} total
                       </span>
                     </div>
@@ -5144,17 +5144,17 @@ export const CompanyDashboard: React.FC<CompanyDashboardProps> = ({
                         </p>
                       </div>
                     ) : (
-                      <div className="overflow-x-auto">
-                        <table className="w-full text-left border-collapse">
-                          <thead>
-                            <tr className="border-b border-zinc-950/[0.08] text-xs font-medium text-zinc-500">
+                      <div className="md:overflow-x-auto">
+                        <table className="block md:table w-full text-left border-collapse">
+                          <thead className="hidden md:table-header-group">
+                            <tr className="border-b border-zinc-200/80 bg-zinc-50/60 text-xs font-medium text-zinc-500">
                               <th className="py-2.5 px-5">Role & Department</th>
                               <th className="py-2.5 px-4">Status</th>
                               <th className="py-2.5 px-4">Share & Application Link</th>
                               <th className="py-2.5 px-5 text-right">Actions</th>
                             </tr>
                           </thead>
-                          <tbody className="divide-y divide-zinc-950/[0.06] text-sm">
+                          <tbody className="block md:table-row-group divide-y divide-zinc-200/70 text-sm">
                             {visibleJobs.map((job) => {
                               const jobIntCount = interviews.filter((i) => i.jobId === job.id).length;
                               const isArchived = job.postingDetails?.publishingState === 'archived';
@@ -5174,19 +5174,19 @@ export const CompanyDashboard: React.FC<CompanyDashboardProps> = ({
                                     ? 'Finalists →'
                                     : 'Applicants →';
                               return (
-                                <tr key={job.id} className="group hover:bg-zinc-50/70 transition-colors">
-                                  <td className="py-3.5 px-5">
+                                <tr key={job.id} className="block md:table-row p-4 md:p-0 space-y-2.5 md:space-y-0 group hover:bg-slate-50/80 transition-colors">
+                                  <td className="block md:table-cell md:py-3.5 md:px-5">
                                     <p className="font-semibold text-zinc-950 text-[13px]">{job.title}</p>
                                     <p className="text-xs text-zinc-500 mt-0.5">
                                       {job.department} · {job.location} · {job.salaryRange}
                                     </p>
                                     {isPortalEffectivelyOpen && (
-                                      <p className="text-[11px] font-mono text-zinc-400 mt-0.5 truncate max-w-[260px]">
+                                      <p className="text-xs font-mono text-zinc-500 mt-0.5 truncate max-w-[260px]">
                                         /apply/{job.id}
                                       </p>
                                     )}
                                   </td>
-                                  <td className="py-3 px-4 whitespace-nowrap">
+                                  <td className="block md:table-cell md:py-3 md:px-4 whitespace-nowrap">
                                     {(() => {
                                       const meta = getJobStageMeta(job.status);
                                       return (
@@ -5202,8 +5202,8 @@ export const CompanyDashboard: React.FC<CompanyDashboardProps> = ({
                                           </span>
                                           {!isArchived && deadlineInfo.hasDeadline && (
                                             <span
-                                              className={`block text-[11px] font-mono tabular-nums ${
-                                                deadlineInfo.expired ? 'text-amber-700 font-medium' : 'text-zinc-400'
+                                              className={`block text-xs font-mono tabular-nums ${
+                                                deadlineInfo.expired ? 'text-amber-700 font-medium' : 'text-zinc-500'
                                               }`}
                                             >
                                               {deadlineInfo.label}
@@ -5213,7 +5213,7 @@ export const CompanyDashboard: React.FC<CompanyDashboardProps> = ({
                                       );
                                     })()}
                                   </td>
-                                  <td className="py-3 px-4">
+                                  <td className="block md:table-cell md:py-3 md:px-4">
                                     {isPortalEffectivelyOpen ? (
                                       <div className="flex flex-wrap items-center gap-3 text-xs text-zinc-500">
                                         <a
@@ -5280,7 +5280,7 @@ export const CompanyDashboard: React.FC<CompanyDashboardProps> = ({
                                         </button>
                                       </div>
                                     ) : (
-                                      <span className="text-xs text-zinc-400">
+                                      <span className="text-xs text-zinc-500">
                                         {isArchived
                                           ? 'Archived'
                                           : job.status === 'published' && deadlineInfo.expired
@@ -5289,8 +5289,8 @@ export const CompanyDashboard: React.FC<CompanyDashboardProps> = ({
                                       </span>
                                     )}
                                   </td>
-                                  <td className="py-3 px-5 text-right whitespace-nowrap">
-                                    <div className="inline-flex items-center justify-end gap-2.5 text-xs text-zinc-500">
+                                  <td className="block md:table-cell pt-2.5 border-t border-zinc-100 md:border-0 md:pt-3 md:py-3 md:px-5 md:text-right md:whitespace-nowrap">
+                                    <div className="flex flex-wrap md:inline-flex items-center md:justify-end gap-x-3 gap-y-2 md:gap-2.5 text-xs text-zinc-500">
                                       {!isArchived && isJobEditable(job.status) && (
                                         <>
                                           <button
@@ -5359,7 +5359,7 @@ export const CompanyDashboard: React.FC<CompanyDashboardProps> = ({
                                             <button
                                               type="button"
                                               onClick={() => setConfirmDeleteJobId('')}
-                                              className="text-zinc-400 hover:text-zinc-700"
+                                              className="text-zinc-500 hover:text-zinc-700"
                                             >
                                               Cancel
                                             </button>
@@ -5420,18 +5420,18 @@ export const CompanyDashboard: React.FC<CompanyDashboardProps> = ({
                     {/* LEFT: Structured Job Requisition Form */}
                     <form
                       onSubmit={handleGenerateJob}
-                      className="lg:col-span-5 saas-surface rounded-2xl p-5 sm:p-6 space-y-5"
+                      className="lg:col-span-5 saas-surface rounded-xl p-5 sm:p-6 space-y-5"
                     >
                       <div className="flex items-start justify-between gap-3">
                         <div>
                           <h2 className="font-display text-base font-bold text-zinc-950">
                             {t('jobStudio')}
                           </h2>
-                          <p className="text-[11px] text-zinc-500 mt-0.5 leading-relaxed">
+                          <p className="text-xs text-zinc-500 mt-0.5 leading-relaxed">
                             Only Role Title is mandatory. Add verified details so AI never invents facts.
                           </p>
                         </div>
-                        <div className="flex items-center p-0.5 bg-zinc-100 rounded-lg text-[11px] shrink-0">
+                        <div className="flex items-center p-0.5 bg-zinc-100 rounded-lg text-xs shrink-0">
                           {(['en', 'bn'] as const).map((langCode) => (
                             <button
                               key={langCode}
@@ -5451,13 +5451,13 @@ export const CompanyDashboard: React.FC<CompanyDashboardProps> = ({
 
                       <div className="space-y-2.5">
                         <div className="flex items-center justify-between gap-2">
-                          <p className="text-[11px] font-medium text-zinc-500">
+                          <p className="text-xs font-medium text-zinc-500">
                             Quick Role Starters
                           </p>
                           <button
                             type="button"
                             onClick={() => setShowTemplatesPanel((prev) => !prev)}
-                            className="text-[11px] font-medium text-zinc-700 hover:text-zinc-950 underline"
+                            className="text-xs font-medium text-zinc-700 hover:text-zinc-950 underline"
                           >
                             {showTemplatesPanel ? 'Hide Saved Templates' : `Saved Templates (${jobTemplates.length})`}
                           </button>
@@ -5477,10 +5477,10 @@ export const CompanyDashboard: React.FC<CompanyDashboardProps> = ({
                               key={key}
                               type="button"
                               onClick={() => applyRoleTemplate(key)}
-                              className={`px-2.5 py-1 text-[11px] font-medium rounded-md border transition-colors ${
+                              className={`px-2.5 py-1 text-xs font-medium rounded-md border transition-colors ${
                                 key === 'clear'
-                                  ? 'border-zinc-950/[0.08] text-zinc-500 hover:text-zinc-950 bg-zinc-50'
-                                  : 'border-zinc-950/[0.1] text-zinc-700 hover:bg-zinc-100 bg-white'
+                                  ? 'border-zinc-200/80 text-zinc-500 hover:text-zinc-950 bg-zinc-50'
+                                  : 'border-zinc-200 text-zinc-700 hover:bg-zinc-100 bg-white'
                               }`}
                             >
                               {label}
@@ -5488,7 +5488,7 @@ export const CompanyDashboard: React.FC<CompanyDashboardProps> = ({
                           ))}
                         </div>
                         {showTemplatesPanel && (
-                          <div className="rounded-xl border border-zinc-950/[0.08] bg-zinc-50/70 p-3.5">
+                          <div className="rounded-xl border border-zinc-200/80 bg-zinc-50/70 p-3.5">
                             <JobTemplatesPanel
                               templates={jobTemplates}
                               loading={templatesLoading}
@@ -5500,7 +5500,7 @@ export const CompanyDashboard: React.FC<CompanyDashboardProps> = ({
                           </div>
                         )}
                         {appliedTemplateNotice && (
-                          <div className="rounded-lg border border-amber-200 bg-amber-50 px-3 py-2 text-[11px] text-amber-900 flex items-start justify-between gap-2">
+                          <div className="rounded-lg border border-amber-200 bg-amber-50 px-3 py-2 text-xs text-amber-900 flex items-start justify-between gap-2">
                             <span>{appliedTemplateNotice}</span>
                             <button
                               type="button"
@@ -5514,7 +5514,7 @@ export const CompanyDashboard: React.FC<CompanyDashboardProps> = ({
                       </div>
 
                       {/* Section 1: Role Basics */}
-                      <div className="pt-3 border-t border-zinc-950/[0.08] space-y-3.5">
+                      <div className="pt-3 border-t border-zinc-200/80 space-y-3.5">
                         <button
                           type="button"
                           onClick={() =>
@@ -5524,19 +5524,19 @@ export const CompanyDashboard: React.FC<CompanyDashboardProps> = ({
                         >
                           <div>
                             <p className="text-xs font-semibold text-zinc-950">1. Role Basics</p>
-                            <p className="text-[11px] text-zinc-500">Title, department, seniority, location &amp; deadline</p>
+                            <p className="text-xs text-zinc-500">Title, department, seniority, location &amp; deadline</p>
                           </div>
                           {openStudioSections.basics ? (
-                            <ChevronUp className="w-4 h-4 text-zinc-400 shrink-0" />
+                            <ChevronUp className="w-4 h-4 text-zinc-500 shrink-0" />
                           ) : (
-                            <ChevronDown className="w-4 h-4 text-zinc-400 shrink-0" />
+                            <ChevronDown className="w-4 h-4 text-zinc-500 shrink-0" />
                           )}
                         </button>
                         {openStudioSections.basics && (
                           <div className="space-y-3 pt-1">
                             <div>
                               <label className="block text-xs font-medium text-zinc-700 mb-1">
-                                Role Title <span className="text-zinc-400">*</span>
+                                Role Title <span className="text-zinc-500">*</span>
                               </label>
                               <input
                                 type="text"
@@ -5686,7 +5686,7 @@ export const CompanyDashboard: React.FC<CompanyDashboardProps> = ({
                       </div>
 
                       {/* Section 1B: Working Conditions */}
-                      <div className="pt-3 border-t border-zinc-950/[0.08] space-y-3.5">
+                      <div className="pt-3 border-t border-zinc-200/80 space-y-3.5">
                         <button
                           type="button"
                           onClick={() =>
@@ -5696,12 +5696,12 @@ export const CompanyDashboard: React.FC<CompanyDashboardProps> = ({
                         >
                           <div>
                             <p className="text-xs font-semibold text-zinc-950">Working Conditions (optional)</p>
-                            <p className="text-[11px] text-zinc-500">Days, hours, shift, probation, contract &amp; remote terms</p>
+                            <p className="text-xs text-zinc-500">Days, hours, shift, probation, contract &amp; remote terms</p>
                           </div>
                           {openStudioSections.working ? (
-                            <ChevronUp className="w-4 h-4 text-zinc-400 shrink-0" />
+                            <ChevronUp className="w-4 h-4 text-zinc-500 shrink-0" />
                           ) : (
-                            <ChevronDown className="w-4 h-4 text-zinc-400 shrink-0" />
+                            <ChevronDown className="w-4 h-4 text-zinc-500 shrink-0" />
                           )}
                         </button>
                         {openStudioSections.working && (
@@ -5794,7 +5794,7 @@ export const CompanyDashboard: React.FC<CompanyDashboardProps> = ({
                       </div>
 
                       {/* Section 2: Requirements & Skills */}
-                      <div className="pt-3 border-t border-zinc-950/[0.08] space-y-3.5">
+                      <div className="pt-3 border-t border-zinc-200/80 space-y-3.5">
                         <button
                           type="button"
                           onClick={() =>
@@ -5804,12 +5804,12 @@ export const CompanyDashboard: React.FC<CompanyDashboardProps> = ({
                         >
                           <div>
                             <p className="text-xs font-semibold text-zinc-950">2. Requirements &amp; Skills</p>
-                            <p className="text-[11px] text-zinc-500">Required items feed AI CV screening; preferred items never disqualify</p>
+                            <p className="text-xs text-zinc-500">Required items feed AI CV screening; preferred items never disqualify</p>
                           </div>
                           {openStudioSections.requirements ? (
-                            <ChevronUp className="w-4 h-4 text-zinc-400 shrink-0" />
+                            <ChevronUp className="w-4 h-4 text-zinc-500 shrink-0" />
                           ) : (
-                            <ChevronDown className="w-4 h-4 text-zinc-400 shrink-0" />
+                            <ChevronDown className="w-4 h-4 text-zinc-500 shrink-0" />
                           )}
                         </button>
                         {openStudioSections.requirements && (
@@ -5937,7 +5937,7 @@ export const CompanyDashboard: React.FC<CompanyDashboardProps> = ({
                       </div>
 
                       {/* Section 3: Compensation, Schedule & Benefits */}
-                      <div className="pt-3 border-t border-zinc-950/[0.08] space-y-3.5">
+                      <div className="pt-3 border-t border-zinc-200/80 space-y-3.5">
                         <button
                           type="button"
                           onClick={() =>
@@ -5947,12 +5947,12 @@ export const CompanyDashboard: React.FC<CompanyDashboardProps> = ({
                         >
                           <div>
                             <p className="text-xs font-semibold text-zinc-950">3. Compensation &amp; Benefits</p>
-                            <p className="text-[11px] text-zinc-500">Optional — AI never invents salary or perks</p>
+                            <p className="text-xs text-zinc-500">Optional — AI never invents salary or perks</p>
                           </div>
                           {openStudioSections.compensation ? (
-                            <ChevronUp className="w-4 h-4 text-zinc-400 shrink-0" />
+                            <ChevronUp className="w-4 h-4 text-zinc-500 shrink-0" />
                           ) : (
-                            <ChevronDown className="w-4 h-4 text-zinc-400 shrink-0" />
+                            <ChevronDown className="w-4 h-4 text-zinc-500 shrink-0" />
                           )}
                         </button>
                         {openStudioSections.compensation && (
@@ -5970,7 +5970,7 @@ export const CompanyDashboard: React.FC<CompanyDashboardProps> = ({
                               <div className="space-y-2.5">
                                 <div className="grid grid-cols-3 gap-2.5">
                                   <div>
-                                    <label className="block text-[11px] font-medium text-zinc-600 mb-1">Currency</label>
+                                    <label className="block text-xs font-medium text-zinc-600 mb-1">Currency</label>
                                     <input
                                       type="text"
                                       maxLength={10}
@@ -5981,7 +5981,7 @@ export const CompanyDashboard: React.FC<CompanyDashboardProps> = ({
                                     />
                                   </div>
                                   <div>
-                                    <label className="block text-[11px] font-medium text-zinc-600 mb-1">Min Salary</label>
+                                    <label className="block text-xs font-medium text-zinc-600 mb-1">Min Salary</label>
                                     <input
                                       type="number"
                                       min={0}
@@ -5992,7 +5992,7 @@ export const CompanyDashboard: React.FC<CompanyDashboardProps> = ({
                                     />
                                   </div>
                                   <div>
-                                    <label className="block text-[11px] font-medium text-zinc-600 mb-1">Max Salary</label>
+                                    <label className="block text-xs font-medium text-zinc-600 mb-1">Max Salary</label>
                                     <input
                                       type="number"
                                       min={0}
@@ -6005,7 +6005,7 @@ export const CompanyDashboard: React.FC<CompanyDashboardProps> = ({
                                 </div>
                                 <div className="grid grid-cols-2 gap-2.5">
                                   <div>
-                                    <label className="block text-[11px] font-medium text-zinc-600 mb-1">Custom Range Text (optional)</label>
+                                    <label className="block text-xs font-medium text-zinc-600 mb-1">Custom Range Text (optional)</label>
                                     <input
                                       type="text"
                                       maxLength={60}
@@ -6016,7 +6016,7 @@ export const CompanyDashboard: React.FC<CompanyDashboardProps> = ({
                                     />
                                   </div>
                                   <div>
-                                    <label className="block text-[11px] font-medium text-zinc-600 mb-1">Period</label>
+                                    <label className="block text-xs font-medium text-zinc-600 mb-1">Period</label>
                                     <select
                                       value={salaryPeriod}
                                       onChange={(e) => setSalaryPeriod(e.target.value as SalaryPeriod)}
@@ -6040,7 +6040,7 @@ export const CompanyDashboard: React.FC<CompanyDashboardProps> = ({
                                 </label>
                                 <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
                                   <div>
-                                    <label className="block text-[11px] font-medium text-zinc-600 mb-1">Performance Bonuses</label>
+                                    <label className="block text-xs font-medium text-zinc-600 mb-1">Performance Bonuses</label>
                                     <input
                                       type="text"
                                       maxLength={160}
@@ -6051,7 +6051,7 @@ export const CompanyDashboard: React.FC<CompanyDashboardProps> = ({
                                     />
                                   </div>
                                   <div>
-                                    <label className="block text-[11px] font-medium text-zinc-600 mb-1">Other Compensation</label>
+                                    <label className="block text-xs font-medium text-zinc-600 mb-1">Other Compensation</label>
                                     <input
                                       type="text"
                                       maxLength={240}
@@ -6096,7 +6096,7 @@ export const CompanyDashboard: React.FC<CompanyDashboardProps> = ({
                                         setBenefitsInput([...existing, perk].join(', '));
                                       }
                                     }}
-                                    className="text-[11px] text-zinc-600 hover:text-zinc-950 border border-zinc-950/[0.08] bg-zinc-50 hover:bg-zinc-100 rounded px-2 py-0.5 transition-colors"
+                                    className="text-xs text-zinc-600 hover:text-zinc-950 border border-zinc-200/80 bg-zinc-50 hover:bg-zinc-100 rounded px-2 py-0.5 transition-colors"
                                   >
                                     + {perk}
                                   </button>
@@ -6132,7 +6132,7 @@ export const CompanyDashboard: React.FC<CompanyDashboardProps> = ({
                       </div>
 
                       {/* Section 4: Company & Context */}
-                      <div className="pt-3 border-t border-zinc-950/[0.08] space-y-3.5">
+                      <div className="pt-3 border-t border-zinc-200/80 space-y-3.5">
                         <button
                           type="button"
                           onClick={() =>
@@ -6142,12 +6142,12 @@ export const CompanyDashboard: React.FC<CompanyDashboardProps> = ({
                         >
                           <div>
                             <p className="text-xs font-semibold text-zinc-950">4. Company &amp; Role Context</p>
-                            <p className="text-[11px] text-zinc-500">Factual company intro and team goals</p>
+                            <p className="text-xs text-zinc-500">Factual company intro and team goals</p>
                           </div>
                           {openStudioSections.company ? (
-                            <ChevronUp className="w-4 h-4 text-zinc-400 shrink-0" />
+                            <ChevronUp className="w-4 h-4 text-zinc-500 shrink-0" />
                           ) : (
-                            <ChevronDown className="w-4 h-4 text-zinc-400 shrink-0" />
+                            <ChevronDown className="w-4 h-4 text-zinc-500 shrink-0" />
                           )}
                         </button>
                         {openStudioSections.company && (
@@ -6161,7 +6161,7 @@ export const CompanyDashboard: React.FC<CompanyDashboardProps> = ({
                                   <button
                                     type="button"
                                     onClick={() => setCompanyOverviewInput(buildFactualProfileOverview())}
-                                    className="text-[11px] font-medium text-zinc-700 hover:text-zinc-950 underline"
+                                    className="text-xs font-medium text-zinc-700 hover:text-zinc-950 underline"
                                   >
                                     Use profile facts
                                   </button>
@@ -6233,7 +6233,7 @@ export const CompanyDashboard: React.FC<CompanyDashboardProps> = ({
                       </div>
 
                       {/* Section 5: Strictly Private Internal Notes */}
-                      <div className="pt-3 border-t border-zinc-950/[0.08] space-y-3.5">
+                      <div className="pt-3 border-t border-zinc-200/80 space-y-3.5">
                         <button
                           type="button"
                           onClick={() =>
@@ -6246,12 +6246,12 @@ export const CompanyDashboard: React.FC<CompanyDashboardProps> = ({
                               <Lock className="w-3.5 h-3.5 text-zinc-500" />
                               <span>Internal Recruiter Notes (Private)</span>
                             </p>
-                            <p className="text-[11px] text-zinc-500">Stored privately — never shown on the public job page</p>
+                            <p className="text-xs text-zinc-500">Stored privately — never shown on the public job page</p>
                           </div>
                           {openStudioSections.privacy ? (
-                            <ChevronUp className="w-4 h-4 text-zinc-400 shrink-0" />
+                            <ChevronUp className="w-4 h-4 text-zinc-500 shrink-0" />
                           ) : (
-                            <ChevronDown className="w-4 h-4 text-zinc-400 shrink-0" />
+                            <ChevronDown className="w-4 h-4 text-zinc-500 shrink-0" />
                           )}
                         </button>
                         {openStudioSections.privacy && (
@@ -6264,14 +6264,14 @@ export const CompanyDashboard: React.FC<CompanyDashboardProps> = ({
                               placeholder="Confidential hiring manager budget notes, interview panel names, or internal deadlines..."
                               className="saas-input text-xs leading-relaxed bg-zinc-50"
                             />
-                            <p className="text-[11px] text-zinc-400 mt-1">
+                            <p className="text-xs text-zinc-500 mt-1">
                               Protected by Firestore access rules: only your company account and admins can read this note.
                             </p>
                           </div>
                         )}
                       </div>
 
-                      <div className="flex flex-col sm:flex-row gap-2 pt-2 border-t border-zinc-950/[0.08]">
+                      <div className="flex flex-col sm:flex-row gap-2 pt-2 border-t border-zinc-200/80">
                         <button
                           type="submit"
                           disabled={generatingJob || isPendingReview}
@@ -6292,7 +6292,7 @@ export const CompanyDashboard: React.FC<CompanyDashboardProps> = ({
                     </form>
 
                     {/* RIGHT: Editor, Quality Review & Career-Page Preview */}
-                    <div className="lg:col-span-7 saas-surface rounded-2xl p-5 sm:p-6">
+                    <div className="lg:col-span-7 saas-surface rounded-xl p-5 sm:p-6">
                       {!generatedDraft ? (
                         (() => {
                           const studioJob = lastStudioJobId ? jobById.get(lastStudioJobId) : null;
@@ -6300,7 +6300,7 @@ export const CompanyDashboard: React.FC<CompanyDashboardProps> = ({
                             const isPublished = studioJob.status === 'published';
                             return (
                               <div className="space-y-5">
-                                <div className="flex items-start justify-between gap-3 pb-4 border-b border-zinc-950/[0.08]">
+                                <div className="flex items-start justify-between gap-3 pb-4 border-b border-zinc-200/80">
                                   <div>
                                     <div
                                       className={`flex items-center gap-2 text-xs font-semibold ${
@@ -6352,7 +6352,7 @@ export const CompanyDashboard: React.FC<CompanyDashboardProps> = ({
                                       Public Candidate Application Link
                                     </p>
                                     <div className="flex flex-wrap items-center gap-2">
-                                      <code className="flex-1 min-w-[180px] text-xs font-mono text-zinc-800 bg-white border border-zinc-950/[0.08] rounded-md px-3 py-1.5 truncate">
+                                      <code className="flex-1 min-w-[180px] text-xs font-mono text-zinc-800 bg-white border border-zinc-200/80 rounded-md px-3 py-1.5 truncate">
                                         {getApplyUrl(studioJob.id)}
                                       </code>
                                       <button
@@ -6493,7 +6493,7 @@ export const CompanyDashboard: React.FC<CompanyDashboardProps> = ({
                       ) : (
                         <div className="space-y-4">
                           {/* Top Toolbar: Mode toggle, approval metadata, Save/Publish */}
-                          <div className="flex flex-col gap-3 pb-4 border-b border-zinc-950/[0.08]">
+                          <div className="flex flex-col gap-3 pb-4 border-b border-zinc-200/80">
                             <div className="flex flex-col sm:flex-row sm:items-start justify-between gap-3">
                               <div className="min-w-0">
                                 <h3 className="font-display text-base font-bold text-zinc-950 truncate">
@@ -6651,7 +6651,7 @@ export const CompanyDashboard: React.FC<CompanyDashboardProps> = ({
                                 Refine with AI (Section-Safe)
                               </span>
                               {refiningJob && (
-                                <span className="text-[11px] text-zinc-500">
+                                <span className="text-xs text-zinc-500">
                                   Updating {refiningSection === 'all' ? 'full draft' : refiningSection}...
                                 </span>
                               )}
@@ -6676,7 +6676,7 @@ export const CompanyDashboard: React.FC<CompanyDashboardProps> = ({
                                   type="button"
                                   disabled={refiningJob || isPendingReview}
                                   onClick={() => void handleRefineJobDraft(promptText, target)}
-                                  className="saas-btn-secondary px-2.5 py-1 text-[11px] whitespace-nowrap"
+                                  className="saas-btn-secondary px-2.5 py-1 text-xs whitespace-nowrap"
                                 >
                                   {label}
                                 </button>
@@ -6685,7 +6685,7 @@ export const CompanyDashboard: React.FC<CompanyDashboardProps> = ({
                                 type="button"
                                 disabled={reviewLoading || isPendingReview}
                                 onClick={() => void handleRunQualityReview(true)}
-                                className="saas-btn-secondary px-2.5 py-1 text-[11px] whitespace-nowrap border-zinc-950/20 text-zinc-950"
+                                className="saas-btn-secondary px-2.5 py-1 text-xs whitespace-nowrap border-zinc-300 text-zinc-950"
                               >
                                 Review Requirements
                               </button>
@@ -6711,7 +6711,7 @@ export const CompanyDashboard: React.FC<CompanyDashboardProps> = ({
 
                           {/* MODE: CANDIDATE CAREER-PAGE PREVIEW */}
                           {jobPreviewMode === 'candidate' && (
-                            <div className="bg-zinc-50/70 rounded-xl p-3 sm:p-5 border border-zinc-950/[0.06]">
+                            <div className="bg-zinc-50/70 rounded-xl p-3 sm:p-5 border border-zinc-200/70">
                               <JobPostingPreview
                                 mode="studio"
                                 viewport={previewViewport}
@@ -6742,7 +6742,7 @@ export const CompanyDashboard: React.FC<CompanyDashboardProps> = ({
 
                           {/* MODE: CUSTOM APPLICATION FORM BUILDER */}
                           {jobPreviewMode === 'form' && (
-                            <div className="rounded-xl border border-zinc-950/[0.08] bg-white p-4 sm:p-5">
+                            <div className="rounded-xl border border-zinc-200/80 bg-white p-4 sm:p-5">
                               <ApplicationFormBuilder
                                 fields={applicationFields}
                                 onChange={setApplicationFields}
@@ -6752,7 +6752,7 @@ export const CompanyDashboard: React.FC<CompanyDashboardProps> = ({
 
                           {/* MODE: PAGE & BRANDING CUSTOMIZER */}
                           {jobPreviewMode === 'customize' && (
-                            <div className="rounded-xl border border-zinc-950/[0.08] bg-white p-4 sm:p-5">
+                            <div className="rounded-xl border border-zinc-200/80 bg-white p-4 sm:p-5">
                               <JobPageCustomizer
                                 value={pageConfig}
                                 companyName={companyNameInput.trim() || 'Hiring Company'}
@@ -6778,7 +6778,7 @@ export const CompanyDashboard: React.FC<CompanyDashboardProps> = ({
                                   <label className="text-xs font-medium text-zinc-700">
                                     1. Company Overview (factual, optional)
                                   </label>
-                                  <span className="text-[11px] font-mono tabular-nums text-zinc-400">
+                                  <span className="text-xs font-mono tabular-nums text-zinc-500">
                                     {(generatedDraft.companyOverview || '').length}/1200
                                   </span>
                                 </div>
@@ -6800,7 +6800,7 @@ export const CompanyDashboard: React.FC<CompanyDashboardProps> = ({
                                   <label className="text-xs font-medium text-zinc-700">
                                     2. Job Summary (shown at top of job ad)
                                   </label>
-                                  <span className="text-[11px] font-mono tabular-nums text-zinc-400">
+                                  <span className="text-xs font-mono tabular-nums text-zinc-500">
                                     {generatedDraft.summary.length}/1500
                                   </span>
                                 </div>
@@ -6820,7 +6820,7 @@ export const CompanyDashboard: React.FC<CompanyDashboardProps> = ({
                                   <label className="text-xs font-medium text-zinc-600">
                                     3. About the Role (day-to-day scope, optional)
                                   </label>
-                                  <span className="text-[11px] font-mono tabular-nums text-zinc-400">
+                                  <span className="text-xs font-mono tabular-nums text-zinc-500">
                                     {(generatedDraft.aboutTheRole || '').length}/1200
                                   </span>
                                 </div>
@@ -6840,7 +6840,7 @@ export const CompanyDashboard: React.FC<CompanyDashboardProps> = ({
                                   <label className="text-xs font-medium text-zinc-700">
                                     4. Key Responsibilities (one per line · max 12)
                                   </label>
-                                  <span className="text-[11px] font-mono tabular-nums text-zinc-400">
+                                  <span className="text-xs font-mono tabular-nums text-zinc-500">
                                     {generatedDraft.responsibilities.filter((r) => r.trim()).length}/12
                                   </span>
                                 </div>
@@ -6863,7 +6863,7 @@ export const CompanyDashboard: React.FC<CompanyDashboardProps> = ({
                                     <label className="text-xs font-medium text-zinc-700">
                                       5. Required Qualifications (Must-Have · CV Gate)
                                     </label>
-                                    <span className="text-[11px] font-mono tabular-nums text-zinc-400">
+                                    <span className="text-xs font-mono tabular-nums text-zinc-500">
                                       {generatedDraft.qualifications.filter((q) => q.trim()).length}/10
                                     </span>
                                   </div>
@@ -6884,7 +6884,7 @@ export const CompanyDashboard: React.FC<CompanyDashboardProps> = ({
                                     <label className="text-xs font-medium text-zinc-600">
                                       6. Preferred Qualifications (Bonus Only)
                                     </label>
-                                    <span className="text-[11px] font-mono tabular-nums text-zinc-400">
+                                    <span className="text-xs font-mono tabular-nums text-zinc-500">
                                       {(generatedDraft.preferredQualifications || []).filter((q) => q.trim()).length}/10
                                     </span>
                                   </div>
@@ -7068,13 +7068,13 @@ export const CompanyDashboard: React.FC<CompanyDashboardProps> = ({
                                 />
                               </div>
 
-                              <div className="pt-3 border-t border-zinc-950/[0.08] space-y-4">
+                              <div className="pt-3 border-t border-zinc-200/80 space-y-4">
                                 <div>
                                   <div className="flex items-center justify-between gap-2 mb-1.5">
                                     <label className="text-xs font-medium text-zinc-700">
                                       11. Facebook Post Copy (Application URL auto-inserted on Publish)
                                     </label>
-                                    <div className="flex items-center gap-3 text-[11px] text-zinc-500">
+                                    <div className="flex items-center gap-3 text-xs text-zinc-500">
                                       <span className="font-mono tabular-nums">{generatedDraft.facebookPost.length}/3000</span>
                                       <button
                                         type="button"
@@ -7102,7 +7102,7 @@ export const CompanyDashboard: React.FC<CompanyDashboardProps> = ({
                                     <label className="text-xs font-medium text-zinc-700">
                                       12. LinkedIn Post Copy (Professional format · optional)
                                     </label>
-                                    <div className="flex items-center gap-3 text-[11px] text-zinc-500">
+                                    <div className="flex items-center gap-3 text-xs text-zinc-500">
                                       <span className="font-mono tabular-nums">{(generatedDraft.linkedinPost || '').length}/3000</span>
                                       <button
                                         type="button"
@@ -7139,7 +7139,7 @@ export const CompanyDashboard: React.FC<CompanyDashboardProps> = ({
               {activeTab === 'candidates' && (
                 <div className="space-y-5">
                   {!selectedJob ? (
-                    <div className="saas-surface rounded-2xl p-12 text-center">
+                    <div className="saas-surface rounded-xl p-12 text-center">
                       <p className="text-sm font-semibold text-zinc-900">Select or create a job first</p>
                       <button
                         type="button"
@@ -7169,14 +7169,14 @@ export const CompanyDashboard: React.FC<CompanyDashboardProps> = ({
                                 {applications.length} / {platformMaxAppsPerJob} CVs
                               </span>
                               {applications.length >= platformMaxAppsPerJob && (
-                                <span className="text-[11px] font-medium text-zinc-900 bg-zinc-100 border border-zinc-950/15 px-2 py-0.5 rounded">
+                                <span className="text-xs font-medium text-zinc-900 bg-zinc-100 border border-zinc-950/15 px-2 py-0.5 rounded">
                                   Limit reached — close intake or raise cap in Super Admin
                                 </span>
                               )}
                               <span aria-hidden="true">·</span>
                               <span className="truncate">Skills: {selectedJob.requiredSkills.slice(0, 5).join(', ')}</span>
                               <span aria-hidden="true">·</span>
-                              <span className="font-mono text-[11px] text-zinc-400">
+                              <span className="font-mono text-xs text-zinc-500">
                                 /apply/{selectedJob.id}
                               </span>
                             </div>
@@ -7211,10 +7211,10 @@ export const CompanyDashboard: React.FC<CompanyDashboardProps> = ({
                         </div>
 
                         {/* Independent Screening Controls */}
-                        <div className="pt-4 border-t border-zinc-950/[0.08] space-y-3">
+                        <div className="pt-4 border-t border-zinc-200/80 space-y-3">
                           <div className="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-12 gap-3 items-end">
                             <div className="xl:col-span-5">
-                              <label className="block text-[11px] font-medium text-zinc-500 mb-1">
+                              <label className="block text-xs font-medium text-zinc-500 mb-1">
                                 Additional Relevant Skills (Qualification &amp; AI Ranking)
                               </label>
                               <input
@@ -7226,7 +7226,7 @@ export const CompanyDashboard: React.FC<CompanyDashboardProps> = ({
                               />
                             </div>
                             <div className="xl:col-span-2">
-                              <label className="block text-[11px] font-medium text-zinc-500 mb-1">
+                              <label className="block text-xs font-medium text-zinc-500 mb-1">
                                 Qualification Filter
                               </label>
                               <select
@@ -7240,7 +7240,7 @@ export const CompanyDashboard: React.FC<CompanyDashboardProps> = ({
                               </select>
                             </div>
                             <div className="xl:col-span-3">
-                              <label className="block text-[11px] font-medium text-zinc-500 mb-1">
+                              <label className="block text-xs font-medium text-zinc-500 mb-1">
                                 AI Screen Count
                               </label>
                               <div className="flex items-center gap-1.5">
@@ -7259,10 +7259,10 @@ export const CompanyDashboard: React.FC<CompanyDashboardProps> = ({
                                 <button
                                   type="button"
                                   onClick={() => setScreenAllCvs((prev) => !prev)}
-                                  className={`px-2.5 py-1.5 text-xs font-medium rounded-md border transition-colors ${
+                                  className={`px-2.5 py-1.5 text-xs font-medium rounded-lg border transition-colors ${
                                     screenAllCvs
-                                      ? 'bg-zinc-950 text-white border-zinc-950'
-                                      : 'bg-white text-zinc-700 border-zinc-950/[0.12] hover:bg-zinc-50'
+                                      ? 'bg-zinc-100 text-zinc-950 border-zinc-950 font-semibold'
+                                      : 'bg-white text-zinc-700 border-zinc-200 hover:bg-zinc-50'
                                   }`}
                                 >
                                   All ({cvRankStageApps.length})
@@ -7270,7 +7270,7 @@ export const CompanyDashboard: React.FC<CompanyDashboardProps> = ({
                               </div>
                             </div>
                             <div className="xl:col-span-2">
-                              <label className="block text-[11px] font-medium text-zinc-500 mb-1">
+                              <label className="block text-xs font-medium text-zinc-500 mb-1">
                                 Shortlist Threshold %
                               </label>
                               <input
@@ -7288,7 +7288,7 @@ export const CompanyDashboard: React.FC<CompanyDashboardProps> = ({
                           </div>
 
                           <div className="flex flex-wrap items-center justify-between gap-3">
-                            <p className="text-[11px] text-zinc-500">
+                            <p className="text-xs text-zinc-500">
                               Active queue: <strong className="text-zinc-800">{cvRankStageApps.length}</strong> resume(s) · Screen{' '}
                               {screenAllCvs ? `All ${cvRankStageApps.length}` : `Top ${Math.min(aiTopLimit, Math.max(1, cvRankStageApps.length))}`} · Auto-shortlist at &ge;{shortlistThreshold}%
                             </p>
@@ -7340,7 +7340,7 @@ export const CompanyDashboard: React.FC<CompanyDashboardProps> = ({
 
                       {/* Step 3 -> Step 4 Handoff: Advance Validated Candidates to Mock Assessments */}
                       {cvRankStageApps.length > 0 && (
-                        <div className="saas-surface rounded-2xl px-5 py-3.5 flex flex-col lg:flex-row lg:items-center justify-between gap-3">
+                        <div className="saas-surface rounded-xl px-5 py-3.5 flex flex-col lg:flex-row lg:items-center justify-between gap-3">
                           <div className="text-xs">
                             <p className="font-semibold text-zinc-900">
                               Advance to Mock Assessments ({shortlistedPendingMock.length} shortlisted ready)
@@ -7361,15 +7361,15 @@ export const CompanyDashboard: React.FC<CompanyDashboardProps> = ({
                                   setMockSendAll(false);
                                   setMockCap(Math.max(1, Math.min(100, Number(e.target.value) || 1)));
                                 }}
-                                className="w-16 rounded-md border border-zinc-950/[0.12] bg-white px-2 py-1 text-xs font-mono tabular-nums text-center"
+                                className="w-16 rounded-md border border-zinc-200 bg-white px-2 py-1 text-xs font-mono tabular-nums text-center"
                               />
                               <button
                                 type="button"
                                 onClick={() => setMockSendAll((prev) => !prev)}
-                                className={`px-2.5 py-1 text-xs font-medium rounded-md border transition-colors ${
+                                className={`px-2.5 py-1 text-xs font-medium rounded-lg border transition-colors ${
                                   mockSendAll
-                                    ? 'bg-zinc-950 text-white border-zinc-950'
-                                    : 'bg-white text-zinc-700 border-zinc-950/[0.12] hover:bg-zinc-50'
+                                    ? 'bg-zinc-100 text-zinc-950 border-zinc-950 font-semibold'
+                                    : 'bg-white text-zinc-700 border-zinc-200 hover:bg-zinc-50'
                                 }`}
                               >
                                 All
@@ -7379,7 +7379,7 @@ export const CompanyDashboard: React.FC<CompanyDashboardProps> = ({
                               value={mockScheduleMode}
                               onChange={(e) => setMockScheduleMode(e.target.value as 'now' | '2h' | 'custom')}
                               aria-label="Assessment start schedule"
-                              className="rounded-lg border border-zinc-950/[0.12] bg-white px-2.5 py-1.5 text-xs font-medium text-zinc-800"
+                              className="rounded-lg border border-zinc-200 bg-white px-2.5 py-1.5 text-xs font-medium text-zinc-800"
                             >
                               <option value="now">Start Immediately</option>
                               <option value="2h">Lock for +2 Hours</option>
@@ -7390,7 +7390,7 @@ export const CompanyDashboard: React.FC<CompanyDashboardProps> = ({
                                 type="datetime-local"
                                 value={mockCustomTime}
                                 onChange={(e) => setMockCustomTime(e.target.value)}
-                                className="rounded-lg border border-zinc-950/[0.12] px-2.5 py-1.5 text-xs"
+                                className="rounded-lg border border-zinc-200 px-2.5 py-1.5 text-xs"
                               />
                             )}
                             <button
@@ -7418,7 +7418,7 @@ export const CompanyDashboard: React.FC<CompanyDashboardProps> = ({
                         screeningBucketCounts.nearMatch > 0 ||
                         screeningBucketCounts.irrelevant > 0) && (
                         <div className="flex flex-wrap items-center justify-between gap-2 text-xs">
-                          <div className="flex flex-wrap items-center gap-1 p-0.5 bg-zinc-100 rounded-lg border border-zinc-950/[0.06]">
+                          <div className="flex flex-wrap items-center gap-1 p-0.5 bg-zinc-100 rounded-lg border border-zinc-200/70">
                             {(
                               [
                                 ['all', `All (${cvRankStageApps.length})`],
@@ -7483,7 +7483,7 @@ export const CompanyDashboard: React.FC<CompanyDashboardProps> = ({
                       {/* Search & Moved Queue Summary */}
                       <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
                         <div className="relative flex-1 max-w-sm">
-                          <Search className="w-3.5 h-3.5 text-zinc-400 absolute left-3 top-1/2 -translate-y-1/2" />
+                          <Search className="w-3.5 h-3.5 text-zinc-500 absolute left-3 top-1/2 -translate-y-1/2" />
                           <input
                             type="text"
                             value={searchQuery}
@@ -7507,7 +7507,7 @@ export const CompanyDashboard: React.FC<CompanyDashboardProps> = ({
                             </button>
                           )}
                           {cvRejectedCount > 0 && (
-                            <span className="font-mono tabular-nums text-zinc-400">
+                            <span className="font-mono tabular-nums text-zinc-500">
                               {cvRejectedCount} rejected
                             </span>
                           )}
@@ -7545,7 +7545,7 @@ export const CompanyDashboard: React.FC<CompanyDashboardProps> = ({
                               type="button"
                               disabled={bulkAppActionBusy}
                               onClick={() => void handleBulkUpdateAppStatus('shortlisted')}
-                              className="px-2.5 py-1 font-medium text-zinc-950 bg-white border border-zinc-950/20 rounded-md hover:bg-zinc-50 disabled:opacity-50"
+                              className="px-2.5 py-1 font-medium text-zinc-950 bg-white border border-zinc-300 rounded-md hover:bg-zinc-50 disabled:opacity-50"
                             >
                               Shortlist
                             </button>
@@ -7563,7 +7563,7 @@ export const CompanyDashboard: React.FC<CompanyDashboardProps> = ({
                               type="button"
                               disabled={bulkAppActionBusy}
                               onClick={() => void handleBulkUpdateAppStatus('rejected')}
-                              className="px-2.5 py-1 font-medium text-zinc-900 bg-zinc-100 border border-zinc-950/20 rounded-md hover:bg-zinc-200 disabled:opacity-50"
+                              className="px-2.5 py-1 font-medium text-zinc-900 bg-zinc-100 border border-zinc-300 rounded-md hover:bg-zinc-200 disabled:opacity-50"
                             >
                               Reject
                             </button>
@@ -7579,7 +7579,7 @@ export const CompanyDashboard: React.FC<CompanyDashboardProps> = ({
                       )}
 
                       {/* High-Density Candidate Data Grid (Active Applicants & AI Rank Queue Only) */}
-                      <div className="saas-surface rounded-2xl overflow-hidden">
+                      <div className="saas-surface rounded-xl overflow-hidden">
                         {loadingApps ? (
                           <div className="p-8 text-center text-xs text-zinc-500">Loading applicants...</div>
                         ) : filteredApplications.length === 0 ? (
@@ -7614,10 +7614,10 @@ export const CompanyDashboard: React.FC<CompanyDashboardProps> = ({
                             </div>
                           </div>
                         ) : (
-                          <div className="overflow-x-auto">
-                            <table className="w-full text-left border-collapse">
-                              <thead>
-                                <tr className="border-b border-zinc-950/[0.08] text-xs font-medium text-zinc-500">
+                          <div className="md:overflow-x-auto">
+                            <table className="block md:table w-full text-left border-collapse">
+                              <thead className="hidden md:table-header-group">
+                                <tr className="border-b border-zinc-200/80 bg-zinc-50/60 text-xs font-medium text-zinc-500">
                                   <th className="py-2.5 pl-4 pr-2 w-8">
                                     <input
                                       type="checkbox"
@@ -7643,17 +7643,17 @@ export const CompanyDashboard: React.FC<CompanyDashboardProps> = ({
                                   <th className="py-2.5 px-4 text-right">Actions</th>
                                 </tr>
                               </thead>
-                              <tbody className="divide-y divide-zinc-950/[0.06] text-sm">
+                              <tbody className="block md:table-row-group divide-y divide-zinc-200/70 text-sm">
                                 {filteredApplications.map((app) => (
                                   <tr
                                     key={app.id}
-                                    className={`group transition-colors ${
+                                    className={`block md:table-row p-4 md:p-0 space-y-2.5 md:space-y-0 group transition-colors ${
                                       selectedAppIds.includes(app.id)
-                                        ? 'bg-zinc-100/80'
-                                        : 'hover:bg-zinc-50/70'
+                                        ? 'bg-blue-50/50'
+                                        : 'hover:bg-slate-50/80'
                                     }`}
                                   >
-                                    <td className="py-3 pl-4 pr-2">
+                                    <td className="inline-block md:table-cell pr-2.5 md:py-3 md:pl-4 md:pr-2 align-middle">
                                       <input
                                         type="checkbox"
                                         aria-label={`Select ${app.fullName}`}
@@ -7665,13 +7665,13 @@ export const CompanyDashboard: React.FC<CompanyDashboardProps> = ({
                                               : [...prev, app.id]
                                           )
                                         }
-                                        className="rounded border-zinc-300 accent-zinc-950"
+                                        className="rounded border-zinc-300 accent-blue-700"
                                       />
                                     </td>
-                                    <td className="py-3 px-3 font-mono text-xs font-medium text-zinc-500 tabular-nums">
+                                    <td className="inline-block md:table-cell md:py-3 md:px-3 font-mono text-xs font-medium text-zinc-500 tabular-nums align-middle">
                                       {app.aiRank > 0 ? `#${app.aiRank}` : '—'}
                                     </td>
-                                    <td className="py-3 px-4">
+                                    <td className="block md:table-cell md:py-3 md:px-4">
                                       <div className="flex flex-wrap items-center gap-2">
                                         <button
                                           type="button"
@@ -7681,27 +7681,27 @@ export const CompanyDashboard: React.FC<CompanyDashboardProps> = ({
                                           {app.fullName}
                                         </button>
                                         {app.manualOverride === 'promoted' && (
-                                          <span className="text-[10px] font-mono uppercase tracking-wide px-1.5 py-0.5 rounded bg-zinc-950 text-white border border-zinc-950">
+                                          <span className="text-xs font-medium px-2 py-0.5 rounded-md bg-emerald-50 text-emerald-700 border border-emerald-200/80">
                                             Promoted
                                           </span>
                                         )}
                                         {app.manualOverride === 'rejected' && (
-                                          <span className="text-[10px] font-mono uppercase tracking-wide px-1.5 py-0.5 rounded bg-zinc-100 text-zinc-800 border border-zinc-950/20">
+                                          <span className="text-xs font-medium px-2 py-0.5 rounded-md bg-rose-50 text-rose-700 border border-rose-200/80">
                                             Rejected
                                           </span>
                                         )}
                                         {app.reviewerNote && (
-                                          <span className="text-[10px] font-mono px-1.5 py-0.5 rounded bg-zinc-100 text-zinc-600 border border-zinc-950/[0.08]">
+                                          <span className="text-xs font-mono px-1.5 py-0.5 rounded bg-zinc-100 text-zinc-600 border border-zinc-200/80">
                                             Note
                                           </span>
                                         )}
                                         {app.screeningBucket === 'near_match_review' && (
-                                          <span className="text-[10px] font-medium px-1.5 py-0.5 rounded bg-amber-50 text-amber-800 border border-amber-200/80">
+                                          <span className="text-xs font-medium px-1.5 py-0.5 rounded bg-amber-50 text-amber-800 border border-amber-200/80">
                                             Near Match
                                           </span>
                                         )}
                                         {app.screeningBucket === 'irrelevant_off_field' && (
-                                          <span className="text-[10px] font-medium px-1.5 py-0.5 rounded bg-zinc-100 text-zinc-500 border border-zinc-200">
+                                          <span className="text-xs font-medium px-1.5 py-0.5 rounded bg-zinc-100 text-zinc-500 border border-zinc-200">
                                             Off-field
                                           </span>
                                         )}
@@ -7710,30 +7710,31 @@ export const CompanyDashboard: React.FC<CompanyDashboardProps> = ({
                                         {app.yearsExperience} yrs · {app.skills.slice(0, 4).join(', ')}
                                       </p>
                                     </td>
-                                    <td className="py-3 px-4 text-right font-mono text-xs tabular-nums">
+                                    <td className="inline-block md:table-cell pr-4 md:py-3 md:px-4 md:text-right font-mono text-xs tabular-nums">
                                       <span
                                         className={`font-semibold ${
                                           app.aiScore >= 75
-                                            ? 'text-zinc-950 font-bold'
+                                            ? 'text-blue-700 font-bold'
                                             : app.aiScore >= 50
                                               ? 'text-zinc-700'
-                                              : 'text-zinc-400'
+                                              : 'text-zinc-500'
                                         }`}
                                       >
+                                        <span className="md:hidden font-sans font-normal text-zinc-500 mr-1">Match:</span>
                                         {app.aiScore > 0 ? `${app.aiScore}%` : 'Pending'}
                                       </span>
                                     </td>
-                                    <td className="py-3 px-4 whitespace-nowrap text-xs font-medium">
+                                    <td className="inline-block md:table-cell md:py-3 md:px-4 whitespace-nowrap text-xs font-medium">
                                       <span
                                         className={`capitalize ${
-                                          app.status === 'shortlisted' ? 'text-zinc-950 font-semibold' : 'text-zinc-600'
+                                          app.status === 'shortlisted' ? 'text-blue-700 font-semibold' : 'text-zinc-600'
                                         }`}
                                       >
                                         {app.status.replace('_', ' ')}
                                       </span>
                                     </td>
-                                    <td className="py-3 px-4 text-right whitespace-nowrap">
-                                      <div className="inline-flex items-center gap-2.5 text-xs text-zinc-500">
+                                    <td className="block md:table-cell pt-2.5 border-t border-zinc-100 md:border-0 md:pt-3 md:py-3 md:px-4 md:text-right md:whitespace-nowrap">
+                                      <div className="flex flex-wrap md:inline-flex items-center gap-x-3 gap-y-2 md:gap-2.5 text-xs text-zinc-500">
                                         <button
                                           type="button"
                                           onClick={() => setInspectedApp(app)}
@@ -7797,14 +7798,14 @@ export const CompanyDashboard: React.FC<CompanyDashboardProps> = ({
                     const canEditBlueprint =
                       !isLocked && ['draft', 'published', 'screening'].includes(selectedJob.status);
                     return (
-                      <div className="saas-surface rounded-2xl overflow-hidden">
-                        <div className="px-5 py-4 border-b border-zinc-950/[0.08] flex flex-wrap items-center justify-between gap-3">
+                      <div className="saas-surface rounded-xl overflow-hidden">
+                        <div className="px-5 py-4 border-b border-zinc-200/80 flex flex-wrap items-center justify-between gap-3">
                           <div>
                             <div className="flex items-center gap-2">
                               <h2 className="font-display text-sm font-bold text-zinc-950">
                                 Core Technical Blueprint
                               </h2>
-                              <span className="font-mono text-[11px] text-zinc-500">
+                              <span className="font-mono text-xs text-zinc-500">
                                 1 unscored warm-up + {bp?.questions?.length || 5} locked core
                               </span>
                             </div>
@@ -7816,7 +7817,7 @@ export const CompanyDashboard: React.FC<CompanyDashboardProps> = ({
                           </div>
                           <div className="flex items-center gap-2 shrink-0">
                             {isLocked ? (
-                              <span className="inline-flex items-center gap-1.5 text-xs font-medium text-zinc-700 bg-zinc-100 border border-zinc-950/[0.08] rounded-lg px-3 py-1.5">
+                              <span className="inline-flex items-center gap-1.5 text-xs font-medium text-zinc-700 bg-zinc-100 border border-zinc-200/80 rounded-lg px-3 py-1.5">
                                 <Lock className="w-3.5 h-3.5 text-zinc-600" />
                                 <span>Locked for Fairness</span>
                               </span>
@@ -7852,23 +7853,23 @@ export const CompanyDashboard: React.FC<CompanyDashboardProps> = ({
                             {bp.questions.map((q, idx) => (
                               <div
                                 key={q.id || idx}
-                                className="rounded-xl bg-white border border-zinc-950/[0.08] p-3.5 space-y-1.5"
+                                className="rounded-xl bg-white border border-zinc-200/80 p-3.5 space-y-1.5"
                               >
-                                <div className="flex items-center justify-between gap-2 text-[11px] font-mono text-zinc-500">
+                                <div className="flex items-center justify-between gap-2 text-xs font-mono text-zinc-500">
                                   <span>
                                     Core {idx + 1} · {q.category}
                                   </span>
                                   <span>{q.timeLimitSec}s</span>
                                 </div>
                                 {q.targetSkillOrResp && (
-                                  <p className="text-[11px] font-medium text-zinc-700">
+                                  <p className="text-xs font-medium text-zinc-700">
                                     Target: {q.targetSkillOrResp}
                                   </p>
                                 )}
                                 <p className="text-xs font-medium text-zinc-950 leading-relaxed">
                                   {q.question}
                                 </p>
-                                <p className="text-[11px] text-zinc-500 leading-relaxed">
+                                <p className="text-xs text-zinc-500 leading-relaxed">
                                   <span className="font-medium text-zinc-700">Rubric:</span> {q.rubric}
                                 </p>
                               </div>
@@ -7878,13 +7879,13 @@ export const CompanyDashboard: React.FC<CompanyDashboardProps> = ({
                       </div>
                     );
                   })()}
-                  <div className="saas-surface rounded-2xl overflow-hidden">
-                    <div className="px-5 py-4 border-b border-zinc-950/[0.08] flex flex-wrap items-center justify-between gap-3">
+                  <div className="saas-surface rounded-xl overflow-hidden">
+                    <div className="px-5 py-4 border-b border-zinc-200/80 flex flex-wrap items-center justify-between gap-3">
                       <div className="flex flex-wrap items-center gap-3">
                         <h2 className="font-display text-sm font-bold text-zinc-950">
                           Proctored Mock Assessments
                         </h2>
-                        <span className="font-mono text-xs text-zinc-400 tabular-nums shrink-0">
+                        <span className="font-mono text-xs text-zinc-500 tabular-nums shrink-0">
                           {activeJobInterviews.length} active
                         </span>
                         {movedToMailerCount > 0 && (
@@ -7992,10 +7993,10 @@ export const CompanyDashboard: React.FC<CompanyDashboardProps> = ({
                         </div>
                       </div>
                     ) : (
-                      <div className="overflow-x-auto">
-                        <table className="w-full text-left border-collapse">
-                          <thead>
-                            <tr className="border-b border-zinc-950/[0.08] text-xs font-medium text-zinc-500">
+                      <div className="md:overflow-x-auto">
+                        <table className="block md:table w-full text-left border-collapse">
+                          <thead className="hidden md:table-header-group">
+                            <tr className="border-b border-zinc-200/80 bg-zinc-50/60 text-xs font-medium text-zinc-500">
                               <th className="py-2.5 px-5">Candidate & Role</th>
                               <th className="py-2.5 px-4">Exam Status</th>
                               <th className="py-2.5 px-4 text-right">Score / Integrity</th>
@@ -8003,21 +8004,21 @@ export const CompanyDashboard: React.FC<CompanyDashboardProps> = ({
                               <th className="py-2.5 px-5 text-right">Actions</th>
                             </tr>
                           </thead>
-                          <tbody className="divide-y divide-zinc-950/[0.06] text-sm">
+                          <tbody className="block md:table-row-group divide-y divide-zinc-200/70 text-sm">
                             {activeJobInterviews.map((item) => (
-                              <tr key={item.id} className="group hover:bg-zinc-50/70 transition-colors">
-                                <td className="py-3.5 px-5">
+                              <tr key={item.id} className="block md:table-row p-4 md:p-0 space-y-2 md:space-y-0 group hover:bg-slate-50/80 transition-colors">
+                                <td className="block md:table-cell md:py-3.5 md:px-5">
                                   <p className="font-semibold text-zinc-950 text-[13px]">{item.candidateFirstName}</p>
                                   <p className="text-xs text-zinc-500">{item.jobTitle}</p>
-                                  <p className="text-[11px] font-mono text-zinc-400 mt-0.5 truncate max-w-[220px]">
+                                  <p className="text-xs font-mono text-zinc-500 mt-0.5 truncate max-w-[220px]">
                                     /interview/{item.id}
                                   </p>
                                 </td>
-                                <td className="py-3.5 px-4 whitespace-nowrap text-xs font-medium">
+                                <td className="inline-block md:table-cell pr-4 md:py-3.5 md:px-4 whitespace-nowrap text-xs font-medium">
                                   <span
                                     className={`capitalize ${
                                       item.status === 'evaluated'
-                                        ? 'text-zinc-950 font-semibold'
+                                        ? 'text-blue-700 font-semibold'
                                         : item.status === 'submitted'
                                           ? 'text-zinc-800 font-semibold'
                                           : 'text-zinc-600'
@@ -8026,14 +8027,14 @@ export const CompanyDashboard: React.FC<CompanyDashboardProps> = ({
                                     {item.status.replace('_', ' ')}
                                   </span>
                                 </td>
-                                <td className="py-3.5 px-4 text-right font-mono text-xs tabular-nums">
+                                <td className="inline-block md:table-cell md:py-3.5 md:px-4 md:text-right font-mono text-xs tabular-nums">
                                   {item.aiReport ? (
-                                    <div className="inline-flex flex-col items-end">
+                                    <div className="inline-flex flex-col md:items-end">
                                       <span className="font-semibold text-zinc-950">
                                         {item.aiReport.overallScore}% / {item.aiReport.integrityScore}%
                                       </span>
                                       {item.aiReport.fallbackUsed && (
-                                        <span className="font-sans text-[10px] font-medium text-amber-800">
+                                        <span className="font-sans text-xs font-medium text-amber-800">
                                           {item.aiReport.scoringSource === 'ai_partial_fallback'
                                             ? 'Partial fallback'
                                             : 'Heuristic fallback'}
@@ -8041,17 +8042,17 @@ export const CompanyDashboard: React.FC<CompanyDashboardProps> = ({
                                       )}
                                     </div>
                                   ) : (
-                                    <span className="text-zinc-400">Pending</span>
+                                    <span className="text-zinc-500">Pending</span>
                                   )}
                                 </td>
-                                <td className="py-3.5 px-4 text-xs text-zinc-500 font-mono tabular-nums">
+                                <td className="block md:table-cell md:py-3.5 md:px-4 text-xs text-zinc-500 font-mono tabular-nums">
                                   Tabs: {item.securityTelemetry?.tabSwitches || 0} · Paste:{' '}
                                   {item.securityTelemetry?.pasteAttempts || 0} · Exits:{' '}
                                   {item.securityTelemetry?.fullscreenExits || 0} · Reloads:{' '}
                                   {item.securityTelemetry?.pageReloads || 0}
                                 </td>
-                                <td className="py-3.5 px-5 text-right whitespace-nowrap">
-                                  <div className="inline-flex items-center gap-2.5 text-xs text-zinc-500">
+                                <td className="block md:table-cell pt-2.5 border-t border-zinc-100 md:border-0 md:pt-3.5 md:py-3.5 md:px-5 md:text-right md:whitespace-nowrap">
+                                  <div className="flex flex-wrap md:inline-flex items-center gap-x-3 gap-y-2 md:gap-2.5 text-xs text-zinc-500">
                                     {(item.status === 'pending' || item.status === 'in_progress') && (
                                       <>
                                         {applicationById.get(item.applicationId)?.email && (
@@ -8092,7 +8093,7 @@ export const CompanyDashboard: React.FC<CompanyDashboardProps> = ({
                                             <button
                                               type="button"
                                               onClick={() => setConfirmResetInterviewId('')}
-                                              className="text-zinc-400"
+                                              className="text-zinc-500"
                                             >
                                               Cancel
                                             </button>
@@ -8247,7 +8248,7 @@ export const CompanyDashboard: React.FC<CompanyDashboardProps> = ({
                   <div className="grid grid-cols-1 lg:grid-cols-12 gap-6 items-start">
                   <form
                     onSubmit={handleDispatchTopN}
-                    className="lg:col-span-5 saas-surface rounded-2xl p-6 space-y-4"
+                    className="lg:col-span-5 saas-surface rounded-xl p-6 space-y-4"
                   >
                     <div>
                       <h2 className="font-display text-base font-bold text-zinc-950">
@@ -8281,8 +8282,8 @@ export const CompanyDashboard: React.FC<CompanyDashboardProps> = ({
                           }}
                           className={`px-3 py-1.5 text-xs font-medium rounded-lg border transition-colors disabled:opacity-40 ${
                             finalReviewEligibleApps.length > 0 && topN >= Math.min(50, finalReviewEligibleApps.length)
-                              ? 'bg-zinc-950 text-white border-zinc-950'
-                              : 'bg-white text-zinc-700 border-zinc-950/[0.12] hover:bg-zinc-50'
+                              ? 'bg-zinc-100 text-zinc-950 border-zinc-950 font-semibold'
+                              : 'bg-white text-zinc-700 border-zinc-200 hover:bg-zinc-50'
                           }`}
                         >
                           Select All ({finalReviewEligibleApps.length})
@@ -8318,7 +8319,7 @@ export const CompanyDashboard: React.FC<CompanyDashboardProps> = ({
                         <span className="block text-xs font-medium text-zinc-600 mb-1.5">
                           Interview Format
                         </span>
-                        <div className="grid grid-cols-2 gap-1 p-0.5 bg-zinc-100 rounded-lg border border-zinc-950/[0.06] text-xs">
+                        <div className="grid grid-cols-2 gap-1 p-0.5 bg-zinc-100 rounded-lg border border-zinc-200/70 text-xs">
                           <button
                             type="button"
                             onClick={() => setFinalInterviewMode('online')}
@@ -8412,7 +8413,7 @@ export const CompanyDashboard: React.FC<CompanyDashboardProps> = ({
                       />
                     </div>
 
-                    <label className="flex items-start gap-2.5 text-[11px] text-zinc-600 bg-zinc-50 rounded-lg px-3 py-2.5 cursor-pointer leading-relaxed">
+                    <label className="flex items-start gap-2.5 text-xs text-zinc-600 bg-zinc-50 rounded-lg px-3 py-2.5 cursor-pointer leading-relaxed">
                       <input
                         type="checkbox"
                         checked={autoCompleteOnFinalInvite}
@@ -8444,13 +8445,13 @@ export const CompanyDashboard: React.FC<CompanyDashboardProps> = ({
 
                   <div className="lg:col-span-7 space-y-6">
                     {/* Selected Finalists Preview with Ranking Mode & Manual Include/Exclude Toggles */}
-                    <div className="saas-surface rounded-2xl overflow-hidden">
-                      <div className="px-5 py-3.5 border-b border-zinc-950/[0.08] flex flex-wrap items-center justify-between gap-3">
+                    <div className="saas-surface rounded-xl overflow-hidden">
+                      <div className="px-5 py-3.5 border-b border-zinc-200/80 flex flex-wrap items-center justify-between gap-3">
                         <h3 className="font-display text-sm font-bold text-zinc-950">
                           {t('autoSelectedTop')} ({activeMailerRecipients.length}/{rankedForMailer.length})
                         </h3>
                         <div className="flex items-center gap-2">
-                          <div className="flex items-center p-0.5 bg-zinc-100 rounded-md text-[11px]">
+                          <div className="flex items-center p-0.5 bg-zinc-100 rounded-md text-xs">
                             {(
                               [
                                 ['combined', 'Combined'],
@@ -8470,7 +8471,7 @@ export const CompanyDashboard: React.FC<CompanyDashboardProps> = ({
                               </button>
                             ))}
                           </div>
-                          <span className="text-[11px] text-zinc-400 hidden sm:inline">Uncheck to skip</span>
+                          <span className="text-xs text-zinc-500 hidden sm:inline">Uncheck to skip</span>
                         </div>
                       </div>
                       {rankedForMailer.length === 0 ? (
@@ -8492,7 +8493,7 @@ export const CompanyDashboard: React.FC<CompanyDashboardProps> = ({
                           )}
                         </div>
                       ) : (
-                        <div className="divide-y divide-zinc-950/[0.06]">
+                        <div className="divide-y divide-zinc-200/70">
                           {rankedForMailer.map((cand, idx) => {
                             const included = !excludedMailerIds.includes(cand.id);
                             const combinedScore =
@@ -8515,12 +8516,12 @@ export const CompanyDashboard: React.FC<CompanyDashboardProps> = ({
                                   />
                                   <div className="min-w-0">
                                     <p className="font-medium text-zinc-950 text-[13px] truncate">
-                                      <span className="font-mono text-xs text-zinc-400 mr-2 tabular-nums">
+                                      <span className="font-mono text-xs text-zinc-500 mr-2 tabular-nums">
                                         #{idx + 1}
                                       </span>
                                       {cand.fullName}
                                       {cand.manualOverride === 'promoted' && (
-                                        <span className="ml-2 text-[11px] font-medium px-1.5 py-0.5 rounded bg-zinc-950 text-white">
+                                        <span className="ml-2 text-xs font-medium px-2 py-0.5 rounded-md bg-emerald-50 text-emerald-700 border border-emerald-200/80">
                                           Promoted
                                         </span>
                                       )}
@@ -8545,7 +8546,7 @@ export const CompanyDashboard: React.FC<CompanyDashboardProps> = ({
                     {renderDispatchResults(lastDispatchResults, 'top-mail', 'Latest Dispatch Batch', 'card')}
 
                     {/* Post-Mock Not-Selected Polite Notice Mailer */}
-                    <div className="saas-surface rounded-2xl p-5 space-y-4">
+                    <div className="saas-surface rounded-xl p-5 space-y-4">
                       <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
                         <div>
                           <h3 className="font-display text-sm font-bold text-zinc-950">
@@ -8585,7 +8586,7 @@ export const CompanyDashboard: React.FC<CompanyDashboardProps> = ({
                             placeholder="Optional short note to append to the polite template..."
                             className="saas-input text-xs"
                           />
-                          <div className="divide-y divide-zinc-950/[0.06] border-t border-b border-zinc-950/[0.08] max-h-48 overflow-y-auto">
+                          <div className="divide-y divide-zinc-200/70 border-t border-b border-zinc-200/80 max-h-48 overflow-y-auto">
                             {nonSelectedForFeedback.map((cand) => {
                               const included = !excludedNotSelectedIds.includes(cand.id);
                               return (
@@ -8622,7 +8623,7 @@ export const CompanyDashboard: React.FC<CompanyDashboardProps> = ({
 
                     {/* Saved Reusable Email Templates (3) — Collapsible */}
                     {savedTemplates.length > 0 && (
-                      <div className="saas-surface rounded-2xl p-5 space-y-4">
+                      <div className="saas-surface rounded-xl p-5 space-y-4">
                         <button
                           type="button"
                           onClick={() => setShowTemplatesPreview((prev) => !prev)}
@@ -8644,7 +8645,7 @@ export const CompanyDashboard: React.FC<CompanyDashboardProps> = ({
 
                         {showTemplatesPreview && (
                           <>
-                            <div className="flex flex-wrap gap-1.5 border-b border-zinc-950/[0.08] pb-3 pt-1">
+                            <div className="flex flex-wrap gap-1.5 border-b border-zinc-200/80 pb-3 pt-1">
                               {savedTemplates.map((tpl) => {
                                 const active = activeTemplateTab === tpl.id;
                                 return (
@@ -8654,8 +8655,8 @@ export const CompanyDashboard: React.FC<CompanyDashboardProps> = ({
                                     onClick={() => setActiveTemplateTab(tpl.id)}
                                     className={`px-3 py-1.5 text-xs rounded-lg border transition-colors ${
                                       active
-                                        ? 'bg-zinc-950 text-white border-zinc-950 font-semibold'
-                                        : 'bg-white text-zinc-600 border-zinc-950/[0.1] hover:bg-zinc-50'
+                                        ? 'bg-zinc-100 text-zinc-950 border-zinc-950 font-semibold'
+                                        : 'bg-white text-zinc-600 border-zinc-200 hover:bg-zinc-50'
                                     }`}
                                   >
                                     {tpl.title}
@@ -8713,11 +8714,11 @@ export const CompanyDashboard: React.FC<CompanyDashboardProps> = ({
 
                     {/* Audit History */}
                     {dispatches.length > 0 && (
-                      <div className="saas-surface rounded-2xl p-5">
+                      <div className="saas-surface rounded-xl p-5">
                         <h3 className="font-display text-sm font-bold text-zinc-950 mb-3">
                           Email Dispatch Audit Log
                         </h3>
-                        <div className="divide-y divide-zinc-950/[0.06] text-xs">
+                        <div className="divide-y divide-zinc-200/70 text-xs">
                           {dispatches.slice(0, 6).map((d) => (
                             <div key={d.id} className="py-2.5 flex items-center justify-between gap-4">
                               <div>
@@ -8735,7 +8736,7 @@ export const CompanyDashboard: React.FC<CompanyDashboardProps> = ({
                       </div>
                     )}
                     {/* Outbound Email Preferences (Scoped inside Finalist Invitations) */}
-                    <div className="saas-surface rounded-2xl p-5 space-y-4">
+                    <div className="saas-surface rounded-xl p-5 space-y-4">
                       <div>
                         <h3 className="font-display text-sm font-bold text-zinc-950">
                           Outbound Email Preferences
@@ -8791,7 +8792,7 @@ export const CompanyDashboard: React.FC<CompanyDashboardProps> = ({
               {/* TAB 6: 24-HOUR AUTO-PURGE & COMPACT HIRING HISTORY */}
               {activeTab === 'retention' && (
                 <div className="space-y-6">
-                  <div className="saas-surface rounded-2xl p-6">
+                  <div className="saas-surface rounded-xl p-6">
                     <h2 className="font-display text-base font-bold text-zinc-950">
                       {t('retentionHeading')}
                     </h2>
@@ -8799,7 +8800,7 @@ export const CompanyDashboard: React.FC<CompanyDashboardProps> = ({
                       {t('retentionSub')}
                     </p>
 
-                    <div className="mt-6 divide-y divide-zinc-950/[0.06] border-t border-zinc-950/[0.08]">
+                    <div className="mt-6 divide-y divide-zinc-200/70 border-t border-zinc-200/80">
                       {jobs.filter((j) => isJobPipelineActive(j.status) || j.status === 'completed').length === 0 ? (
                         <p className="py-6 text-xs text-zinc-500">
                           No active or scheduled-purge roles right now.
@@ -8844,7 +8845,7 @@ export const CompanyDashboard: React.FC<CompanyDashboardProps> = ({
                                       type="button"
                                       disabled={retentionBusyJobId === job.id}
                                       onClick={() => void executePurgeForJob(job)}
-                                      className="inline-flex items-center gap-1.5 px-3.5 py-2 text-xs font-medium text-zinc-950 bg-zinc-100 border border-zinc-950/20 rounded-lg hover:bg-zinc-200 disabled:opacity-50 whitespace-nowrap"
+                                      className="inline-flex items-center gap-1.5 px-3.5 py-2 text-xs font-medium text-zinc-950 bg-zinc-100 border border-zinc-300 rounded-lg hover:bg-zinc-200 disabled:opacity-50 whitespace-nowrap"
                                     >
                                       <Trash2 className="w-3.5 h-3.5" />
                                       <span>
@@ -8861,12 +8862,12 @@ export const CompanyDashboard: React.FC<CompanyDashboardProps> = ({
                   </div>
 
                   {/* Compact Permanent History Archive */}
-                  <div className="saas-surface rounded-2xl overflow-hidden">
-                    <div className="px-5 py-3.5 border-b border-zinc-950/[0.08] flex items-center justify-between">
+                  <div className="saas-surface rounded-xl overflow-hidden">
+                    <div className="px-5 py-3.5 border-b border-zinc-200/80 flex items-center justify-between">
                       <h3 className="font-display text-sm font-bold text-zinc-950">
                         {t('permanentHistory')}
                       </h3>
-                      <span className="font-mono text-xs text-zinc-400 tabular-nums">
+                      <span className="font-mono text-xs text-zinc-500 tabular-nums">
                         {histories.length} archived
                       </span>
                     </div>
@@ -8875,35 +8876,36 @@ export const CompanyDashboard: React.FC<CompanyDashboardProps> = ({
                         Completed hiring summaries will appear here once you close a role.
                       </div>
                     ) : (
-                      <div className="overflow-x-auto">
-                        <table className="w-full text-left border-collapse">
-                          <thead>
-                            <tr className="border-b border-zinc-950/[0.08] text-xs font-medium text-zinc-500">
+                      <div className="md:overflow-x-auto">
+                        <table className="block md:table w-full text-left border-collapse">
+                          <thead className="hidden md:table-header-group">
+                            <tr className="border-b border-zinc-200/80 bg-zinc-50/60 text-xs font-medium text-zinc-500">
                               <th className="py-2.5 px-5">Role</th>
                               <th className="py-2.5 px-4 text-right">CVs / Shortlisted / Invited</th>
                               <th className="py-2.5 px-4">Invited Finalists</th>
                               <th className="py-2.5 px-5 text-right">Data Status</th>
                             </tr>
                           </thead>
-                          <tbody className="divide-y divide-zinc-950/[0.06] text-xs">
+                          <tbody className="block md:table-row-group divide-y divide-zinc-200/70 text-xs">
                             {histories.map((h) => (
-                              <tr key={h.id} className="hover:bg-zinc-50/70">
-                                <td className="py-3.5 px-5">
+                              <tr key={h.id} className="block md:table-row p-4 md:p-0 space-y-2 md:space-y-0 hover:bg-slate-50/80 transition-colors">
+                                <td className="block md:table-cell md:py-3.5 md:px-5">
                                   <p className="font-semibold text-zinc-950 text-[13px]">{h.jobTitle}</p>
                                   <p className="text-zinc-500">{h.department}</p>
                                 </td>
-                                <td className="py-3.5 px-4 text-right font-mono tabular-nums text-zinc-700">
+                                <td className="block md:table-cell md:py-3.5 md:px-4 md:text-right font-mono tabular-nums text-zinc-700">
+                                  <span className="md:hidden font-sans text-zinc-500 mr-1.5">Funnel:</span>
                                   {h.totalApplicants} / {h.shortlistedCount} / {h.invitedTopCount}
                                 </td>
-                                <td className="py-3.5 px-4 text-zinc-600">
+                                <td className="block md:table-cell md:py-3.5 md:px-4 text-zinc-600">
                                   {h.invitedCandidateNames.length > 0
                                     ? h.invitedCandidateNames.join(', ')
                                     : 'No finalist invites recorded'}
                                 </td>
-                                <td className="py-3.5 px-5 text-right whitespace-nowrap">
+                                <td className="block md:table-cell md:py-3.5 md:px-5 md:text-right whitespace-nowrap">
                                   <span
                                     className={`font-medium ${
-                                      h.retentionStatus === 'purged' ? 'text-zinc-950 font-semibold' : 'text-zinc-700'
+                                      h.retentionStatus === 'purged' ? 'text-emerald-700 font-semibold' : 'text-blue-700'
                                     }`}
                                   >
                                     {h.retentionStatus === 'purged'
@@ -8946,8 +8948,8 @@ export const CompanyDashboard: React.FC<CompanyDashboardProps> = ({
             className="fixed inset-0 bg-zinc-950/25 backdrop-blur-[1px]"
             onClick={() => setInspectedApp(null)}
           />
-          <aside className="relative z-10 w-full max-w-xl bg-white h-full border-l border-zinc-950/[0.08] shadow-xl flex flex-col">
-            <div className="px-6 py-4 border-b border-zinc-950/[0.08] flex items-start justify-between gap-4">
+          <aside className="relative z-10 w-full max-w-xl bg-white h-full border-l border-zinc-200/80 shadow-xl flex flex-col">
+            <div className="px-6 py-4 border-b border-zinc-200/80 flex items-start justify-between gap-4">
               <div className="min-w-0">
                 <p className="text-xs font-medium text-zinc-500">
                   Candidate CV Dossier
@@ -8974,7 +8976,7 @@ export const CompanyDashboard: React.FC<CompanyDashboardProps> = ({
               <button
                 type="button"
                 onClick={() => setInspectedApp(null)}
-                className="p-1.5 text-zinc-400 hover:text-zinc-950 rounded-md"
+                className="p-1.5 text-zinc-500 hover:text-zinc-950 rounded-md"
                 aria-label="Close CV inspector"
               >
                 <X className="w-4 h-4" />
@@ -8985,19 +8987,19 @@ export const CompanyDashboard: React.FC<CompanyDashboardProps> = ({
               {inspectedApp.aiScore > 0 && (
                 <div className="saas-grid-frame rounded-xl overflow-hidden grid grid-cols-3 gap-px">
                   <div className="bg-zinc-50 p-4">
-                    <p className="text-[11px] text-zinc-500">Overall AI Match</p>
+                    <p className="text-xs text-zinc-500">Overall AI Match</p>
                     <p className="font-mono text-xl font-bold text-zinc-950 tabular-nums mt-1">
                       {inspectedApp.aiScore}%
                     </p>
                   </div>
                   <div className="bg-zinc-50 p-4">
-                    <p className="text-[11px] text-zinc-500">Skills / Scope</p>
+                    <p className="text-xs text-zinc-500">Skills / Scope</p>
                     <p className="font-mono text-sm font-bold text-zinc-900 tabular-nums mt-1.5">
                       {inspectedApp.skillMatchScore}% · {inspectedApp.responsibilityMatchScore}%
                     </p>
                   </div>
                   <div className="bg-zinc-50 p-4">
-                    <p className="text-[11px] text-zinc-500">Status</p>
+                    <p className="text-xs text-zinc-500">Status</p>
                     <p className="text-xs font-semibold text-zinc-900 capitalize mt-1.5">
                       {inspectedApp.status.replace('_', ' ')}
                     </p>
@@ -9013,7 +9015,7 @@ export const CompanyDashboard: React.FC<CompanyDashboardProps> = ({
               </div>
 
               {inspectedApp.candidateProfile && (
-                <div className="rounded-xl border border-zinc-950/[0.08] bg-zinc-50/70 p-4 space-y-3 text-xs">
+                <div className="rounded-xl border border-zinc-200/80 bg-zinc-50/70 p-4 space-y-3 text-xs">
                   <p className="font-semibold text-zinc-900">Structured Candidate Profile</p>
                   {(inspectedApp.candidateProfile.githubUrl ||
                     inspectedApp.candidateProfile.portfolioUrl ||
@@ -9092,12 +9094,12 @@ export const CompanyDashboard: React.FC<CompanyDashboardProps> = ({
               )}
 
               {inspectedApp.customResponses && inspectedApp.customResponses.length > 0 && (
-                <div className="rounded-xl border border-zinc-950/[0.08] bg-white p-4 space-y-2.5 text-xs">
+                <div className="rounded-xl border border-zinc-200/80 bg-white p-4 space-y-2.5 text-xs">
                   <p className="font-semibold text-zinc-900">Application Form Responses</p>
-                  <div className="divide-y divide-zinc-950/[0.06]">
+                  <div className="divide-y divide-zinc-200/70">
                     {inspectedApp.customResponses.map((resp, idx) => (
                       <div key={`${resp.fieldId}-${idx}`} className="py-2 first:pt-0 last:pb-0">
-                        <p className="text-[11px] font-medium text-zinc-500">{resp.label}</p>
+                        <p className="text-xs font-medium text-zinc-500">{resp.label}</p>
                         {resp.type === 'url' && /^https?:\/\//i.test(resp.value) ? (
                           <a
                             href={resp.value}
@@ -9148,7 +9150,7 @@ export const CompanyDashboard: React.FC<CompanyDashboardProps> = ({
                   <p className="text-xs font-semibold text-zinc-900">
                     Private Reviewer Note & Ranking Override
                   </p>
-                  <span className="text-[11px] text-zinc-400">Visible only to your team</span>
+                  <span className="text-xs text-zinc-500">Visible only to your team</span>
                 </div>
                 <textarea
                   rows={2}
@@ -9207,7 +9209,7 @@ export const CompanyDashboard: React.FC<CompanyDashboardProps> = ({
               </div>
             </div>
 
-            <div className="px-6 py-4 border-t border-zinc-950/[0.08] bg-zinc-50 flex flex-wrap items-center justify-between gap-2.5">
+            <div className="px-6 py-4 border-t border-zinc-200/80 bg-zinc-50 flex flex-wrap items-center justify-between gap-2.5">
               <div className="flex flex-wrap items-center gap-2">
                 {(inspectedApp.status === 'submitted' || inspectedApp.status === 'shortlisted') && (
                   <button
@@ -9227,7 +9229,7 @@ export const CompanyDashboard: React.FC<CompanyDashboardProps> = ({
                   <button
                     type="button"
                     onClick={() => void handleUpdateAppStatus(inspectedApp, 'rejected')}
-                    className="px-3.5 py-2 text-xs font-medium text-zinc-900 bg-white border border-zinc-950/20 rounded-lg hover:bg-zinc-100"
+                    className="px-3.5 py-2 text-xs font-medium text-zinc-900 bg-white border border-zinc-300 rounded-lg hover:bg-zinc-100"
                   >
                     Reject
                   </button>
@@ -9299,8 +9301,8 @@ export const CompanyDashboard: React.FC<CompanyDashboardProps> = ({
             className="fixed inset-0 bg-zinc-950/25 backdrop-blur-[1px]"
             onClick={() => setPreviewInterviewQuestions(null)}
           />
-          <aside className="relative z-10 w-full max-w-xl bg-white h-full border-l border-zinc-950/[0.08] shadow-xl flex flex-col">
-            <div className="px-6 py-4 border-b border-zinc-950/[0.08] flex items-start justify-between gap-4">
+          <aside className="relative z-10 w-full max-w-xl bg-white h-full border-l border-zinc-200/80 shadow-xl flex flex-col">
+            <div className="px-6 py-4 border-b border-zinc-200/80 flex items-start justify-between gap-4">
               <div className="min-w-0">
                 <p className="text-xs font-medium text-zinc-500">
                   Exam Prompts &amp; Rubrics
@@ -9312,7 +9314,7 @@ export const CompanyDashboard: React.FC<CompanyDashboardProps> = ({
               <button
                 type="button"
                 onClick={() => setPreviewInterviewQuestions(null)}
-                className="p-1.5 text-zinc-400 hover:text-zinc-950 rounded-md"
+                className="p-1.5 text-zinc-500 hover:text-zinc-950 rounded-md"
                 aria-label="Close questions preview"
               >
                 <X className="w-4 h-4" />
@@ -9322,8 +9324,8 @@ export const CompanyDashboard: React.FC<CompanyDashboardProps> = ({
               {previewInterviewQuestions.questions.map((q, idx) => {
                 const isWarm = q.section === 'warmup_unscored' || q.scored === false;
                 return (
-                  <div key={q.id || idx} className="rounded-xl p-4 bg-zinc-50 space-y-2 border border-zinc-950/[0.06]">
-                    <div className="flex items-center justify-between gap-2 text-[11px] font-mono text-zinc-500">
+                  <div key={q.id || idx} className="rounded-xl p-4 bg-zinc-50 space-y-2 border border-zinc-200/70">
+                    <div className="flex items-center justify-between gap-2 text-xs font-mono text-zinc-500">
                       <span>
                         Q{idx + 1} · {q.category}
                         {q.section ? (isWarm ? ' · Unscored Warm-Up' : ' · Core Scored') : ''}
@@ -9331,7 +9333,7 @@ export const CompanyDashboard: React.FC<CompanyDashboardProps> = ({
                       <span>{q.timeLimitSec}s limit</span>
                     </div>
                     {q.targetSkillOrResp && (
-                      <p className="text-[11px] font-medium text-zinc-700">
+                      <p className="text-xs font-medium text-zinc-700">
                         Target: {q.targetSkillOrResp}
                       </p>
                     )}
@@ -9359,8 +9361,8 @@ export const CompanyDashboard: React.FC<CompanyDashboardProps> = ({
             className="fixed inset-0 bg-zinc-950/25 backdrop-blur-[1px]"
             onClick={() => setSelectedInterviewReport(null)}
           />
-          <aside className="relative z-10 w-full max-w-2xl bg-white h-full border-l border-zinc-950/[0.08] shadow-xl flex flex-col">
-            <div className="px-6 py-4 border-b border-zinc-950/[0.08] flex items-start justify-between gap-4">
+          <aside className="relative z-10 w-full max-w-2xl bg-white h-full border-l border-zinc-200/80 shadow-xl flex flex-col">
+            <div className="px-6 py-4 border-b border-zinc-200/80 flex items-start justify-between gap-4">
               <div className="min-w-0">
                 <p className="text-xs font-medium text-zinc-500">
                   AI Exam &amp; Proctoring Report
@@ -9393,7 +9395,7 @@ export const CompanyDashboard: React.FC<CompanyDashboardProps> = ({
               <button
                 type="button"
                 onClick={() => setSelectedInterviewReport(null)}
-                className="p-1.5 text-zinc-400 hover:text-zinc-950 rounded-md"
+                className="p-1.5 text-zinc-500 hover:text-zinc-950 rounded-md"
                 aria-label="Close proctoring report"
               >
                 <X className="w-4 h-4" />
@@ -9403,40 +9405,40 @@ export const CompanyDashboard: React.FC<CompanyDashboardProps> = ({
             <div className="flex-1 overflow-y-auto p-6 space-y-6">
               <div className="saas-grid-frame rounded-xl overflow-hidden grid grid-cols-2 sm:grid-cols-4 gap-px">
                 <div className="bg-zinc-50 p-4">
-                  <p className="text-[11px] text-zinc-500">Overall Score</p>
+                  <p className="text-xs text-zinc-500">Overall Score</p>
                   <p className="font-mono text-xl font-bold text-zinc-950 tabular-nums mt-1">
                     {selectedInterviewReport.aiReport.overallScore}%
                   </p>
-                  <p className="text-[10px] text-zinc-500 mt-0.5">
+                  <p className="text-xs text-zinc-500 mt-0.5">
                     {selectedInterviewReport.aiReport.integrityDecoupled
                       ? '70% Tech · 30% Comm'
                       : 'Legacy blended score'}
                   </p>
                 </div>
                 <div className="bg-zinc-50 p-4">
-                  <p className="text-[11px] text-zinc-500">Technical</p>
+                  <p className="text-xs text-zinc-500">Technical</p>
                   <p className="font-mono text-xl font-bold text-zinc-950 tabular-nums mt-1">
                     {selectedInterviewReport.aiReport.technicalScore}%
                   </p>
                   {selectedInterviewReport.aiReport.coreScoringMode === 'standardized_core_only' && (
-                    <p className="text-[10px] text-zinc-500 mt-0.5">
+                    <p className="text-xs text-zinc-500 mt-0.5">
                       {selectedInterviewReport.aiReport.scoredCoreCount || 6} standardized core topics
                     </p>
                   )}
                 </div>
                 <div className="bg-zinc-50 p-4">
-                  <p className="text-[11px] text-zinc-500">Communication</p>
+                  <p className="text-xs text-zinc-500">Communication</p>
                   <p className="font-mono text-xl font-bold text-zinc-950 tabular-nums mt-1">
                     {selectedInterviewReport.aiReport.communicationScore}%
                   </p>
-                  <p className="text-[10px] text-zinc-500 mt-0.5">Core turns only</p>
+                  <p className="text-xs text-zinc-500 mt-0.5">Core turns only</p>
                 </div>
                 <div className="bg-zinc-50 p-4">
-                  <p className="text-[11px] text-zinc-500">Integrity (Separate)</p>
+                  <p className="text-xs text-zinc-500">Integrity (Separate)</p>
                   <p className="font-mono text-xl font-bold text-zinc-950 tabular-nums mt-1">
                     {selectedInterviewReport.aiReport.integrityScore}%
                   </p>
-                  <p className="text-[10px] text-zinc-500 mt-0.5">
+                  <p className="text-xs text-zinc-500 mt-0.5">
                     {selectedInterviewReport.aiReport.riskLevel} · Not in Overall
                   </p>
                 </div>
@@ -9450,7 +9452,7 @@ export const CompanyDashboard: React.FC<CompanyDashboardProps> = ({
               </div>
 
               {selectedInterviewReport.aiReport.securityFlags.length > 0 && (
-                <div className="pt-4 border-t border-zinc-950/[0.08]">
+                <div className="pt-4 border-t border-zinc-200/80">
                   <p className="text-xs font-semibold text-zinc-950 mb-2">Proctoring Signals Logged</p>
                   <ul className="space-y-1 text-xs text-zinc-800 list-disc pl-5">
                     {selectedInterviewReport.aiReport.securityFlags.map((flag, idx) => (
@@ -9460,7 +9462,7 @@ export const CompanyDashboard: React.FC<CompanyDashboardProps> = ({
                 </div>
               )}
 
-              <div className="pt-4 border-t border-zinc-950/[0.08] space-y-4">
+              <div className="pt-4 border-t border-zinc-200/80 space-y-4">
                 <p className="text-xs font-semibold text-zinc-950">
                   {selectedInterviewReport.aiReport.coreScoringMode === 'standardized_core_only'
                     ? `Standardized Technical Core (${selectedInterviewReport.aiReport.scoredCoreCount || selectedInterviewReport.aiReport.questionBreakdown.length} Scored Topics)`
@@ -9482,11 +9484,11 @@ export const CompanyDashboard: React.FC<CompanyDashboardProps> = ({
                         ? [legacyAnswer]
                         : [];
                   return (
-                    <div key={qb.questionId || i} className="pt-3 border-t border-zinc-950/[0.06] first:border-t-0 first:pt-0 space-y-2">
+                    <div key={qb.questionId || i} className="pt-3 border-t border-zinc-200/70 first:border-t-0 first:pt-0 space-y-2">
                       <div className="flex items-start justify-between gap-4">
                         <div className="min-w-0">
                           {(qb.targetSkillOrResp || qObj?.targetSkillOrResp) && (
-                            <p className="text-[11px] font-medium text-zinc-500">
+                            <p className="text-xs font-medium text-zinc-500">
                               {qb.targetSkillOrResp || qObj?.targetSkillOrResp}
                             </p>
                           )}
@@ -9504,9 +9506,9 @@ export const CompanyDashboard: React.FC<CompanyDashboardProps> = ({
                       {displayAnswers.map((ans, aIdx) => (
                         <div
                           key={`${ans.questionId}-${aIdx}`}
-                          className="text-xs text-zinc-600 bg-zinc-50 border border-zinc-950/[0.06] rounded-lg px-3 py-2 space-y-1"
+                          className="text-xs text-zinc-600 bg-zinc-50 border border-zinc-200/70 rounded-lg px-3 py-2 space-y-1"
                         >
-                          <div className="flex items-center justify-between gap-2 text-[11px] text-zinc-500">
+                          <div className="flex items-center justify-between gap-2 text-xs text-zinc-500">
                             <span className="font-medium capitalize">
                               {ans.turnType === 'pivot'
                                 ? 'Alternative Angle'
@@ -9517,13 +9519,13 @@ export const CompanyDashboard: React.FC<CompanyDashboardProps> = ({
                                     : 'Main Answer'}
                             </span>
                             {ans.detectedIntent && (
-                              <span className="font-mono text-[10px]">
+                              <span className="font-mono text-xs">
                                 {ans.detectedIntent.replace(/_/g, ' ')}
                               </span>
                             )}
                           </div>
                           {ans.turnType && ans.turnType !== 'main' && ans.questionText && (
-                            <p className="text-[11px] text-zinc-500 italic">Prompt: {ans.questionText}</p>
+                            <p className="text-xs text-zinc-500 italic">Prompt: {ans.questionText}</p>
                           )}
                           <p className="text-zinc-700 whitespace-pre-wrap">
                             {ans.answerText.slice(0, 360)}
@@ -9538,7 +9540,7 @@ export const CompanyDashboard: React.FC<CompanyDashboardProps> = ({
               </div>
 
               {selectedInterviewReport.aiReport.warmUpContext && (
-                <div className="pt-4 border-t border-zinc-950/[0.08] space-y-3">
+                <div className="pt-4 border-t border-zinc-200/80 space-y-3">
                   <div>
                     <p className="text-xs font-semibold text-zinc-950">
                       Warm-Up &amp; Background Context ({selectedInterviewReport.aiReport.unscoredWarmUpCount || selectedInterviewReport.aiReport.warmUpContext.notes.length} Unscored — Excluded from Technical &amp; Communication Scores)
@@ -9558,9 +9560,9 @@ export const CompanyDashboard: React.FC<CompanyDashboardProps> = ({
                     {selectedInterviewReport.aiReport.warmUpContext.notes.map((item, idx) => (
                       <div
                         key={item.questionId || idx}
-                        className="rounded-lg bg-zinc-50 border border-zinc-950/[0.06] px-3 py-2.5 space-y-1"
+                        className="rounded-lg bg-zinc-50 border border-zinc-200/70 px-3 py-2.5 space-y-1"
                       >
-                        <p className="text-[11px] font-medium text-zinc-500">
+                        <p className="text-xs font-medium text-zinc-500">
                           Warm-Up {idx + 1} · {item.category}
                         </p>
                         <p className="text-xs font-medium text-zinc-900">{item.question}</p>
@@ -9573,7 +9575,7 @@ export const CompanyDashboard: React.FC<CompanyDashboardProps> = ({
             </div>
 
             {selectedInterviewReport.status === 'evaluated' && (
-              <div className="px-6 py-4 border-t border-zinc-950/[0.08] bg-zinc-50 flex flex-wrap items-center justify-between gap-2.5">
+              <div className="px-6 py-4 border-t border-zinc-200/80 bg-zinc-50 flex flex-wrap items-center justify-between gap-2.5">
                 <button
                   type="button"
                   disabled={evaluatingInterviewId === selectedInterviewReport.id}
@@ -9594,7 +9596,7 @@ export const CompanyDashboard: React.FC<CompanyDashboardProps> = ({
                     type="button"
                     disabled={evaluatingInterviewId === selectedInterviewReport.id}
                     onClick={() => void handleRejectFromMock(selectedInterviewReport)}
-                    className="px-3.5 py-2 text-xs font-medium text-zinc-900 bg-white border border-zinc-950/20 rounded-lg hover:bg-zinc-100 disabled:opacity-50"
+                    className="px-3.5 py-2 text-xs font-medium text-zinc-900 bg-white border border-zinc-300 rounded-lg hover:bg-zinc-100 disabled:opacity-50"
                   >
                     Reject
                   </button>
@@ -9620,9 +9622,9 @@ export const CompanyDashboard: React.FC<CompanyDashboardProps> = ({
             className="fixed inset-0 bg-zinc-950/30 backdrop-blur-[1px]"
             onClick={() => setCommandOpen(false)}
           />
-          <div className="relative z-10 w-full max-w-lg bg-white border border-zinc-950/[0.1] rounded-2xl shadow-2xl overflow-hidden">
-            <div className="flex items-center gap-2.5 px-4 py-3 border-b border-zinc-950/[0.08]">
-              <Search className="w-4 h-4 text-zinc-400 shrink-0" />
+          <div className="relative z-10 w-full max-w-lg bg-white border border-zinc-200 rounded-xl shadow-2xl overflow-hidden">
+            <div className="flex items-center gap-2.5 px-4 py-3 border-b border-zinc-200/80">
+              <Search className="w-4 h-4 text-zinc-500 shrink-0" />
               <input
                 type="text"
                 autoFocus
@@ -9634,7 +9636,7 @@ export const CompanyDashboard: React.FC<CompanyDashboardProps> = ({
               <button
                 type="button"
                 onClick={() => setCommandOpen(false)}
-                className="text-[11px] font-mono text-zinc-400 px-1.5 py-0.5 border border-zinc-950/[0.08] rounded"
+                className="text-xs font-mono text-zinc-500 px-1.5 py-0.5 border border-zinc-200/80 rounded"
               >
                 ESC
               </button>
@@ -9643,7 +9645,7 @@ export const CompanyDashboard: React.FC<CompanyDashboardProps> = ({
             <div className="max-h-80 overflow-y-auto p-2 space-y-3 text-xs">
               {cmdMatches.views.length > 0 && (
                 <div>
-                  <p className="px-2.5 py-1 text-[11px] font-medium text-zinc-400">
+                  <p className="px-2.5 py-1 text-xs font-medium text-zinc-500">
                     Workspace Views
                   </p>
                   {cmdMatches.views.map((item) => {
@@ -9658,7 +9660,7 @@ export const CompanyDashboard: React.FC<CompanyDashboardProps> = ({
                         }}
                         className="w-full flex items-center gap-2.5 px-2.5 py-2 rounded-lg text-zinc-700 hover:bg-zinc-100 hover:text-zinc-950 text-left"
                       >
-                        <Icon className="w-3.5 h-3.5 text-zinc-400" />
+                        <Icon className="w-3.5 h-3.5 text-zinc-500" />
                         <span>{item.label}</span>
                       </button>
                     );
@@ -9668,7 +9670,7 @@ export const CompanyDashboard: React.FC<CompanyDashboardProps> = ({
 
               {cmdMatches.jobMatches.length > 0 && (
                 <div>
-                  <p className="px-2.5 py-1 text-[11px] font-medium text-zinc-400">
+                  <p className="px-2.5 py-1 text-xs font-medium text-zinc-500">
                     Job Pipelines
                   </p>
                   {cmdMatches.jobMatches.map((j) => (
@@ -9683,7 +9685,7 @@ export const CompanyDashboard: React.FC<CompanyDashboardProps> = ({
                       className="w-full flex items-center justify-between gap-3 px-2.5 py-2 rounded-lg text-zinc-700 hover:bg-zinc-100 hover:text-zinc-950 text-left"
                     >
                       <span className="truncate font-medium">{j.title}</span>
-                      <span className="text-[11px] font-mono text-zinc-400 shrink-0">{j.status}</span>
+                      <span className="text-xs font-mono text-zinc-500 shrink-0">{j.status}</span>
                     </button>
                   ))}
                 </div>
@@ -9691,7 +9693,7 @@ export const CompanyDashboard: React.FC<CompanyDashboardProps> = ({
 
               {cmdMatches.appMatches.length > 0 && (
                 <div>
-                  <p className="px-2.5 py-1 text-[11px] font-medium text-zinc-400">
+                  <p className="px-2.5 py-1 text-xs font-medium text-zinc-500">
                     Candidates in Selected Role
                   </p>
                   {cmdMatches.appMatches.map((a) => (
@@ -9714,7 +9716,7 @@ export const CompanyDashboard: React.FC<CompanyDashboardProps> = ({
                       className="w-full flex items-center justify-between gap-3 px-2.5 py-2 rounded-lg text-zinc-700 hover:bg-zinc-100 hover:text-zinc-950 text-left"
                     >
                       <span className="truncate font-medium">{a.fullName}</span>
-                      <span className="font-mono text-[11px] text-zinc-400 shrink-0">
+                      <span className="font-mono text-xs text-zinc-500 shrink-0">
                         {a.aiScore > 0 ? `${a.aiScore}%` : a.status.replace('_', ' ')}
                       </span>
                     </button>
@@ -9725,7 +9727,7 @@ export const CompanyDashboard: React.FC<CompanyDashboardProps> = ({
               {cmdMatches.views.length === 0 &&
                 cmdMatches.jobMatches.length === 0 &&
                 cmdMatches.appMatches.length === 0 && (
-                  <p className="py-6 text-center text-zinc-400">No matching views, jobs, or candidates.</p>
+                  <p className="py-6 text-center text-zinc-500">No matching views, jobs, or candidates.</p>
                 )}
             </div>
           </div>
@@ -9735,8 +9737,8 @@ export const CompanyDashboard: React.FC<CompanyDashboardProps> = ({
 
     {printScorecardOpen && selectedJob && (
       <div className="fixed inset-0 z-50 bg-zinc-950/40 backdrop-blur-[1px] flex items-start justify-center p-4 sm:p-8 overflow-y-auto print-scorecard-overlay">
-        <div className="w-full max-w-4xl bg-white border border-zinc-950/[0.1] rounded-2xl shadow-2xl overflow-hidden print-scorecard-sheet">
-          <div className="px-6 py-4 border-b border-zinc-950/[0.08] flex flex-wrap items-center justify-between gap-3 no-print">
+        <div className="w-full max-w-4xl bg-white border border-zinc-200 rounded-xl shadow-2xl overflow-hidden print-scorecard-sheet">
+          <div className="px-6 py-4 border-b border-zinc-200/80 flex flex-wrap items-center justify-between gap-3 no-print">
             <div>
               <h3 className="font-display text-base font-bold text-zinc-950">
                 Candidate Evaluation Scorecard
@@ -9765,7 +9767,7 @@ export const CompanyDashboard: React.FC<CompanyDashboardProps> = ({
           </div>
 
           <div className="p-6 sm:p-8 space-y-6">
-            <div className="border-b border-zinc-950/[0.1] pb-4 flex flex-wrap items-start justify-between gap-4">
+            <div className="border-b border-zinc-200 pb-4 flex flex-wrap items-start justify-between gap-4">
               <div>
                 <p className="text-xs font-medium text-zinc-500">
                   {selectedJob.companyName} · Candidate Scorecard
@@ -9789,7 +9791,7 @@ export const CompanyDashboard: React.FC<CompanyDashboardProps> = ({
               {applications.map((app, index) => (
                 <div
                   key={app.id}
-                  className="border border-zinc-950/[0.08] rounded-xl p-4 space-y-2.5 print-break-inside-avoid"
+                  className="border border-zinc-200/80 rounded-xl p-4 space-y-2.5 print-break-inside-avoid"
                 >
                   <div className="flex flex-wrap items-start justify-between gap-3">
                     <div>
@@ -9800,11 +9802,19 @@ export const CompanyDashboard: React.FC<CompanyDashboardProps> = ({
                         <h3 className="font-display text-sm font-semibold text-zinc-950">
                           {app.fullName}
                         </h3>
-                        <span className="text-[11px] font-medium capitalize px-1.5 py-0.5 rounded bg-zinc-100 text-zinc-700">
+                        <span className="text-xs font-medium capitalize px-1.5 py-0.5 rounded bg-zinc-100 text-zinc-700">
                           {app.status.replace('_', ' ')}
                         </span>
                         {app.manualOverride && app.manualOverride !== 'none' && (
-                          <span className="text-[11px] font-medium capitalize px-1.5 py-0.5 rounded bg-zinc-950 text-white">
+                          <span
+                            className={`text-xs font-medium capitalize px-2 py-0.5 rounded-md border ${
+                              app.manualOverride === 'promoted'
+                                ? 'bg-emerald-50 text-emerald-700 border-emerald-200/80'
+                                : app.manualOverride === 'rejected'
+                                  ? 'bg-rose-50 text-rose-700 border-rose-200/80'
+                                  : 'bg-zinc-100 text-zinc-800 border-zinc-200'
+                            }`}
+                          >
                             {app.manualOverride}
                           </span>
                         )}
@@ -9842,7 +9852,7 @@ export const CompanyDashboard: React.FC<CompanyDashboardProps> = ({
                   )}
 
                   {app.reviewerNote && (
-                    <p className="text-xs text-zinc-800 bg-zinc-50 border border-zinc-950/[0.08] rounded-md px-3 py-2">
+                    <p className="text-xs text-zinc-800 bg-zinc-50 border border-zinc-200/80 rounded-md px-3 py-2">
                       <span className="font-medium">Reviewer Note:</span> {app.reviewerNote}
                     </p>
                   )}

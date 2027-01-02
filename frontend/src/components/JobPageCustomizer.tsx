@@ -164,13 +164,13 @@ export const JobPageCustomizer: React.FC<JobPageCustomizerProps> = ({
               onChange={(e) => onChange({ ...value, brandColor: e.target.value })}
               className="h-7 w-9 rounded cursor-pointer border border-zinc-200 p-0.5 bg-white"
             />
-            <span className="font-mono text-[11px] text-zinc-500">{brandColor}</span>
+            <span className="font-mono text-xs text-zinc-500">{brandColor}</span>
           </div>
         </div>
       </section>
 
       {/* Public vs Private Metadata Toggles */}
-      <section className="pt-5 border-t border-zinc-950/[0.08] space-y-3">
+      <section className="pt-5 border-t border-zinc-200/80 space-y-3">
         <div>
           <h4 className="font-display text-sm font-semibold text-zinc-950">Public Field Visibility</h4>
           <p className="text-xs text-zinc-500 mt-0.5">
@@ -190,7 +190,7 @@ export const JobPageCustomizer: React.FC<JobPageCustomizerProps> = ({
             return (
               <label
                 key={key}
-                className="flex items-center gap-2.5 rounded-lg border border-zinc-950/[0.08] bg-zinc-50/70 px-3 py-2 text-xs text-zinc-800 cursor-pointer hover:bg-zinc-100/70 transition-colors"
+                className="flex items-center gap-2.5 rounded-lg border border-zinc-200/80 bg-zinc-50/70 px-3 py-2 text-xs text-zinc-800 cursor-pointer hover:bg-zinc-100/70 transition-colors"
               >
                 <input
                   type="checkbox"
@@ -206,7 +206,7 @@ export const JobPageCustomizer: React.FC<JobPageCustomizerProps> = ({
       </section>
 
       {/* Section Visibility & Ordering */}
-      <section className="pt-5 border-t border-zinc-950/[0.08] space-y-3">
+      <section className="pt-5 border-t border-zinc-200/80 space-y-3">
         <div className="flex items-center justify-between gap-3">
           <div>
             <h4 className="font-display text-sm font-semibold text-zinc-950">Section Order &amp; Visibility</h4>
@@ -217,25 +217,25 @@ export const JobPageCustomizer: React.FC<JobPageCustomizerProps> = ({
           <button
             type="button"
             onClick={resetLayout}
-            className="inline-flex items-center gap-1.5 text-[11px] font-medium text-zinc-600 hover:text-zinc-950 whitespace-nowrap"
+            className="inline-flex items-center gap-1.5 text-xs font-medium text-zinc-600 hover:text-zinc-950 whitespace-nowrap"
           >
             <RotateCcw className="w-3 h-3" />
             <span>Reset</span>
           </button>
         </div>
 
-        <ul className="divide-y divide-zinc-950/[0.06] border border-zinc-950/[0.08] rounded-xl overflow-hidden bg-white">
+        <ul className="divide-y divide-zinc-200/70 border border-zinc-200/80 rounded-xl overflow-hidden bg-white">
           {order.map((key, idx) => {
             const isHidden = hidden.has(key);
             return (
               <li
                 key={key}
                 className={`flex items-center justify-between gap-3 px-3.5 py-2.5 text-xs ${
-                  isHidden ? 'bg-zinc-50/80 text-zinc-400' : 'text-zinc-900'
+                  isHidden ? 'bg-zinc-50/80 text-zinc-500' : 'text-zinc-900'
                 }`}
               >
                 <div className="flex items-center gap-2.5 min-w-0">
-                  <span className="font-mono tabular-nums text-[11px] text-zinc-400 w-4 shrink-0">
+                  <span className="font-mono tabular-nums text-xs text-zinc-500 w-4 shrink-0">
                     {idx + 1}
                   </span>
                   <span className={`truncate font-medium ${isHidden ? 'line-through' : ''}`}>
@@ -265,7 +265,7 @@ export const JobPageCustomizer: React.FC<JobPageCustomizerProps> = ({
                     type="button"
                     onClick={() => toggleSection(key)}
                     aria-label={isHidden ? `Show ${JOB_SECTION_LABELS[key]}` : `Hide ${JOB_SECTION_LABELS[key]}`}
-                    className="ml-1 inline-flex items-center gap-1 rounded px-2 py-1 text-[11px] font-medium border border-zinc-950/[0.08] bg-white hover:bg-zinc-50 text-zinc-700"
+                    className="ml-1 inline-flex items-center gap-1 rounded px-2 py-1 text-xs font-medium border border-zinc-200/80 bg-white hover:bg-zinc-50 text-zinc-700"
                   >
                     {isHidden ? <EyeOff className="w-3 h-3" /> : <Eye className="w-3 h-3" />}
                     <span>{isHidden ? 'Hidden' : 'Shown'}</span>

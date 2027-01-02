@@ -99,7 +99,7 @@ export const PublicCompanyProfilePage: React.FC<PublicCompanyProfilePageProps> =
     return (
       <div className="min-h-screen bg-[#fafafa] flex items-center justify-center p-6">
         <div className="max-w-md w-full border border-zinc-200 bg-white p-8 text-center space-y-4">
-          <Building2 className="w-8 h-8 text-zinc-400 mx-auto" />
+          <Building2 className="w-8 h-8 text-zinc-500 mx-auto" />
           <h1 className="text-lg font-semibold text-zinc-950">Company profile not available</h1>
           <p className="text-sm text-zinc-600">
             This company has not published its public career profile yet or the link may be outdated.
@@ -165,25 +165,25 @@ export const PublicCompanyProfilePage: React.FC<PublicCompanyProfilePageProps> =
               <div className="flex flex-wrap items-center gap-x-5 gap-y-2 text-xs text-zinc-600 pt-1">
                 {company.industry && (
                   <span className="inline-flex items-center gap-1.5">
-                    <Briefcase className="w-3.5 h-3.5 text-zinc-400" />
+                    <Briefcase className="w-3.5 h-3.5 text-zinc-500" />
                     {company.industry}
                   </span>
                 )}
                 {(company.city || company.country) && (
                   <span className="inline-flex items-center gap-1.5">
-                    <MapPin className="w-3.5 h-3.5 text-zinc-400" />
+                    <MapPin className="w-3.5 h-3.5 text-zinc-500" />
                     {[company.city, company.country].filter(Boolean).join(', ')}
                   </span>
                 )}
                 {company.companySize && (
                   <span className="inline-flex items-center gap-1.5">
-                    <Users className="w-3.5 h-3.5 text-zinc-400" />
+                    <Users className="w-3.5 h-3.5 text-zinc-500" />
                     {company.companySize} employees
                   </span>
                 )}
                 {company.foundedYear && (
                   <span className="inline-flex items-center gap-1.5 tabular-nums">
-                    <Calendar className="w-3.5 h-3.5 text-zinc-400" />
+                    <Calendar className="w-3.5 h-3.5 text-zinc-500" />
                     Founded {company.foundedYear}
                   </span>
                 )}
@@ -198,7 +198,7 @@ export const PublicCompanyProfilePage: React.FC<PublicCompanyProfilePageProps> =
                       rel="noreferrer"
                       className="inline-flex items-center gap-1 text-zinc-900 hover:underline"
                     >
-                      <Globe className="w-3.5 h-3.5" /> Website <ExternalLink className="w-3 h-3 text-zinc-400" />
+                      <Globe className="w-3.5 h-3.5" /> Website <ExternalLink className="w-3 h-3 text-zinc-500" />
                     </a>
                   )}
                   {company.linkedInUrl && (
@@ -232,7 +232,7 @@ export const PublicCompanyProfilePage: React.FC<PublicCompanyProfilePageProps> =
                 </p>
                 {company.missionStatement && (
                   <div className="pt-3 border-t border-zinc-100">
-                    <p className="text-[11px] uppercase tracking-wider font-medium text-zinc-500 mb-1">Mission</p>
+                    <p className="text-xs uppercase tracking-wider font-medium text-zinc-500 mb-1">Mission</p>
                     <p className="text-sm text-zinc-800 leading-relaxed">{company.missionStatement}</p>
                   </div>
                 )}
@@ -268,10 +268,10 @@ export const PublicCompanyProfilePage: React.FC<PublicCompanyProfilePageProps> =
                               {[job.department, job.location, job.employmentType].filter(Boolean).join(' · ')}
                             </p>
                             {deadline.hasDeadline && !deadline.expired && (
-                              <p className="text-[11px] text-zinc-500 tabular-nums">{deadline.label}</p>
+                              <p className="text-xs text-zinc-500 tabular-nums">{deadline.label}</p>
                             )}
                           </div>
-                          <ArrowUpRight className="w-4 h-4 text-zinc-400 group-hover:text-zinc-950 shrink-0 mt-0.5" />
+                          <ArrowUpRight className="w-4 h-4 text-zinc-500 group-hover:text-zinc-950 shrink-0 mt-0.5" />
                         </div>
                       </a>
                     );

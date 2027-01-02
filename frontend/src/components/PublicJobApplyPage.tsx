@@ -591,8 +591,8 @@ export const PublicJobApplyPage: React.FC<PublicJobApplyPageProps> = ({ jobId, o
   };
 
   return (
-    <div className="min-h-screen bg-[#FAFAFA] text-zinc-900 overflow-x-clip">
-      <header className="sticky top-0 z-20 bg-white/95 backdrop-blur-md border-b border-zinc-950/[0.08]">
+    <div className="min-h-screen bg-[#F7F8FA] text-zinc-900 overflow-x-clip">
+      <header className="sticky top-0 z-20 bg-white/95 backdrop-blur-md border-b border-zinc-200/80">
         <div className="max-w-[1200px] mx-auto px-4 sm:px-6 lg:px-8 h-14 sm:h-16 flex items-center justify-between gap-4 sm:gap-8">
           <a
             href="/"
@@ -602,7 +602,7 @@ export const PublicJobApplyPage: React.FC<PublicJobApplyPageProps> = ({ jobId, o
             }}
             className="flex items-center gap-2.5 font-display text-[15px] font-bold tracking-tight text-zinc-950 whitespace-nowrap shrink-0 min-h-[44px]"
           >
-            <span className="inline-flex h-7 w-7 items-center justify-center rounded-md bg-zinc-950 text-xs font-bold text-white">
+            <span className="inline-flex h-7 w-7 items-center justify-center rounded-lg bg-blue-700 shadow-xs text-xs font-bold text-white">
               H
             </span>
             <span>HireMe</span>
@@ -638,7 +638,7 @@ export const PublicJobApplyPage: React.FC<PublicJobApplyPageProps> = ({ jobId, o
                 <div className="h-9 w-4/5 rounded-md bg-zinc-200/80 animate-pulse" />
                 <div className="h-4 w-3/5 rounded bg-zinc-200/70 animate-pulse" />
               </div>
-              <div className="grid grid-cols-2 sm:grid-cols-3 gap-5 py-5 border-y border-zinc-950/[0.08]">
+              <div className="grid grid-cols-2 sm:grid-cols-3 gap-5 py-5 border-y border-zinc-200/80">
                 <div className="h-9 rounded bg-zinc-200/60 animate-pulse" />
                 <div className="h-9 rounded bg-zinc-200/60 animate-pulse" />
                 <div className="h-9 rounded bg-zinc-200/60 animate-pulse" />
@@ -649,7 +649,7 @@ export const PublicJobApplyPage: React.FC<PublicJobApplyPageProps> = ({ jobId, o
                 <div className="h-4 w-4/5 rounded bg-zinc-200/60 animate-pulse" />
               </div>
             </div>
-            <div className="saas-surface rounded-2xl p-6 sm:p-8 lg:p-9 space-y-5">
+            <div className="saas-surface rounded-xl p-6 sm:p-8 lg:p-9 space-y-5">
               <div className="h-6 w-48 rounded bg-zinc-200/80 animate-pulse" />
               <div className="h-32 w-full rounded-xl bg-zinc-100 animate-pulse" />
               <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
@@ -661,7 +661,7 @@ export const PublicJobApplyPage: React.FC<PublicJobApplyPageProps> = ({ jobId, o
             </div>
           </div>
         ) : loadError || !job ? (
-          <div className="saas-surface rounded-2xl p-6 sm:p-10 text-center max-w-md mx-auto my-8 sm:my-14">
+          <div className="saas-surface rounded-xl p-6 sm:p-10 text-center max-w-md mx-auto my-8 sm:my-14">
             <h1 className="font-display text-xl font-bold tracking-tight text-zinc-950">
               {applyCopy.unavailableTitle}
             </h1>
@@ -677,7 +677,7 @@ export const PublicJobApplyPage: React.FC<PublicJobApplyPageProps> = ({ jobId, o
             </button>
           </div>
         ) : submittedRef ? (
-          <div className="saas-surface rounded-2xl p-6 sm:p-10 max-w-xl mx-auto my-6 sm:my-12">
+          <div className="saas-surface rounded-xl p-6 sm:p-10 max-w-xl mx-auto my-6 sm:my-12">
             <div className="text-center">
               <div className="w-12 h-12 rounded-full bg-emerald-50 border border-emerald-200 flex items-center justify-center mx-auto mb-5">
                 <CheckCircle2 className="w-6 h-6 text-emerald-600" />
@@ -695,7 +695,7 @@ export const PublicJobApplyPage: React.FC<PublicJobApplyPageProps> = ({ jobId, o
               </div>
             </div>
             {submittedStatusToken && (
-              <div className="mt-8 pt-6 border-t border-zinc-950/[0.08] space-y-4">
+              <div className="mt-8 pt-6 border-t border-zinc-200/80 space-y-4">
                 <div>
                   <p className="text-sm font-semibold text-zinc-950">Track Your Application Live</p>
                   <p className="mt-1 text-xs sm:text-[13px] text-zinc-500 leading-relaxed">
@@ -754,7 +754,7 @@ export const PublicJobApplyPage: React.FC<PublicJobApplyPageProps> = ({ jobId, o
             {/* Right: Sticky CV Upload & Application Form */}
             <section
               id="application-form"
-              className="min-w-0 scroll-mt-20 lg:sticky lg:top-24 saas-surface rounded-2xl p-5 sm:p-8 lg:p-9"
+              className="min-w-0 scroll-mt-20 lg:sticky lg:top-24 saas-surface rounded-xl p-5 sm:p-8 lg:p-9"
             >
               <div className="flex flex-col sm:flex-row sm:items-start sm:justify-between gap-2.5 sm:gap-4">
                 <div className="min-w-0">
@@ -785,7 +785,7 @@ export const PublicJobApplyPage: React.FC<PublicJobApplyPageProps> = ({ jobId, o
                       ? 'border-zinc-950 bg-zinc-100'
                       : selectedFile && !extracting
                         ? 'border-zinc-950/25 bg-zinc-50'
-                        : 'border-zinc-950/20 bg-zinc-50/70 hover:border-zinc-950/60 hover:bg-zinc-100/60'
+                        : 'border-zinc-300 bg-zinc-50/70 hover:border-zinc-950/60 hover:bg-zinc-100/60'
                   }`}
                 >
                   <input
@@ -879,11 +879,11 @@ export const PublicJobApplyPage: React.FC<PublicJobApplyPageProps> = ({ jobId, o
                 )}
               </div>
 
-              <form onSubmit={handleSubmitApplication} className="mt-7 pt-7 border-t border-zinc-950/[0.08] space-y-5">
+              <form onSubmit={handleSubmitApplication} className="mt-7 pt-7 border-t border-zinc-200/80 space-y-5">
                 <div className="grid grid-cols-1 sm:grid-cols-2 gap-4 sm:gap-5">
                   <div>
                     <label htmlFor="apply-full-name" className="block text-xs font-medium text-zinc-700 mb-2">
-                      {applyCopy.fullName} <span className="text-zinc-400">*</span>
+                      {applyCopy.fullName} <span className="text-zinc-500">*</span>
                     </label>
                     <input
                       id="apply-full-name"
@@ -899,7 +899,7 @@ export const PublicJobApplyPage: React.FC<PublicJobApplyPageProps> = ({ jobId, o
                   </div>
                   <div>
                     <label htmlFor="apply-email" className="block text-xs font-medium text-zinc-700 mb-2">
-                      {applyCopy.email} <span className="text-zinc-400">*</span>
+                      {applyCopy.email} <span className="text-zinc-500">*</span>
                     </label>
                     <input
                       id="apply-email"
@@ -968,7 +968,7 @@ export const PublicJobApplyPage: React.FC<PublicJobApplyPageProps> = ({ jobId, o
                     <label htmlFor="apply-skills" className="block text-xs font-medium text-zinc-700">
                       {applyCopy.skills}
                     </label>
-                    <span className="text-[11px] text-zinc-400">{applyCopy.skillsHint}</span>
+                    <span className="text-xs text-zinc-500">{applyCopy.skillsHint}</span>
                   </div>
                   <input
                     id="apply-skills"
@@ -985,7 +985,7 @@ export const PublicJobApplyPage: React.FC<PublicJobApplyPageProps> = ({ jobId, o
                     <label htmlFor="apply-summary" className="block text-xs font-medium text-zinc-700">
                       {applyCopy.summary}
                     </label>
-                    <span className="text-[11px] font-mono tabular-nums text-zinc-400">
+                    <span className="text-xs font-mono tabular-nums text-zinc-500">
                       {summary.length}/1000
                     </span>
                   </div>
@@ -1001,7 +1001,7 @@ export const PublicJobApplyPage: React.FC<PublicJobApplyPageProps> = ({ jobId, o
                 </div>
 
                 {/* Structured Editable CV Details (Projects, Experience, Certifications, Links) */}
-                <div className="pt-3 border-t border-zinc-950/[0.08] space-y-3">
+                <div className="pt-3 border-t border-zinc-200/80 space-y-3">
                   <button
                     type="button"
                     onClick={() => setShowStructuredDetails((v) => !v)}
@@ -1011,12 +1011,12 @@ export const PublicJobApplyPage: React.FC<PublicJobApplyPageProps> = ({ jobId, o
                       <p className="text-xs font-semibold text-zinc-900">
                         Links, Experience &amp; Projects ({applyCopy.optional})
                       </p>
-                      <p className="text-[11px] text-zinc-500">
+                      <p className="text-xs text-zinc-500">
                         Separate from your summary — review or add GitHub, portfolio, certifications, and roles.
                       </p>
                     </div>
                     <ChevronDown
-                      className={`w-4 h-4 text-zinc-400 shrink-0 transition-transform ${
+                      className={`w-4 h-4 text-zinc-500 shrink-0 transition-transform ${
                         showStructuredDetails ? 'rotate-180' : ''
                       }`}
                     />
@@ -1025,7 +1025,7 @@ export const PublicJobApplyPage: React.FC<PublicJobApplyPageProps> = ({ jobId, o
                     <div className="space-y-3 pt-1">
                       <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
                         <div>
-                          <label className="block text-[11px] font-medium text-zinc-600 mb-1">
+                          <label className="block text-xs font-medium text-zinc-600 mb-1">
                             GitHub URL
                           </label>
                           <input
@@ -1037,7 +1037,7 @@ export const PublicJobApplyPage: React.FC<PublicJobApplyPageProps> = ({ jobId, o
                           />
                         </div>
                         <div>
-                          <label className="block text-[11px] font-medium text-zinc-600 mb-1">
+                          <label className="block text-xs font-medium text-zinc-600 mb-1">
                             Portfolio URL
                           </label>
                           <input
@@ -1050,7 +1050,7 @@ export const PublicJobApplyPage: React.FC<PublicJobApplyPageProps> = ({ jobId, o
                         </div>
                       </div>
                       <div>
-                        <label className="block text-[11px] font-medium text-zinc-600 mb-1">
+                        <label className="block text-xs font-medium text-zinc-600 mb-1">
                           Other Links (one URL per line)
                         </label>
                         <textarea
@@ -1062,7 +1062,7 @@ export const PublicJobApplyPage: React.FC<PublicJobApplyPageProps> = ({ jobId, o
                         />
                       </div>
                       <div>
-                        <label className="block text-[11px] font-medium text-zinc-600 mb-1">
+                        <label className="block text-xs font-medium text-zinc-600 mb-1">
                           Work Experience Highlights (one per line)
                         </label>
                         <textarea
@@ -1074,7 +1074,7 @@ export const PublicJobApplyPage: React.FC<PublicJobApplyPageProps> = ({ jobId, o
                         />
                       </div>
                       <div>
-                        <label className="block text-[11px] font-medium text-zinc-600 mb-1">
+                        <label className="block text-xs font-medium text-zinc-600 mb-1">
                           Projects (one per line)
                         </label>
                         <textarea
@@ -1086,7 +1086,7 @@ export const PublicJobApplyPage: React.FC<PublicJobApplyPageProps> = ({ jobId, o
                         />
                       </div>
                       <div>
-                        <label className="block text-[11px] font-medium text-zinc-600 mb-1">
+                        <label className="block text-xs font-medium text-zinc-600 mb-1">
                           Certifications (one per line)
                         </label>
                         <textarea
@@ -1103,10 +1103,10 @@ export const PublicJobApplyPage: React.FC<PublicJobApplyPageProps> = ({ jobId, o
 
                 {/* Job-Specific Custom Application Form Fields */}
                 {(job.postingDetails?.applicationFields || []).length > 0 && (
-                  <div className="pt-4 border-t border-zinc-950/[0.08] space-y-4">
+                  <div className="pt-4 border-t border-zinc-200/80 space-y-4">
                     <div>
                       <p className="text-xs font-semibold text-zinc-950">Additional Questions</p>
-                      <p className="text-[11px] text-zinc-500 mt-0.5">
+                      <p className="text-xs text-zinc-500 mt-0.5">
                         Requested by {job.companyName} for this position.
                       </p>
                     </div>
@@ -1118,10 +1118,10 @@ export const PublicJobApplyPage: React.FC<PublicJobApplyPageProps> = ({ jobId, o
                         <div key={field.id} className="space-y-1">
                           <label className="block text-xs font-medium text-zinc-700">
                             {field.label}
-                            {field.required && <span className="text-zinc-400 ml-0.5">*</span>}
+                            {field.required && <span className="text-zinc-500 ml-0.5">*</span>}
                           </label>
                           {field.description && (
-                            <p className="text-[11px] text-zinc-500">{field.description}</p>
+                            <p className="text-xs text-zinc-500">{field.description}</p>
                           )}
                           {field.type === 'long_text' ? (
                             <textarea
@@ -1197,7 +1197,7 @@ export const PublicJobApplyPage: React.FC<PublicJobApplyPageProps> = ({ jobId, o
                                 className="block w-full text-xs text-zinc-600 file:mr-3 file:py-1.5 file:px-3 file:rounded-md file:border file:border-zinc-300 file:text-xs file:font-medium file:bg-white file:text-zinc-800 hover:file:bg-zinc-50"
                               />
                               {val && (
-                                <p className="text-[11px] text-zinc-500">Selected: {val}</p>
+                                <p className="text-xs text-zinc-500">Selected: {val}</p>
                               )}
                             </div>
                           ) : (
@@ -1241,7 +1241,7 @@ export const PublicJobApplyPage: React.FC<PublicJobApplyPageProps> = ({ jobId, o
                   </div>
                 )}
 
-                <div className="pt-5 border-t border-zinc-950/[0.08] flex flex-col-reverse sm:flex-row sm:items-center sm:justify-between gap-4">
+                <div className="pt-5 border-t border-zinc-200/80 flex flex-col-reverse sm:flex-row sm:items-center sm:justify-between gap-4">
                   <p className="text-xs text-zinc-500 leading-relaxed max-w-[260px] sm:max-w-xs">
                     {applyCopy.autoPurgeNote}
                   </p>

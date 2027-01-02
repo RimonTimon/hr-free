@@ -707,7 +707,7 @@ export const CompanyProfileStudio: React.FC<CompanyProfileStudioProps> = ({
   return (
     <div className="space-y-6">
       {/* Top Status & Weighted Completion Summary */}
-      <div className="border border-zinc-200 bg-white p-5 sm:p-6">
+      <div className="rounded-xl border border-zinc-200/80 bg-white shadow-2xs p-5 sm:p-6">
         <div className="flex flex-col lg:flex-row lg:items-start lg:justify-between gap-5">
           <div className="space-y-2 max-w-2xl">
             <div className="flex flex-wrap items-center gap-2.5">
@@ -715,7 +715,7 @@ export const CompanyProfileStudio: React.FC<CompanyProfileStudioProps> = ({
                 {form.companyName || 'Company Profile'}
               </h2>
               {isVerified && <VerifiedCompanyBadge size="md" />}
-              <span className={`inline-flex items-center border px-2 py-0.5 text-[11px] font-medium ${statusMeta.toneClass}`}>
+              <span className={`inline-flex items-center rounded-md border px-2.5 py-0.5 text-xs font-medium ${statusMeta.toneClass}`}>
                 {statusMeta.label}
               </span>
             </div>
@@ -732,7 +732,7 @@ export const CompanyProfileStudio: React.FC<CompanyProfileStudioProps> = ({
               href={`/company/${encodeURIComponent(userUid)}`}
               target="_blank"
               rel="noreferrer"
-              className="inline-flex items-center justify-center gap-1.5 border border-zinc-200 bg-white px-3 py-2 text-xs font-medium text-zinc-900 hover:bg-zinc-50 transition-colors"
+              className="inline-flex items-center justify-center gap-1.5 rounded-lg border border-zinc-200 bg-white px-3 py-2 text-xs font-medium text-zinc-900 hover:bg-zinc-50 transition-colors"
             >
               <ExternalLink className="w-3.5 h-3.5" />
               Public Career Page
@@ -742,7 +742,7 @@ export const CompanyProfileStudio: React.FC<CompanyProfileStudioProps> = ({
               onClick={() => void persistProfile(false)}
               disabled={!canEditProfile || saving || requesting}
               title={!canEditProfile ? 'Only Owner or HR Manager can edit the company profile' : undefined}
-              className="inline-flex items-center justify-center gap-1.5 border border-zinc-900 bg-zinc-900 px-3.5 py-2 text-xs font-medium text-white hover:bg-zinc-800 disabled:opacity-40 disabled:cursor-not-allowed transition-colors cursor-pointer"
+              className="rounded-lg inline-flex items-center justify-center gap-1.5 border border-zinc-900 bg-zinc-900 px-3.5 py-2 text-xs font-medium text-white hover:bg-zinc-800 disabled:opacity-40 disabled:cursor-not-allowed transition-colors cursor-pointer"
             >
               {saving ? 'Saving...' : 'Save Progress'}
             </button>
@@ -816,7 +816,7 @@ export const CompanyProfileStudio: React.FC<CompanyProfileStudioProps> = ({
                       : 'border-zinc-200 bg-white text-zinc-900 hover:border-zinc-400'
                   }`}
                 >
-                  <div className="flex items-center justify-between text-[11px] font-medium">
+                  <div className="flex items-center justify-between text-xs font-medium">
                     <span>{stepInfo.short}</span>
                     <span className={`tabular-nums ${active ? 'text-zinc-200' : 'text-zinc-500'}`}>
                       {sec.percentage}%
@@ -884,10 +884,10 @@ export const CompanyProfileStudio: React.FC<CompanyProfileStudioProps> = ({
       {/* Main Editor View */}
       {subPanel === 'editor' && (
         <div className="grid grid-cols-1 lg:grid-cols-12 gap-6">
-          <div className="lg:col-span-8 border border-zinc-200 bg-white p-5 sm:p-6 space-y-5">
+          <div className="lg:col-span-8 rounded-xl border border-zinc-200/80 bg-white shadow-2xs p-5 sm:p-6 space-y-5">
             <div className="flex items-center justify-between border-b border-zinc-100 pb-3">
               <div>
-                <p className="text-[11px] uppercase tracking-wider text-zinc-500 font-medium">
+                <p className="text-xs uppercase tracking-wider text-zinc-500 font-medium">
                   Step {currentStepIdx + 1} of {STEPS.length}
                 </p>
                 <h3 className="text-base font-semibold text-zinc-950 mt-0.5">
@@ -910,7 +910,7 @@ export const CompanyProfileStudio: React.FC<CompanyProfileStudioProps> = ({
                     value={form.companyName}
                     onChange={(e) => updateField('companyName', e.target.value)}
                     placeholder="e.g. Northstar Digital Ltd."
-                    className="w-full border border-zinc-200 px-3 py-2 text-sm focus:border-zinc-900 focus:outline-none"
+                    className="saas-input"
                   />
                 </div>
                 <div>
@@ -920,7 +920,7 @@ export const CompanyProfileStudio: React.FC<CompanyProfileStudioProps> = ({
                   <select
                     value={form.industry}
                     onChange={(e) => updateField('industry', e.target.value)}
-                    className="w-full border border-zinc-200 bg-white px-3 py-2 text-sm focus:border-zinc-900 focus:outline-none"
+                    className="saas-input"
                   >
                     <option value="">Select industry...</option>
                     {COMPANY_INDUSTRIES.map((ind) => (
@@ -935,7 +935,7 @@ export const CompanyProfileStudio: React.FC<CompanyProfileStudioProps> = ({
                   <select
                     value={form.companySize}
                     onChange={(e) => updateField('companySize', e.target.value as CompanyProfileFields['companySize'])}
-                    className="w-full border border-zinc-200 bg-white px-3 py-2 text-sm focus:border-zinc-900 focus:outline-none"
+                    className="saas-input"
                   >
                     <option value="">Select headcount...</option>
                     {COMPANY_SIZES.map((sz) => (
@@ -958,7 +958,7 @@ export const CompanyProfileStudio: React.FC<CompanyProfileStudioProps> = ({
                     value={form.tagline}
                     onChange={(e) => updateField('tagline', e.target.value)}
                     placeholder="One crisp line explaining what your organization builds or delivers"
-                    className="w-full border border-zinc-200 px-3 py-2 text-sm focus:border-zinc-900 focus:outline-none"
+                    className="saas-input"
                   />
                 </div>
                 <div>
@@ -966,7 +966,7 @@ export const CompanyProfileStudio: React.FC<CompanyProfileStudioProps> = ({
                     <label className="text-xs font-medium text-zinc-700">
                       About the Company <span className="text-red-600">*</span>
                     </label>
-                    <span className="text-[11px] text-zinc-500 tabular-nums">
+                    <span className="text-xs text-zinc-500 tabular-nums">
                       {form.description.trim().length} / 60 min chars
                     </span>
                   </div>
@@ -976,12 +976,12 @@ export const CompanyProfileStudio: React.FC<CompanyProfileStudioProps> = ({
                     value={form.description}
                     onChange={(e) => updateField('description', e.target.value)}
                     placeholder="Describe your products, customers, work culture, and what makes your team a strong place to grow. Automatically reused across Job Studio and public career pages."
-                    className="w-full border border-zinc-200 px-3 py-2 text-sm focus:border-zinc-900 focus:outline-none"
+                    className="saas-input"
                   />
                 </div>
                 <div>
                   <label className="block text-xs font-medium text-zinc-700 mb-1">
-                    Mission Statement <span className="text-zinc-400">(optional)</span>
+                    Mission Statement <span className="text-zinc-500">(optional)</span>
                   </label>
                   <textarea
                     rows={2}
@@ -989,7 +989,7 @@ export const CompanyProfileStudio: React.FC<CompanyProfileStudioProps> = ({
                     value={form.missionStatement || ''}
                     onChange={(e) => updateField('missionStatement', e.target.value)}
                     placeholder="What long-term impact is your organization working toward?"
-                    className="w-full border border-zinc-200 px-3 py-2 text-sm focus:border-zinc-900 focus:outline-none"
+                    className="saas-input"
                   />
                 </div>
               </div>
@@ -1004,7 +1004,7 @@ export const CompanyProfileStudio: React.FC<CompanyProfileStudioProps> = ({
                   <select
                     value={form.companyType}
                     onChange={(e) => updateField('companyType', e.target.value)}
-                    className="w-full border border-zinc-200 bg-white px-3 py-2 text-sm focus:border-zinc-900 focus:outline-none"
+                    className="saas-input"
                   >
                     <option value="">Select legal/org type...</option>
                     {COMPANY_TYPES.map((t) => (
@@ -1025,32 +1025,32 @@ export const CompanyProfileStudio: React.FC<CompanyProfileStudioProps> = ({
                       updateField('foundedYear', e.target.value ? Number(e.target.value) : null)
                     }
                     placeholder="e.g. 2019"
-                    className="w-full border border-zinc-200 px-3 py-2 text-sm tabular-nums focus:border-zinc-900 focus:outline-none"
+                    className="saas-input tabular-nums"
                   />
                 </div>
                 <div>
                   <label className="block text-xs font-medium text-zinc-700 mb-1">
-                    Official Website <span className="text-zinc-400">(optional · +5%)</span>
+                    Official Website <span className="text-zinc-500">(optional · +5%)</span>
                   </label>
                   <input
                     type="text"
                     value={form.website || ''}
                     onChange={(e) => updateField('website', e.target.value)}
                     placeholder="https://yourcompany.com"
-                    className="w-full border border-zinc-200 px-3 py-2 text-sm focus:border-zinc-900 focus:outline-none"
+                    className="saas-input"
                   />
                 </div>
                 <div>
                   <label className="flex items-center gap-1.5 text-xs font-medium text-zinc-700 mb-1">
                     <Lock className="w-3 h-3 text-zinc-500" />
-                    Registration / Trade License ID <span className="text-zinc-400">(private · +5%)</span>
+                    Registration / Trade License ID <span className="text-zinc-500">(private · +5%)</span>
                   </label>
                   <input
                     type="text"
                     value={form.registrationNumber || ''}
                     onChange={(e) => updateField('registrationNumber', e.target.value)}
                     placeholder="Never shown publicly — Super Admin only"
-                    className="w-full border border-zinc-200 px-3 py-2 text-sm focus:border-zinc-900 focus:outline-none"
+                    className="saas-input"
                   />
                 </div>
               </div>
@@ -1072,31 +1072,31 @@ export const CompanyProfileStudio: React.FC<CompanyProfileStudioProps> = ({
                       value={form.officialEmail}
                       onChange={(e) => updateField('officialEmail', e.target.value)}
                       placeholder="hr@yourcompany.com"
-                      className="w-full border border-zinc-200 px-3 py-2 text-sm focus:border-zinc-900 focus:outline-none"
+                      className="saas-input"
                     />
                   </div>
                   <div>
                     <label className="block text-xs font-medium text-zinc-700 mb-1">
-                      Official Phone <span className="text-zinc-400">(optional · +4%)</span>
+                      Official Phone <span className="text-zinc-500">(optional · +4%)</span>
                     </label>
                     <input
                       type="tel"
                       value={form.officialPhone || ''}
                       onChange={(e) => updateField('officialPhone', e.target.value)}
                       placeholder="+880 1XXX-XXXXXX"
-                      className="w-full border border-zinc-200 px-3 py-2 text-sm focus:border-zinc-900 focus:outline-none"
+                      className="saas-input"
                     />
                   </div>
                   <div>
                     <label className="block text-xs font-medium text-zinc-700 mb-1">
-                      Primary Contact Person <span className="text-zinc-400">(optional)</span>
+                      Primary Contact Person <span className="text-zinc-500">(optional)</span>
                     </label>
                     <input
                       type="text"
                       value={form.contactPersonName || ''}
                       onChange={(e) => updateField('contactPersonName', e.target.value)}
                       placeholder="Full name"
-                      className="w-full border border-zinc-200 px-3 py-2 text-sm focus:border-zinc-900 focus:outline-none"
+                      className="saas-input"
                     />
                   </div>
                   <div>
@@ -1108,7 +1108,7 @@ export const CompanyProfileStudio: React.FC<CompanyProfileStudioProps> = ({
                       value={form.contactPersonRole}
                       onChange={(e) => updateField('contactPersonRole', e.target.value)}
                       placeholder="e.g. Head of People / Founder"
-                      className="w-full border border-zinc-200 px-3 py-2 text-sm focus:border-zinc-900 focus:outline-none"
+                      className="saas-input"
                     />
                   </div>
                 </div>
@@ -1125,7 +1125,7 @@ export const CompanyProfileStudio: React.FC<CompanyProfileStudioProps> = ({
                     <select
                       value={form.country}
                       onChange={(e) => updateField('country', e.target.value)}
-                      className="w-full border border-zinc-200 bg-white px-3 py-2 text-sm focus:border-zinc-900 focus:outline-none"
+                      className="saas-input"
                     >
                       <option value="">Select country...</option>
                       {COMPANY_COUNTRIES.map((c) => (
@@ -1142,7 +1142,7 @@ export const CompanyProfileStudio: React.FC<CompanyProfileStudioProps> = ({
                       value={form.city}
                       onChange={(e) => updateField('city', e.target.value)}
                       placeholder="e.g. Dhaka"
-                      className="w-full border border-zinc-200 px-3 py-2 text-sm focus:border-zinc-900 focus:outline-none"
+                      className="saas-input"
                     />
                   </div>
                 </div>
@@ -1155,12 +1155,12 @@ export const CompanyProfileStudio: React.FC<CompanyProfileStudioProps> = ({
                     value={form.headquarters}
                     onChange={(e) => updateField('headquarters', e.target.value)}
                     placeholder="Street address, area, postal code"
-                    className="w-full border border-zinc-200 px-3 py-2 text-sm focus:border-zinc-900 focus:outline-none"
+                    className="saas-input"
                   />
                 </div>
                 <div>
                   <label className="block text-xs font-medium text-zinc-700 mb-1">
-                    Additional Office Locations / Branches <span className="text-zinc-400">(optional · +2%)</span>
+                    Additional Office Locations / Branches <span className="text-zinc-500">(optional · +2%)</span>
                   </label>
                   <div className="flex gap-2">
                     <input
@@ -1174,7 +1174,7 @@ export const CompanyProfileStudio: React.FC<CompanyProfileStudioProps> = ({
                         }
                       }}
                       placeholder="e.g. Chattogram Office, Singapore Hub"
-                      className="flex-1 border border-zinc-200 px-3 py-2 text-sm focus:border-zinc-900 focus:outline-none"
+                      className="saas-input flex-1"
                     />
                     <button
                       type="button"
@@ -1195,7 +1195,7 @@ export const CompanyProfileStudio: React.FC<CompanyProfileStudioProps> = ({
                           <button
                             type="button"
                             onClick={() => removeOfficeLocation(loc)}
-                            className="text-zinc-400 hover:text-red-600 cursor-pointer"
+                            className="text-zinc-500 hover:text-red-600 cursor-pointer"
                             aria-label={`Remove ${loc}`}
                           >
                             ×
@@ -1213,7 +1213,7 @@ export const CompanyProfileStudio: React.FC<CompanyProfileStudioProps> = ({
                 <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
                   <div className="sm:col-span-2">
                     <label className="block text-xs font-medium text-zinc-700 mb-1">
-                      Company Logo URL (https://) <span className="text-zinc-400">(optional · +4%)</span>
+                      Company Logo URL (https://) <span className="text-zinc-500">(optional · +4%)</span>
                     </label>
                     <div className="flex items-center gap-3">
                       <input
@@ -1221,20 +1221,20 @@ export const CompanyProfileStudio: React.FC<CompanyProfileStudioProps> = ({
                         value={form.logoUrl || ''}
                         onChange={(e) => updateField('logoUrl', e.target.value)}
                         placeholder="https://cdn.yourcompany.com/logo.png"
-                        className="flex-1 border border-zinc-200 px-3 py-2 text-sm focus:border-zinc-900 focus:outline-none"
+                        className="saas-input flex-1"
                       />
                       {form.logoUrl && /^https:\/\//i.test(form.logoUrl) && (
                         <img
                           src={form.logoUrl}
                           alt="Logo preview"
-                          className="w-9 h-9 object-contain border border-zinc-200 bg-white p-1"
+                          className="w-9 h-9 object-contain rounded-lg border border-zinc-200 bg-white p-1"
                         />
                       )}
                     </div>
                   </div>
                   <div>
                     <label className="block text-xs font-medium text-zinc-700 mb-1">
-                      Brand Accent Color <span className="text-zinc-400">(optional · +2%)</span>
+                      Brand Accent Color <span className="text-zinc-500">(optional · +2%)</span>
                     </label>
                     <div className="flex items-center gap-2">
                       <input
@@ -1248,44 +1248,44 @@ export const CompanyProfileStudio: React.FC<CompanyProfileStudioProps> = ({
                         value={form.brandColor || ''}
                         onChange={(e) => updateField('brandColor', e.target.value)}
                         placeholder="#09090b"
-                        className="flex-1 border border-zinc-200 px-3 py-2 text-sm font-mono focus:border-zinc-900 focus:outline-none"
+                        className="saas-input flex-1 font-mono"
                       />
                     </div>
                   </div>
                   <div>
                     <label className="block text-xs font-medium text-zinc-700 mb-1">
-                      LinkedIn Company Page <span className="text-zinc-400">(optional · +4%)</span>
+                      LinkedIn Company Page <span className="text-zinc-500">(optional · +4%)</span>
                     </label>
                     <input
                       type="text"
                       value={form.linkedInUrl || ''}
                       onChange={(e) => updateField('linkedInUrl', e.target.value)}
                       placeholder="https://linkedin.com/company/your-company"
-                      className="w-full border border-zinc-200 px-3 py-2 text-sm focus:border-zinc-900 focus:outline-none"
+                      className="saas-input"
                     />
                   </div>
                   <div>
                     <label className="block text-xs font-medium text-zinc-700 mb-1">
-                      Facebook Page <span className="text-zinc-400">(optional)</span>
+                      Facebook Page <span className="text-zinc-500">(optional)</span>
                     </label>
                     <input
                       type="text"
                       value={form.facebookUrl || ''}
                       onChange={(e) => updateField('facebookUrl', e.target.value)}
                       placeholder="https://facebook.com/your-company"
-                      className="w-full border border-zinc-200 px-3 py-2 text-sm focus:border-zinc-900 focus:outline-none"
+                      className="saas-input"
                     />
                   </div>
                   <div>
                     <label className="block text-xs font-medium text-zinc-700 mb-1">
-                      X / Twitter Profile <span className="text-zinc-400">(optional)</span>
+                      X / Twitter Profile <span className="text-zinc-500">(optional)</span>
                     </label>
                     <input
                       type="text"
                       value={form.twitterUrl || ''}
                       onChange={(e) => updateField('twitterUrl', e.target.value)}
                       placeholder="https://x.com/yourcompany"
-                      className="w-full border border-zinc-200 px-3 py-2 text-sm focus:border-zinc-900 focus:outline-none"
+                      className="saas-input"
                     />
                   </div>
                 </div>
@@ -1315,7 +1315,7 @@ export const CompanyProfileStudio: React.FC<CompanyProfileStudioProps> = ({
                   <button
                     type="button"
                     onClick={() => setActiveStep(STEPS[currentStepIdx + 1].key)}
-                    className="inline-flex items-center gap-1 bg-zinc-900 px-3.5 py-1.5 text-xs font-medium text-white hover:bg-zinc-800 cursor-pointer"
+                    className="rounded-lg inline-flex items-center gap-1 bg-zinc-900 px-3.5 py-1.5 text-xs font-medium text-white hover:bg-zinc-800 cursor-pointer"
                   >
                     Next Step <ArrowRight className="w-3.5 h-3.5" />
                   </button>
@@ -1326,7 +1326,7 @@ export const CompanyProfileStudio: React.FC<CompanyProfileStudioProps> = ({
 
           {/* Right Checklist Rail */}
           <div className="lg:col-span-4 space-y-4">
-            <div className="border border-zinc-200 bg-white p-5 space-y-4">
+            <div className="rounded-xl border border-zinc-200/80 bg-white shadow-2xs p-5 space-y-4">
               <h4 className="text-xs font-semibold uppercase tracking-wider text-zinc-900">
                 Missing Checklist
               </h4>
@@ -1339,7 +1339,7 @@ export const CompanyProfileStudio: React.FC<CompanyProfileStudioProps> = ({
                 <>
                   {completion.missingRequired.length > 0 && (
                     <div className="space-y-1.5">
-                      <p className="text-[11px] font-medium text-red-700">Required to unlock eligibility</p>
+                      <p className="text-xs font-medium text-red-700">Required to unlock eligibility</p>
                       <ul className="space-y-1 text-xs text-zinc-700">
                         {completion.missingRequired.map((item) => (
                           <li key={item} className="flex items-center gap-2">
@@ -1352,7 +1352,7 @@ export const CompanyProfileStudio: React.FC<CompanyProfileStudioProps> = ({
                   )}
                   {completion.missingOptional.length > 0 && (
                     <div className="space-y-1.5 pt-2 border-t border-zinc-100">
-                      <p className="text-[11px] font-medium text-zinc-500">Optional (needed to hit 100%)</p>
+                      <p className="text-xs font-medium text-zinc-500">Optional (needed to hit 100%)</p>
                       <ul className="space-y-1 text-xs text-zinc-600">
                         {completion.missingOptional.map((item) => (
                           <li key={item} className="flex items-center gap-2">
@@ -1365,7 +1365,7 @@ export const CompanyProfileStudio: React.FC<CompanyProfileStudioProps> = ({
                   )}
                 </>
               )}
-              <div className="border-t border-zinc-100 pt-3 text-[11px] text-zinc-500 leading-relaxed">
+              <div className="border-t border-zinc-100 pt-3 text-xs text-zinc-500 leading-relaxed">
                 Saved company details automatically populate Job Studio, AI job descriptions, and your public career page. Reaching 95%+ (or 100%) grants <span className="font-medium text-zinc-800">Eligible</span> status — the Trusted / Verified badge is turned on by a Super Admin.
               </div>
             </div>
@@ -1376,7 +1376,7 @@ export const CompanyProfileStudio: React.FC<CompanyProfileStudioProps> = ({
       {/* Private Verification Documents */}
       {subPanel === 'docs' && (
         <div className="grid grid-cols-1 lg:grid-cols-12 gap-6">
-          <form onSubmit={(e) => void handleAddDoc(e)} className="lg:col-span-5 border border-zinc-200 bg-white p-5 space-y-4">
+          <form onSubmit={(e) => void handleAddDoc(e)} className="lg:col-span-5 rounded-xl border border-zinc-200/80 bg-white shadow-2xs p-5 space-y-4">
             <div className="flex items-center gap-2">
               <Lock className="w-4 h-4 text-zinc-600" />
               <h3 className="text-sm font-semibold text-zinc-950">Add Private Verification Document</h3>
@@ -1389,7 +1389,7 @@ export const CompanyProfileStudio: React.FC<CompanyProfileStudioProps> = ({
               <select
                 value={docType}
                 onChange={(e) => setDocType(e.target.value as CompanyPrivateDoc['docType'])}
-                className="w-full border border-zinc-200 bg-white px-3 py-2 text-sm focus:border-zinc-900 focus:outline-none"
+                className="saas-input"
               >
                 {DOC_TYPES.map((t) => (
                   <option key={t.value} value={t.value}>{t.label}</option>
@@ -1404,7 +1404,7 @@ export const CompanyProfileStudio: React.FC<CompanyProfileStudioProps> = ({
                 value={docLabel}
                 onChange={(e) => setDocLabel(e.target.value)}
                 placeholder="e.g. Dhaka City Corp Trade License 2026"
-                className="w-full border border-zinc-200 px-3 py-2 text-sm focus:border-zinc-900 focus:outline-none"
+                className="saas-input"
               />
             </div>
             <div>
@@ -1414,7 +1414,7 @@ export const CompanyProfileStudio: React.FC<CompanyProfileStudioProps> = ({
                 value={docRef}
                 onChange={(e) => setDocRef(e.target.value)}
                 placeholder="License number, issuing authority, or reviewer note"
-                className="w-full border border-zinc-200 px-3 py-2 text-sm focus:border-zinc-900 focus:outline-none"
+                className="saas-input"
               />
             </div>
             <div>
@@ -1424,24 +1424,24 @@ export const CompanyProfileStudio: React.FC<CompanyProfileStudioProps> = ({
                 value={docUrl}
                 onChange={(e) => setDocUrl(e.target.value)}
                 placeholder="https://drive.google.com/..."
-                className="w-full border border-zinc-200 px-3 py-2 text-sm focus:border-zinc-900 focus:outline-none"
+                className="saas-input"
               />
             </div>
             <button
               type="submit"
               disabled={!isOwner || addingDoc}
               title={!isOwner ? 'Only the workspace Owner can upload verification records' : undefined}
-              className="w-full inline-flex items-center justify-center gap-1.5 bg-zinc-900 px-4 py-2 text-xs font-medium text-white hover:bg-zinc-800 disabled:opacity-40 disabled:cursor-not-allowed cursor-pointer"
+              className="rounded-lg w-full inline-flex items-center justify-center gap-1.5 bg-zinc-900 px-4 py-2 text-xs font-medium text-white hover:bg-zinc-800 disabled:opacity-40 disabled:cursor-not-allowed cursor-pointer"
             >
               <Send className="w-3.5 h-3.5" />
               {addingDoc ? 'Adding...' : 'Save Private Record'}
             </button>
           </form>
 
-          <div className="lg:col-span-7 border border-zinc-200 bg-white divide-y divide-zinc-100">
+          <div className="lg:col-span-7 rounded-xl border border-zinc-200/80 bg-white shadow-2xs divide-y divide-zinc-100">
             <div className="px-5 py-3.5 bg-zinc-50 flex items-center justify-between">
               <span className="text-xs font-semibold text-zinc-900">Submitted Records</span>
-              <span className="text-[11px] text-zinc-500">Owner, HR Manager & Staff</span>
+              <span className="text-xs text-zinc-500">Owner, HR Manager & Staff</span>
             </div>
             {docs.length === 0 ? (
               <div className="p-8 text-center text-xs text-zinc-500">
@@ -1453,12 +1453,12 @@ export const CompanyProfileStudio: React.FC<CompanyProfileStudioProps> = ({
                   <div className="space-y-1 min-w-0">
                     <div className="flex flex-wrap items-center gap-2">
                       <span className="text-sm font-medium text-zinc-950">{d.label}</span>
-                      <span className="text-[11px] border border-zinc-200 bg-zinc-50 px-1.5 py-0.5 text-zinc-600">
+                      <span className="rounded-md text-xs border border-zinc-200 bg-zinc-50 px-2 py-0.5 text-zinc-600">
                         {DOC_TYPES.find((t) => t.value === d.docType)?.label || d.docType}
                       </span>
                     </div>
                     {d.referenceNote && <p className="text-xs text-zinc-600">{d.referenceNote}</p>}
-                    <div className="flex items-center gap-3 text-[11px] text-zinc-500">
+                    <div className="flex items-center gap-3 text-xs text-zinc-500">
                       <span>{formatTs(d.createdAt)}</span>
                       {d.documentUrl && (
                         <a
@@ -1476,7 +1476,7 @@ export const CompanyProfileStudio: React.FC<CompanyProfileStudioProps> = ({
                     <button
                       type="button"
                       onClick={() => void handleDeleteDoc(d.id)}
-                      className="p-1.5 text-zinc-400 hover:text-red-600 cursor-pointer"
+                      className="p-1.5 text-zinc-500 hover:text-red-600 cursor-pointer"
                       aria-label="Remove document"
                     >
                       <Trash2 className="w-4 h-4" />
@@ -1498,7 +1498,7 @@ export const CompanyProfileStudio: React.FC<CompanyProfileStudioProps> = ({
                 <>
                   <form
                     onSubmit={(e) => void handleInviteMemberByEmail(e)}
-                    className="border border-zinc-200 bg-white p-5 space-y-4"
+                    className="rounded-xl border border-zinc-200/80 bg-white shadow-2xs p-5 space-y-4"
                   >
                     <div className="flex items-center gap-2">
                       <Users className="w-4 h-4 text-zinc-600" />
@@ -1515,7 +1515,7 @@ export const CompanyProfileStudio: React.FC<CompanyProfileStudioProps> = ({
                         value={inviteEmailInput}
                         onChange={(e) => setInviteEmailInput(e.target.value)}
                         placeholder="teammate@company.com"
-                        className="w-full border border-zinc-200 px-3 py-2 text-sm focus:border-zinc-900 focus:outline-none"
+                        className="saas-input"
                       />
                     </div>
                     <div>
@@ -1525,7 +1525,7 @@ export const CompanyProfileStudio: React.FC<CompanyProfileStudioProps> = ({
                         value={inviteNameInput}
                         onChange={(e) => setInviteNameInput(e.target.value)}
                         placeholder="Optional name"
-                        className="w-full border border-zinc-200 px-3 py-2 text-sm focus:border-zinc-900 focus:outline-none"
+                        className="saas-input"
                       />
                     </div>
                     <div>
@@ -1533,7 +1533,7 @@ export const CompanyProfileStudio: React.FC<CompanyProfileStudioProps> = ({
                       <select
                         value={inviteRoleInput}
                         onChange={(e) => setInviteRoleInput(e.target.value as CompanyWorkspaceRole)}
-                        className="w-full border border-zinc-200 bg-white px-3 py-2 text-sm focus:border-zinc-900 focus:outline-none"
+                        className="saas-input"
                       >
                         <option value="hr_manager">HR Manager</option>
                         <option value="hiring_manager">Hiring Manager</option>
@@ -1543,20 +1543,20 @@ export const CompanyProfileStudio: React.FC<CompanyProfileStudioProps> = ({
                     <button
                       type="submit"
                       disabled={invitingMember}
-                      className="w-full bg-zinc-900 px-4 py-2 text-xs font-medium text-white hover:bg-zinc-800 disabled:opacity-50 cursor-pointer"
+                      className="rounded-lg w-full bg-zinc-900 px-4 py-2 text-xs font-medium text-white hover:bg-zinc-800 disabled:opacity-50 cursor-pointer"
                     >
                       {invitingMember ? 'Sending Invite...' : 'Send Role Invite'}
                     </button>
                   </form>
 
-                  <div className="border border-zinc-200 bg-white">
+                  <div className="rounded-xl border border-zinc-200/80 bg-white shadow-2xs">
                     <button
                       type="button"
                       onClick={() => setShowUidForm((prev) => !prev)}
                       className="w-full px-5 py-3 flex items-center justify-between text-xs font-medium text-zinc-700 hover:bg-zinc-50 cursor-pointer"
                     >
                       <span>Advanced: Add directly by Firebase UID</span>
-                      <span className="text-zinc-400">{showUidForm ? 'Hide' : 'Show'}</span>
+                      <span className="text-zinc-500">{showUidForm ? 'Hide' : 'Show'}</span>
                     </button>
                     {showUidForm && (
                       <form
@@ -1571,7 +1571,7 @@ export const CompanyProfileStudio: React.FC<CompanyProfileStudioProps> = ({
                             value={memberUidInput}
                             onChange={(e) => setMemberUidInput(e.target.value)}
                             placeholder="User UID"
-                            className="w-full border border-zinc-200 px-3 py-2 text-sm font-mono focus:border-zinc-900 focus:outline-none"
+                            className="saas-input font-mono"
                           />
                         </div>
                         <div>
@@ -1582,7 +1582,7 @@ export const CompanyProfileStudio: React.FC<CompanyProfileStudioProps> = ({
                             value={memberEmailInput}
                             onChange={(e) => setMemberEmailInput(e.target.value)}
                             placeholder="teammate@company.com"
-                            className="w-full border border-zinc-200 px-3 py-2 text-sm focus:border-zinc-900 focus:outline-none"
+                            className="saas-input"
                           />
                         </div>
                         <div>
@@ -1592,7 +1592,7 @@ export const CompanyProfileStudio: React.FC<CompanyProfileStudioProps> = ({
                             value={memberNameInput}
                             onChange={(e) => setMemberNameInput(e.target.value)}
                             placeholder="Optional name"
-                            className="w-full border border-zinc-200 px-3 py-2 text-sm focus:border-zinc-900 focus:outline-none"
+                            className="saas-input"
                           />
                         </div>
                         <div>
@@ -1600,7 +1600,7 @@ export const CompanyProfileStudio: React.FC<CompanyProfileStudioProps> = ({
                           <select
                             value={memberRoleInput}
                             onChange={(e) => setMemberRoleInput(e.target.value as CompanyWorkspaceRole)}
-                            className="w-full border border-zinc-200 bg-white px-3 py-2 text-sm focus:border-zinc-900 focus:outline-none"
+                            className="saas-input"
                           >
                             <option value="hr_manager">HR Manager</option>
                             <option value="hiring_manager">Hiring Manager</option>
@@ -1633,10 +1633,10 @@ export const CompanyProfileStudio: React.FC<CompanyProfileStudioProps> = ({
 
             <div className="lg:col-span-7 space-y-6">
               {/* Active Members */}
-              <div className="border border-zinc-200 bg-white divide-y divide-zinc-100">
+              <div className="rounded-xl border border-zinc-200/80 bg-white shadow-2xs divide-y divide-zinc-100">
                 <div className="px-5 py-3.5 bg-zinc-50 flex items-center justify-between">
                   <span className="text-xs font-semibold text-zinc-900">Active Members</span>
-                  <span className="text-[11px] text-zinc-500 tabular-nums">{Math.max(1, members.length)} total</span>
+                  <span className="text-xs text-zinc-500 tabular-nums">{Math.max(1, members.length)} total</span>
                 </div>
                 {members.length === 0 ? (
                   <div className="p-5 flex items-center justify-between text-xs">
@@ -1657,7 +1657,7 @@ export const CompanyProfileStudio: React.FC<CompanyProfileStudioProps> = ({
                               {m.displayName || m.email}
                             </p>
                             {isPrimaryOwner && (
-                              <span className="text-[10px] font-medium text-zinc-500 border border-zinc-200 px-1.5 py-0.5">
+                              <span className="rounded-md text-xs font-medium text-zinc-600 border border-zinc-200 px-2 py-0.5">
                                 Primary
                               </span>
                             )}
@@ -1670,14 +1670,14 @@ export const CompanyProfileStudio: React.FC<CompanyProfileStudioProps> = ({
                               value={m.role}
                               onChange={(e) => void handleChangeMemberRole(m, e.target.value as CompanyWorkspaceRole)}
                               aria-label={`Change role for ${m.email}`}
-                              className="border border-zinc-200 bg-white px-2.5 py-1 text-xs font-medium text-zinc-800 focus:border-zinc-900 focus:outline-none cursor-pointer"
+                              className="rounded-lg border border-zinc-200 bg-white px-2.5 py-1 text-xs font-medium text-zinc-800 hover:border-zinc-300 focus:border-blue-700 focus:ring-2 focus:ring-blue-700/15 focus:outline-none transition-colors cursor-pointer"
                             >
                               <option value="hr_manager">HR Manager</option>
                               <option value="hiring_manager">Hiring Manager</option>
                               <option value="owner">Co-Owner</option>
                             </select>
                           ) : (
-                            <span className="border border-zinc-200 bg-zinc-50 px-2.5 py-1 text-[11px] font-medium text-zinc-800">
+                            <span className="rounded-md border border-zinc-200 bg-zinc-50 px-2.5 py-1 text-xs font-medium text-zinc-800">
                               {ROLE_LABELS[m.role]}
                             </span>
                           )}
@@ -1685,7 +1685,7 @@ export const CompanyProfileStudio: React.FC<CompanyProfileStudioProps> = ({
                             <button
                               type="button"
                               onClick={() => void deleteDoc(doc(db, 'companies', userUid, 'members', m.uid))}
-                              className="p-1 text-zinc-400 hover:text-red-600 cursor-pointer"
+                              className="p-1 text-zinc-500 hover:text-red-600 cursor-pointer"
                               aria-label="Remove member"
                             >
                               <Trash2 className="w-3.5 h-3.5" />
@@ -1699,10 +1699,10 @@ export const CompanyProfileStudio: React.FC<CompanyProfileStudioProps> = ({
               </div>
 
               {/* Pending Email Invites */}
-              <div className="border border-zinc-200 bg-white divide-y divide-zinc-100">
+              <div className="rounded-xl border border-zinc-200/80 bg-white shadow-2xs divide-y divide-zinc-100">
                 <div className="px-5 py-3.5 bg-zinc-50 flex items-center justify-between">
                   <span className="text-xs font-semibold text-zinc-900">Email Invites</span>
-                  <span className="text-[11px] text-zinc-500 tabular-nums">{invites.length} invited</span>
+                  <span className="text-xs text-zinc-500 tabular-nums">{invites.length} invited</span>
                 </div>
                 {invites.length === 0 ? (
                   <div className="p-6 text-center text-xs text-zinc-500">
@@ -1717,7 +1717,7 @@ export const CompanyProfileStudio: React.FC<CompanyProfileStudioProps> = ({
                             {inv.displayName || inv.email}
                           </p>
                           <span
-                            className={`text-[10px] font-medium border px-1.5 py-0.5 ${
+                            className={`rounded-md text-xs font-medium border px-2 py-0.5 ${
                               inv.status === 'accepted'
                                 ? 'border-emerald-200 bg-emerald-50 text-emerald-800'
                                 : 'border-zinc-200 bg-zinc-50 text-zinc-600'
@@ -1734,14 +1734,14 @@ export const CompanyProfileStudio: React.FC<CompanyProfileStudioProps> = ({
                             value={inv.role}
                             onChange={(e) => void handleChangeInviteRole(inv, e.target.value as CompanyWorkspaceRole)}
                             aria-label={`Change invite role for ${inv.email}`}
-                            className="border border-zinc-200 bg-white px-2.5 py-1 text-xs font-medium text-zinc-800 focus:border-zinc-900 focus:outline-none cursor-pointer"
+                            className="rounded-lg border border-zinc-200 bg-white px-2.5 py-1 text-xs font-medium text-zinc-800 hover:border-zinc-300 focus:border-blue-700 focus:ring-2 focus:ring-blue-700/15 focus:outline-none transition-colors cursor-pointer"
                           >
                             <option value="hr_manager">HR Manager</option>
                             <option value="hiring_manager">Hiring Manager</option>
                             <option value="owner">Co-Owner</option>
                           </select>
                         ) : (
-                          <span className="border border-zinc-200 bg-zinc-50 px-2.5 py-1 text-[11px] font-medium text-zinc-800">
+                          <span className="rounded-md border border-zinc-200 bg-zinc-50 px-2.5 py-1 text-xs font-medium text-zinc-800">
                             {ROLE_LABELS[inv.role]}
                           </span>
                         )}
@@ -1749,7 +1749,7 @@ export const CompanyProfileStudio: React.FC<CompanyProfileStudioProps> = ({
                           <button
                             type="button"
                             onClick={() => void deleteDoc(doc(db, 'companies', userUid, 'invites', inv.id))}
-                            className="p-1 text-zinc-400 hover:text-red-600 cursor-pointer"
+                            className="p-1 text-zinc-500 hover:text-red-600 cursor-pointer"
                             aria-label="Revoke invite"
                           >
                             <Trash2 className="w-3.5 h-3.5" />
@@ -1764,12 +1764,12 @@ export const CompanyProfileStudio: React.FC<CompanyProfileStudioProps> = ({
           </div>
 
           {/* Company Workspace Permissions Matrix */}
-          <div className="border border-zinc-200 bg-white overflow-x-auto">
+          <div className="rounded-xl border border-zinc-200/80 bg-white shadow-2xs overflow-x-auto">
             <div className="px-5 py-3.5 bg-zinc-50 border-b border-zinc-200">
               <h3 className="text-xs font-semibold text-zinc-900">Company Workspace Permissions Matrix</h3>
             </div>
-            <table className="w-full text-left text-xs">
-              <thead>
+            <table className="block sm:table w-full text-left text-xs">
+              <thead className="hidden sm:table-header-group">
                 <tr className="border-b border-zinc-200 text-zinc-500">
                   <th className="px-5 py-2.5 font-medium">Capability</th>
                   <th className="px-4 py-2.5 font-medium text-center">Owner</th>
@@ -1777,7 +1777,7 @@ export const CompanyProfileStudio: React.FC<CompanyProfileStudioProps> = ({
                   <th className="px-4 py-2.5 font-medium text-center">Hiring Manager</th>
                 </tr>
               </thead>
-              <tbody className="divide-y divide-zinc-100 text-zinc-800">
+              <tbody className="block sm:table-row-group divide-y divide-zinc-100 text-zinc-800">
                 {[
                   ['View company profile & team roster', true, true, true],
                   ['Edit draft company profile details', true, true, false],
@@ -1786,11 +1786,20 @@ export const CompanyProfileStudio: React.FC<CompanyProfileStudioProps> = ({
                   ['Submit profile for verification review', true, false, false],
                   ['Invite, update roles & remove members', true, false, false],
                 ].map(([label, ownerOk, hrOk, hmOk]) => (
-                  <tr key={label as string}>
-                    <td className="px-5 py-2.5 text-zinc-700">{label as string}</td>
-                    <td className="px-4 py-2.5 text-center font-medium text-zinc-950">{ownerOk ? 'Yes' : '—'}</td>
-                    <td className="px-4 py-2.5 text-center text-zinc-700">{hrOk ? 'Yes' : '—'}</td>
-                    <td className="px-4 py-2.5 text-center text-zinc-500">{hmOk ? 'Yes' : '—'}</td>
+                  <tr key={label as string} className="block sm:table-row px-5 py-3 sm:p-0 space-y-1.5 sm:space-y-0">
+                    <td className="block sm:table-cell sm:px-5 sm:py-2.5 font-medium sm:font-normal text-zinc-900 sm:text-zinc-700">{label as string}</td>
+                    <td className="inline-block sm:table-cell mr-4 sm:mr-0 sm:px-4 sm:py-2.5 sm:text-center font-medium text-zinc-950">
+                      <span className="sm:hidden font-normal text-zinc-500 mr-1">Owner:</span>
+                      {ownerOk ? 'Yes' : '—'}
+                    </td>
+                    <td className="inline-block sm:table-cell mr-4 sm:mr-0 sm:px-4 sm:py-2.5 sm:text-center text-zinc-700">
+                      <span className="sm:hidden text-zinc-500 mr-1">HR:</span>
+                      {hrOk ? 'Yes' : '—'}
+                    </td>
+                    <td className="inline-block sm:table-cell sm:px-4 sm:py-2.5 sm:text-center text-zinc-500">
+                      <span className="sm:hidden mr-1">Hiring Mgr:</span>
+                      {hmOk ? 'Yes' : '—'}
+                    </td>
                   </tr>
                 ))}
               </tbody>
@@ -1801,7 +1810,7 @@ export const CompanyProfileStudio: React.FC<CompanyProfileStudioProps> = ({
 
       {/* Immutable Audit History */}
       {subPanel === 'history' && (
-        <div className="border border-zinc-200 bg-white divide-y divide-zinc-100">
+        <div className="rounded-xl border border-zinc-200/80 bg-white shadow-2xs divide-y divide-zinc-100">
           <div className="px-5 py-3.5 bg-zinc-50 flex items-center gap-2">
             <History className="w-4 h-4 text-zinc-600" />
             <span className="text-xs font-semibold text-zinc-900">Verification History Log</span>
@@ -1816,15 +1825,15 @@ export const CompanyProfileStudio: React.FC<CompanyProfileStudioProps> = ({
                 <div className="flex flex-wrap items-center justify-between gap-2">
                   <div className="flex items-center gap-2 text-xs">
                     <span className="font-semibold uppercase text-zinc-950">{log.action.replace('_', ' ')}</span>
-                    <span className="text-zinc-400">·</span>
+                    <span className="text-zinc-500">·</span>
                     <span className="text-zinc-600">
                       {log.previousStatus.replace('_', ' ')} → {log.nextStatus.replace('_', ' ')}
                     </span>
                   </div>
-                  <span className="text-[11px] text-zinc-500 tabular-nums">{formatTs(log.createdAt)}</span>
+                  <span className="text-xs text-zinc-500 tabular-nums">{formatTs(log.createdAt)}</span>
                 </div>
                 <p className="text-xs text-zinc-700">{log.reason}</p>
-                <p className="text-[11px] text-zinc-500">
+                <p className="text-xs text-zinc-500">
                   By {log.actorEmail} ({log.actorRole.replace('_', ' ')})
                 </p>
               </div>

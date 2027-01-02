@@ -406,14 +406,14 @@ export const CompanyOnboardingPage: React.FC<CompanyOnboardingPageProps> = ({
   };
 
   return (
-    <div className="min-h-screen bg-[#FAFAFA] text-zinc-900 flex flex-col">
-      <header className="h-14 border-b border-zinc-950/[0.08] bg-white/90 backdrop-blur-md px-4 sm:px-6 lg:px-8 flex items-center justify-between gap-6">
+    <div className="min-h-screen bg-[#F7F8FA] text-zinc-900 flex flex-col">
+      <header className="h-14 border-b border-zinc-200/80 bg-white/90 backdrop-blur-md px-4 sm:px-6 lg:px-8 flex items-center justify-between gap-6">
         <button
           type="button"
           onClick={() => onNavigate('/')}
           className="font-display text-sm font-bold tracking-tight text-zinc-950 flex items-center gap-2 whitespace-nowrap shrink-0"
         >
-          <span className="inline-flex h-6 w-6 items-center justify-center rounded-md bg-zinc-950 text-[11px] font-bold text-white">
+          <span className="inline-flex h-6 w-6 items-center justify-center rounded-lg bg-blue-700 shadow-xs text-xs font-bold text-white">
             H
           </span>
           <span>HireMe</span>
@@ -446,7 +446,7 @@ export const CompanyOnboardingPage: React.FC<CompanyOnboardingPageProps> = ({
             </p>
           </div>
 
-          <form onSubmit={handleSubmit} className="saas-surface rounded-2xl p-6 sm:p-8 space-y-5">
+          <form onSubmit={handleSubmit} className="saas-surface rounded-xl p-6 sm:p-8 space-y-5">
             {/* Hidden honeypot for automated bots */}
             <div className="hidden" aria-hidden="true">
               <label htmlFor="websiteConfirm">Leave blank</label>
@@ -466,7 +466,7 @@ export const CompanyOnboardingPage: React.FC<CompanyOnboardingPageProps> = ({
                   Company / Organization Name *
                 </label>
                 <div className="relative">
-                  <Building2 className="w-3.5 h-3.5 text-zinc-400 absolute left-3 top-1/2 -translate-y-1/2" />
+                  <Building2 className="w-3.5 h-3.5 text-zinc-500 absolute left-3 top-1/2 -translate-y-1/2" />
                   <input
                     type="text"
                     required
@@ -485,7 +485,7 @@ export const CompanyOnboardingPage: React.FC<CompanyOnboardingPageProps> = ({
                   Company Website (Optional)
                 </label>
                 <div className="relative">
-                  <Globe className="w-3.5 h-3.5 text-zinc-400 absolute left-3 top-1/2 -translate-y-1/2" />
+                  <Globe className="w-3.5 h-3.5 text-zinc-500 absolute left-3 top-1/2 -translate-y-1/2" />
                   <input
                     type="text"
                     maxLength={200}
@@ -607,7 +607,7 @@ export const CompanyOnboardingPage: React.FC<CompanyOnboardingPageProps> = ({
               </div>
             )}
 
-            <label className="flex items-start gap-2.5 pt-3 border-t border-zinc-950/[0.08] cursor-pointer">
+            <label className="flex items-start gap-2.5 pt-3 border-t border-zinc-200/80 cursor-pointer">
               <input
                 type="checkbox"
                 checked={confirmedAuthentic}
@@ -640,7 +640,7 @@ export const CompanyOnboardingPage: React.FC<CompanyOnboardingPageProps> = ({
                     type="button"
                     disabled={submitting}
                     onClick={onCancel}
-                    className="px-4 py-2.5 rounded-lg border border-zinc-950/[0.12] bg-white text-xs font-medium text-zinc-700 hover:bg-zinc-50 disabled:opacity-50 whitespace-nowrap"
+                    className="px-4 py-2.5 rounded-lg border border-zinc-200 bg-white text-xs font-medium text-zinc-700 hover:bg-zinc-50 disabled:opacity-50 whitespace-nowrap"
                   >
                     Cancel
                   </button>

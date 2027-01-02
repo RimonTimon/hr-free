@@ -848,7 +848,7 @@ export const MockInterviewExamPage: React.FC<MockInterviewExamPageProps> = ({
 
   if (loading) {
     return (
-      <div className="min-h-screen bg-[#FAFAFA] flex items-center justify-center p-6">
+      <div className="min-h-screen bg-[#F7F8FA] flex items-center justify-center p-6">
         <div className="text-center">
           <Loader2 className="w-5 h-5 animate-spin text-zinc-950 mx-auto mb-2.5" />
           <p className="text-xs text-zinc-500">Loading assessment...</p>
@@ -859,8 +859,8 @@ export const MockInterviewExamPage: React.FC<MockInterviewExamPageProps> = ({
 
   if (error || !session) {
     return (
-      <div className="min-h-screen bg-[#FAFAFA] flex items-center justify-center p-6">
-        <div className="max-w-md w-full saas-surface rounded-2xl p-8 text-center">
+      <div className="min-h-screen bg-[#F7F8FA] flex items-center justify-center p-6">
+        <div className="max-w-md w-full saas-surface rounded-xl p-8 text-center">
           <h1 className="font-display text-lg font-bold tracking-tight text-zinc-950">
             Session Unavailable
           </h1>
@@ -881,8 +881,8 @@ export const MockInterviewExamPage: React.FC<MockInterviewExamPageProps> = ({
 
   if (isExpired && !submittedDone) {
     return (
-      <div className="min-h-screen bg-[#FAFAFA] flex items-center justify-center p-6">
-        <div className="max-w-md w-full saas-surface rounded-2xl p-8 text-center">
+      <div className="min-h-screen bg-[#F7F8FA] flex items-center justify-center p-6">
+        <div className="max-w-md w-full saas-surface rounded-xl p-8 text-center">
           <ShieldAlert className="w-8 h-8 text-zinc-900 mx-auto mb-3" />
           <h1 className="font-display text-lg font-bold tracking-tight text-zinc-950">
             Assessment Window Closed
@@ -904,11 +904,11 @@ export const MockInterviewExamPage: React.FC<MockInterviewExamPageProps> = ({
   }
 
   return (
-    <div className="min-h-screen bg-[#FAFAFA] text-zinc-900 flex flex-col">
-      <header className="sticky top-0 z-20 bg-white/90 backdrop-blur-md border-b border-zinc-950/[0.08]">
+    <div className="min-h-screen bg-[#F7F8FA] text-zinc-900 flex flex-col">
+      <header className="sticky top-0 z-20 bg-white/90 backdrop-blur-md border-b border-zinc-200/80">
         <div className="max-w-4xl mx-auto px-4 sm:px-6 h-14 flex items-center justify-between gap-6">
           <div className="flex items-center gap-2 font-display text-[15px] font-bold tracking-tight text-zinc-950 whitespace-nowrap shrink-0">
-            <span className="inline-flex h-6 w-6 items-center justify-center rounded-md bg-zinc-950 text-[11px] font-bold text-white">
+            <span className="inline-flex h-6 w-6 items-center justify-center rounded-lg bg-blue-700 shadow-xs text-xs font-bold text-white">
               H
             </span>
             <span>HireMe</span>
@@ -936,7 +936,7 @@ export const MockInterviewExamPage: React.FC<MockInterviewExamPageProps> = ({
                   <Clock className="w-3.5 h-3.5" />
                   <span>{formatTimer(remainingSec)}</span>
                   {remainingSec === 0 && (
-                    <span className="hidden sm:inline font-sans text-[11px] font-medium">
+                    <span className="hidden sm:inline font-sans text-xs font-medium">
                       · Suggested pace elapsed — submit when ready
                     </span>
                   )}
@@ -953,7 +953,7 @@ export const MockInterviewExamPage: React.FC<MockInterviewExamPageProps> = ({
 
       <main className="flex-1 max-w-4xl w-full mx-auto px-4 sm:px-6 py-8">
         {submittedDone ? (
-          <div className="saas-surface rounded-2xl p-8 sm:p-10 text-center max-w-md mx-auto">
+          <div className="saas-surface rounded-xl p-8 sm:p-10 text-center max-w-md mx-auto">
             <div className="w-12 h-12 rounded-full bg-emerald-50 border border-emerald-200 flex items-center justify-center mx-auto mb-4">
               <CheckCircle2 className="w-6 h-6 text-emerald-600" />
             </div>
@@ -963,7 +963,7 @@ export const MockInterviewExamPage: React.FC<MockInterviewExamPageProps> = ({
             <p className="mt-3 rounded-lg bg-emerald-50 border border-emerald-200 px-3.5 py-2 text-xs text-emerald-900 font-medium leading-relaxed">
               Your responses have been delivered to <span className="font-semibold">{session.companyName}</span>.
             </p>
-            <div className="mt-6 pt-5 border-t border-zinc-950/[0.08] flex flex-wrap justify-center gap-3 text-xs text-zinc-500 font-mono tabular-nums">
+            <div className="mt-6 pt-5 border-t border-zinc-200/80 flex flex-wrap justify-center gap-3 text-xs text-zinc-500 font-mono tabular-nums">
               <span>Answered: {answersList.length || session.answers?.length || session.questions.length}</span>
               <span>·</span>
               <span>Tab switches: {telemetry.tabSwitches || session.securityTelemetry?.tabSwitches || 0}</span>
@@ -974,7 +974,7 @@ export const MockInterviewExamPage: React.FC<MockInterviewExamPageProps> = ({
             </div>
           </div>
         ) : !started ? (
-          <div className="saas-surface rounded-2xl p-7 sm:p-9 max-w-xl mx-auto">
+          <div className="saas-surface rounded-xl p-7 sm:p-9 max-w-xl mx-auto">
             <p className="text-xs font-medium text-zinc-500">{session.companyName}</p>
             <h1 className="mt-1 font-display text-2xl font-bold tracking-tight text-zinc-950">
               {session.jobTitle}
@@ -988,7 +988,7 @@ export const MockInterviewExamPage: React.FC<MockInterviewExamPageProps> = ({
             </p>
 
             {isLockedUntilSchedule && (
-              <div className="mt-5 rounded-xl bg-zinc-100 border border-zinc-950/[0.12] p-4 flex items-start gap-3">
+              <div className="mt-5 rounded-xl bg-zinc-100 border border-zinc-200 p-4 flex items-start gap-3">
                 <CalendarClock className="w-4 h-4 text-zinc-900 shrink-0 mt-0.5" />
                 <div>
                   <p className="text-xs font-medium text-zinc-900">
@@ -1001,9 +1001,9 @@ export const MockInterviewExamPage: React.FC<MockInterviewExamPageProps> = ({
               </div>
             )}
 
-            <div className="mt-6 pt-5 border-t border-zinc-950/[0.08] space-y-3 text-xs text-zinc-600">
+            <div className="mt-6 pt-5 border-t border-zinc-200/80 space-y-3 text-xs text-zinc-600">
               {isStructured && (
-                <div className="rounded-lg bg-zinc-50 border border-zinc-950/[0.08] px-3.5 py-2.5 text-zinc-700 leading-relaxed">
+                <div className="rounded-lg bg-zinc-50 border border-zinc-200/80 px-3.5 py-2.5 text-zinc-700 leading-relaxed">
                   Your first <span className="font-semibold text-zinc-950">{warmUpCount} warm-up &amp; background questions</span> are{' '}
                   <span className="font-semibold text-zinc-950">unscored</span> and give reviewers context about you.
                   All applicants answer the exact same <span className="font-semibold text-zinc-950">{coreCount} core role questions</span> for fairness.
@@ -1071,11 +1071,11 @@ export const MockInterviewExamPage: React.FC<MockInterviewExamPageProps> = ({
               </div>
             )}
 
-            <div className="saas-surface rounded-2xl flex flex-col overflow-hidden">
+            <div className="saas-surface rounded-xl flex flex-col overflow-hidden">
               {/* Segmented Topic Progress Strip */}
-              <div className="px-5 py-3 border-b border-zinc-950/[0.08] bg-white space-y-2">
+              <div className="px-5 py-3 border-b border-zinc-200/80 bg-white space-y-2">
                 {isStructured && !chatComplete && activeQuestion && (
-                  <div className="flex items-center justify-between gap-2 text-[11px]">
+                  <div className="flex items-center justify-between gap-2 text-xs">
                     <span className="font-medium text-zinc-900">
                       {activeQuestion.section === 'warmup_unscored' || !activeQuestion.scored
                         ? 'Warm-Up · Unscored'
@@ -1127,17 +1127,17 @@ export const MockInterviewExamPage: React.FC<MockInterviewExamPageProps> = ({
                         className={`max-w-[85%] sm:max-w-[75%] rounded-2xl px-4 py-3 text-sm leading-relaxed ${
                           msg.role === 'candidate'
                             ? 'bg-zinc-950 text-white rounded-br-sm'
-                            : 'bg-white border border-zinc-950/[0.08] text-zinc-900 rounded-bl-sm'
+                            : 'bg-white border border-zinc-200/80 text-zinc-900 rounded-bl-sm'
                         }`}
                       >
                         {msg.role === 'interviewer' && (
-                          <p className="text-[11px] font-semibold text-zinc-500 mb-1">
+                          <p className="text-xs font-semibold text-zinc-500 mb-1">
                             {turnLabel}
-                            {phaseHint ? <span className="font-normal text-zinc-400"> · {phaseHint}</span> : null}
+                            {phaseHint ? <span className="font-normal text-zinc-500"> · {phaseHint}</span> : null}
                           </p>
                         )}
                         {msg.role === 'interviewer' && msg.acknowledgement && (
-                          <p className="text-[13px] text-zinc-500 italic mb-2 pb-2 border-b border-zinc-950/[0.06] whitespace-pre-wrap">
+                          <p className="text-[13px] text-zinc-500 italic mb-2 pb-2 border-b border-zinc-200/70 whitespace-pre-wrap">
                             {msg.acknowledgement}
                           </p>
                         )}
@@ -1149,7 +1149,7 @@ export const MockInterviewExamPage: React.FC<MockInterviewExamPageProps> = ({
 
                 {sendingTurn && (
                   <div className="flex justify-start">
-                    <div className="bg-white border border-zinc-950/[0.08] rounded-2xl rounded-bl-sm px-4 py-2.5 text-xs text-zinc-500 flex items-center gap-2">
+                    <div className="bg-white border border-zinc-200/80 rounded-2xl rounded-bl-sm px-4 py-2.5 text-xs text-zinc-500 flex items-center gap-2">
                       <Loader2 className="w-3.5 h-3.5 animate-spin text-zinc-950" />
                       <span>Preparing next prompt...</span>
                     </div>
@@ -1158,7 +1158,7 @@ export const MockInterviewExamPage: React.FC<MockInterviewExamPageProps> = ({
                 <div ref={chatEndRef} />
               </div>
 
-              <div className="border-t border-zinc-950/[0.08] bg-white p-4 sm:p-5">
+              <div className="border-t border-zinc-200/80 bg-white p-4 sm:p-5">
                 {chatComplete ? (
                   <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4">
                     <p className="text-xs text-zinc-600 font-mono tabular-nums">
@@ -1193,14 +1193,14 @@ export const MockInterviewExamPage: React.FC<MockInterviewExamPageProps> = ({
                       className="saas-input p-3.5 leading-relaxed disabled:bg-zinc-50"
                     />
                     <div className="flex flex-wrap items-center justify-between gap-3">
-                      <div className="flex items-center gap-3 text-xs text-zinc-400 font-mono tabular-nums">
+                      <div className="flex items-center gap-3 text-xs text-zinc-500 font-mono tabular-nums">
                         <span>{draftText.length} / 2500</span>
                         <span>·</span>
                         <span>{formatTimer(currentElapsedSec)}</span>
                         {draftText.trim().length > 0 && (
                           <>
                             <span>·</span>
-                            <span className="font-sans text-[11px] text-zinc-500">Draft saved</span>
+                            <span className="font-sans text-xs text-zinc-500">Draft saved</span>
                           </>
                         )}
                       </div>
@@ -1211,7 +1211,7 @@ export const MockInterviewExamPage: React.FC<MockInterviewExamPageProps> = ({
                               {unansweredCoreCount > 0 && (
                                 <span
                                   role="alert"
-                                  className="inline-flex items-center gap-1.5 rounded-lg bg-amber-50 border border-amber-300 px-2.5 py-1.5 text-[11px] font-medium text-amber-900"
+                                  className="inline-flex items-center gap-1.5 rounded-lg bg-amber-50 border border-amber-300 px-2.5 py-1.5 text-xs font-medium text-amber-900"
                                 >
                                   <ShieldAlert className="w-3.5 h-3.5 text-amber-600 shrink-0" />
                                   <span>

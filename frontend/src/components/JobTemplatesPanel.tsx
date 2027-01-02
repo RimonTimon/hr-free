@@ -56,18 +56,18 @@ export const JobTemplatesPanel: React.FC<JobTemplatesPanelProps> = ({
         </button>
       </form>
 
-      <p className="text-[11px] text-zinc-500 leading-relaxed">
+      <p className="text-xs text-zinc-500 leading-relaxed">
         When you apply a saved template, stale details like <span className="font-medium text-zinc-700">salary range, deadline, and vacancies</span> are automatically cleared so outdated numbers are never published by mistake.
       </p>
 
       {loading ? (
-        <p className="text-xs text-zinc-400 py-2">Loading saved templates...</p>
+        <p className="text-xs text-zinc-500 py-2">Loading saved templates...</p>
       ) : templates.length === 0 ? (
-        <p className="text-xs text-zinc-500 rounded-lg border border-dashed border-zinc-950/[0.1] bg-zinc-50/70 px-3 py-3">
+        <p className="text-xs text-zinc-500 rounded-lg border border-dashed border-zinc-200 bg-zinc-50/70 px-3 py-3">
           No custom templates saved yet. Configure a role once and save it above for fast reuse.
         </p>
       ) : (
-        <ul className="divide-y divide-zinc-950/[0.06] border border-zinc-950/[0.08] rounded-xl bg-white overflow-hidden">
+        <ul className="divide-y divide-zinc-200/70 border border-zinc-200/80 rounded-xl bg-white overflow-hidden">
           {templates.map((tpl) => (
             <li
               key={tpl.id}
@@ -75,7 +75,7 @@ export const JobTemplatesPanel: React.FC<JobTemplatesPanelProps> = ({
             >
               <div className="min-w-0">
                 <p className="font-semibold text-zinc-950 truncate">{tpl.name}</p>
-                <p className="text-[11px] text-zinc-500 truncate">
+                <p className="text-xs text-zinc-500 truncate">
                   {[tpl.roleTitle, tpl.department, tpl.employmentType].filter(Boolean).join(' · ')}
                 </p>
               </div>
@@ -83,7 +83,7 @@ export const JobTemplatesPanel: React.FC<JobTemplatesPanelProps> = ({
                 <button
                   type="button"
                   onClick={() => onApplyTemplate(tpl)}
-                  className="saas-btn-secondary px-2.5 py-1 text-[11px] whitespace-nowrap"
+                  className="saas-btn-secondary px-2.5 py-1 text-xs whitespace-nowrap"
                 >
                   <FilePlus2 className="w-3 h-3" />
                   <span>Use Template</span>
@@ -92,7 +92,7 @@ export const JobTemplatesPanel: React.FC<JobTemplatesPanelProps> = ({
                   type="button"
                   onClick={() => void onDeleteTemplate(tpl.id)}
                   aria-label={`Delete template ${tpl.name}`}
-                  className="p-1.5 rounded hover:bg-red-50 text-zinc-400 hover:text-red-700"
+                  className="p-1.5 rounded hover:bg-red-50 text-zinc-500 hover:text-red-700"
                 >
                   <Trash2 className="w-3.5 h-3.5" />
                 </button>

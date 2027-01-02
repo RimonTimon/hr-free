@@ -37,7 +37,7 @@ export const JobQualityReviewPanel: React.FC<JobQualityReviewPanelProps> = ({
 }) => {
   return (
     <div className="space-y-5">
-      <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 pb-4 border-b border-zinc-950/[0.08]">
+      <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 pb-4 border-b border-zinc-200/80">
         <div className="min-w-0">
           <h4 className="font-display text-sm font-semibold text-zinc-950">
             Pre-Publish Content Review
@@ -58,7 +58,7 @@ export const JobQualityReviewPanel: React.FC<JobQualityReviewPanelProps> = ({
       </div>
 
       {!review ? (
-        <div className="py-10 text-center rounded-xl bg-zinc-50 border border-zinc-950/[0.06] px-4">
+        <div className="py-10 text-center rounded-xl bg-zinc-50 border border-zinc-200/70 px-4">
           <p className="text-xs text-zinc-600">
             Run a quick review to catch missing details, vague responsibilities, or conflicts before publishing.
           </p>
@@ -74,7 +74,7 @@ export const JobQualityReviewPanel: React.FC<JobQualityReviewPanelProps> = ({
       ) : (
         <div className="space-y-5">
           {/* Readiness summary */}
-          <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 rounded-xl bg-zinc-50 border border-zinc-950/[0.08] p-4">
+          <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 rounded-xl bg-zinc-50 border border-zinc-200/80 p-4">
             <div className="flex items-start gap-3 min-w-0">
               {review.readyToPublish ? (
                 <CheckCircle2 className="w-5 h-5 text-emerald-600 shrink-0 mt-0.5" />
@@ -89,7 +89,7 @@ export const JobQualityReviewPanel: React.FC<JobQualityReviewPanelProps> = ({
               </div>
             </div>
             <div className="sm:text-right shrink-0">
-              <p className="text-[11px] text-zinc-500">Readiness</p>
+              <p className="text-xs text-zinc-500">Readiness</p>
               <p className="font-mono tabular-nums text-lg font-bold text-zinc-950">
                 {review.score}%
               </p>
@@ -129,7 +129,7 @@ export const JobQualityReviewPanel: React.FC<JobQualityReviewPanelProps> = ({
                           <Icon className={`w-4 h-4 shrink-0 ${cfg.textClass}`} />
                           <p className="text-xs font-semibold text-zinc-950">{issue.title}</p>
                         </div>
-                        <span className="text-[11px] text-zinc-500 shrink-0 whitespace-nowrap">
+                        <span className="text-xs text-zinc-500 shrink-0 whitespace-nowrap">
                           {issue.status || cfg.label} · {issue.field}
                         </span>
                       </div>
@@ -149,7 +149,7 @@ export const JobQualityReviewPanel: React.FC<JobQualityReviewPanelProps> = ({
             </p>
           )}
 
-          <p className="text-[11px] text-zinc-500 leading-relaxed">
+          <p className="text-xs text-zinc-500 leading-relaxed">
             Quality review distinguishes potential issues from optional tips and never blocks legitimate publishing or alters your criteria automatically.
           </p>
         </div>
