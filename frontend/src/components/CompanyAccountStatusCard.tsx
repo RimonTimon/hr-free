@@ -529,29 +529,29 @@ export const CompanyAccountStatusCard: React.FC<CompanyAccountStatusCardProps> =
       <section
         role="status"
         aria-live="polite"
-        className="rounded-xl border border-sky-200 bg-sky-50/80 px-4 py-3.5 text-sky-950"
+        className="rounded-xl border border-zinc-300 bg-zinc-100 px-4 py-3.5 text-zinc-950"
       >
         <div className="flex flex-col sm:flex-row sm:items-start justify-between gap-3">
           <div className="flex items-start gap-3 min-w-0 flex-1">
-            <span className="w-8 h-8 rounded-lg bg-sky-100 border border-sky-200/80 text-sky-700 flex items-center justify-center shrink-0">
+            <span className="w-8 h-8 rounded-lg bg-zinc-200 border border-zinc-200 text-zinc-700 flex items-center justify-center shrink-0">
               <SearchCheck className="w-4 h-4" />
             </span>
             <div className="min-w-0 flex-1 space-y-1.5">
               <div className="flex flex-wrap items-center gap-x-2.5 gap-y-0.5">
-                <h2 className="text-sm font-semibold text-sky-950">Company Account Under Review</h2>
+                <h2 className="text-sm font-semibold text-zinc-950">Company Account Under Review</h2>
                 {dateLabel && (
-                  <span className="font-mono text-xs text-sky-800/90 tabular-nums">
+                  <span className="font-mono text-xs text-zinc-600 tabular-nums">
                     Started {dateLabel}
                   </span>
                 )}
               </div>
-              <p className="text-xs text-sky-900 leading-relaxed">
+              <p className="text-xs text-zinc-800 leading-relaxed">
                 Your company account is currently undergoing a routine verification review.
               </p>
 
               {(notification.reasons.length > 0 || notification.adminNote) && (
-                <div className="rounded-lg border border-sky-200/80 bg-white/75 px-3 py-2 space-y-1 text-xs text-sky-950">
-                  <p className="font-semibold text-xs text-sky-800">Review reason</p>
+                <div className="rounded-lg border border-zinc-200 bg-white/75 px-3 py-2 space-y-1 text-xs text-zinc-950">
+                  <p className="font-semibold text-xs text-zinc-800">Review reason</p>
                   {notification.reasons.length === 1 ? (
                     <p className="leading-relaxed">{notification.reasons[0]}</p>
                   ) : notification.reasons.length > 1 ? (
@@ -562,14 +562,14 @@ export const CompanyAccountStatusCard: React.FC<CompanyAccountStatusCardProps> =
                     </ul>
                   ) : null}
                   {notification.adminNote && (
-                    <p className="text-sky-900 leading-relaxed pt-0.5">
+                    <p className="text-zinc-800 leading-relaxed pt-0.5">
                       <span className="font-semibold">Admin note:</span> {notification.adminNote}
                     </p>
                   )}
                 </div>
               )}
 
-              <p className="text-xs text-sky-900/90 leading-relaxed">
+              <p className="text-xs text-zinc-700 leading-relaxed">
                 You can continue using HireMe normally during this review unless an Admin separately restricts specific features.
               </p>
             </div>
@@ -580,7 +580,7 @@ export const CompanyAccountStatusCard: React.FC<CompanyAccountStatusCardProps> =
               type="button"
               disabled={dismissing}
               onClick={() => void handleDismiss()}
-              className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg border border-sky-200 bg-white text-xs font-medium text-sky-800 hover:bg-sky-100/70 disabled:opacity-50 transition-colors whitespace-nowrap"
+              className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg border border-zinc-300 bg-white text-xs font-medium text-zinc-800 hover:bg-zinc-200/70 disabled:opacity-50 transition-colors whitespace-nowrap"
             >
               <X className="w-3.5 h-3.5" />
               <span>Dismiss</span>

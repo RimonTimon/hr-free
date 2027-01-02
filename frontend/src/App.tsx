@@ -60,7 +60,7 @@ const CompanyAccountStatusCard = lazy(() =>
 
 function RouteLoader() {
   return (
-    <div className="min-h-screen bg-[#F7F8FA] flex items-center justify-center p-6">
+    <div className="min-h-screen bg-[#FAFAFA] flex items-center justify-center p-6">
       <div className="text-center">
         <Loader2 className="w-5 h-5 animate-spin text-zinc-950 mx-auto mb-2.5" />
         <p className="text-xs font-medium text-zinc-500 tracking-tight">Loading HireMe...</p>
@@ -430,7 +430,7 @@ function AppShell() {
 
   // Interactive Email Verification Screen (Shared for /dashboard and /admin)
   const renderEmailVerificationCard = () => (
-    <div className="min-h-screen bg-[#F7F8FA] flex items-center justify-center p-6">
+    <div className="min-h-screen bg-[#FAFAFA] flex items-center justify-center p-6">
       <div className="max-w-md w-full saas-surface rounded-xl p-7 sm:p-8 text-center space-y-4">
         <div className="w-11 h-11 rounded-xl bg-zinc-100 border border-zinc-200/80 flex items-center justify-center mx-auto">
           <MailCheck className="w-5 h-5 text-zinc-950" />
@@ -550,7 +550,7 @@ function AppShell() {
     }
     if (profileLoadError) {
       return (
-        <div className="min-h-screen bg-[#F7F8FA] flex items-center justify-center p-6">
+        <div className="min-h-screen bg-[#FAFAFA] flex items-center justify-center p-6">
           <div className="max-w-md w-full saas-surface rounded-xl p-8 text-center space-y-4">
             <h1 className="font-display text-xl font-bold tracking-tight text-zinc-950">
               Unable to Load Account
@@ -579,7 +579,7 @@ function AppShell() {
     }
     if (signupBlocked) {
       return (
-        <div className="min-h-screen bg-[#F7F8FA] flex items-center justify-center p-6">
+        <div className="min-h-screen bg-[#FAFAFA] flex items-center justify-center p-6">
           <div className="max-w-md w-full saas-surface rounded-xl p-8 text-center">
             <h1 className="font-display text-xl font-bold tracking-tight text-zinc-950">
               New Signups Paused
@@ -618,14 +618,14 @@ function AppShell() {
     if (profile.status === 'suspended' && !staffRole) {
       const isRejected = profile.verificationStatus === 'rejected';
       return (
-        <div className="min-h-screen bg-[#F7F8FA] text-zinc-900 flex flex-col">
+        <div className="min-h-screen bg-[#FAFAFA] text-zinc-900 flex flex-col">
           <header className="h-14 border-b border-zinc-200/80 bg-white/90 backdrop-blur-md px-4 sm:px-6 lg:px-8 flex items-center justify-between gap-6">
             <button
               type="button"
               onClick={() => navigate('/')}
               className="font-display text-sm font-bold tracking-tight text-zinc-950 flex items-center gap-2 whitespace-nowrap shrink-0"
             >
-              <span className="inline-flex h-6 w-6 items-center justify-center rounded-lg bg-blue-700 shadow-xs text-xs font-bold text-white">
+              <span className="inline-flex h-6 w-6 items-center justify-center rounded-lg bg-zinc-950 shadow-xs text-xs font-bold text-white">
                 H
               </span>
               <span>HireMe</span>
@@ -663,14 +663,14 @@ function AppShell() {
     // Company account creation gate: hold non-staff new signups at a clean preview card until Admin/Moderator approves
     if (profile.verificationStatus === 'pending_review' && !staffRole) {
       return (
-        <div className="min-h-screen bg-[#F7F8FA] text-zinc-900 flex flex-col">
+        <div className="min-h-screen bg-[#FAFAFA] text-zinc-900 flex flex-col">
           <header className="h-14 border-b border-zinc-200/80 bg-white/90 backdrop-blur-md px-4 sm:px-6 lg:px-8 flex items-center justify-between gap-6">
             <button
               type="button"
               onClick={() => navigate('/')}
               className="font-display text-sm font-bold tracking-tight text-zinc-950 flex items-center gap-2 whitespace-nowrap shrink-0"
             >
-              <span className="inline-flex h-6 w-6 items-center justify-center rounded-lg bg-blue-700 shadow-xs text-xs font-bold text-white">
+              <span className="inline-flex h-6 w-6 items-center justify-center rounded-lg bg-zinc-950 shadow-xs text-xs font-bold text-white">
                 H
               </span>
               <span>HireMe</span>

@@ -705,9 +705,9 @@ export const CompanyProfileStudio: React.FC<CompanyProfileStudioProps> = ({
   const currentStepIdx = STEPS.findIndex((s) => s.key === activeStep);
 
   return (
-    <div className="space-y-6">
+    <div className="space-y-4">
       {/* Top Status & Weighted Completion Summary */}
-      <div className="rounded-xl border border-zinc-200/80 bg-white shadow-2xs p-5 sm:p-6">
+      <div className="rounded-xl border border-zinc-200/80 bg-white shadow-2xs p-4">
         <div className="flex flex-col lg:flex-row lg:items-start lg:justify-between gap-5">
           <div className="space-y-2 max-w-2xl">
             <div className="flex flex-wrap items-center gap-2.5">
@@ -883,8 +883,8 @@ export const CompanyProfileStudio: React.FC<CompanyProfileStudioProps> = ({
 
       {/* Main Editor View */}
       {subPanel === 'editor' && (
-        <div className="grid grid-cols-1 lg:grid-cols-12 gap-6">
-          <div className="lg:col-span-8 rounded-xl border border-zinc-200/80 bg-white shadow-2xs p-5 sm:p-6 space-y-5">
+        <div className="grid grid-cols-1 lg:grid-cols-12 gap-4">
+          <div className="lg:col-span-8 rounded-xl border border-zinc-200/80 bg-white shadow-2xs p-4 space-y-3.5">
             <div className="flex items-center justify-between border-b border-zinc-100 pb-3">
               <div>
                 <p className="text-xs uppercase tracking-wider text-zinc-500 font-medium">
@@ -1375,7 +1375,7 @@ export const CompanyProfileStudio: React.FC<CompanyProfileStudioProps> = ({
 
       {/* Private Verification Documents */}
       {subPanel === 'docs' && (
-        <div className="grid grid-cols-1 lg:grid-cols-12 gap-6">
+        <div className="grid grid-cols-1 lg:grid-cols-12 gap-4">
           <form onSubmit={(e) => void handleAddDoc(e)} className="lg:col-span-5 rounded-xl border border-zinc-200/80 bg-white shadow-2xs p-5 space-y-4">
             <div className="flex items-center gap-2">
               <Lock className="w-4 h-4 text-zinc-600" />
@@ -1491,8 +1491,8 @@ export const CompanyProfileStudio: React.FC<CompanyProfileStudioProps> = ({
 
       {/* Multi-user Team Roles & Permissions Matrix */}
       {subPanel === 'team' && (
-        <div className="space-y-6">
-          <div className="grid grid-cols-1 lg:grid-cols-12 gap-6">
+        <div className="space-y-4">
+          <div className="grid grid-cols-1 lg:grid-cols-12 gap-4">
             <div className="lg:col-span-5 space-y-4">
               {isOwner ? (
                 <>
@@ -1631,7 +1631,7 @@ export const CompanyProfileStudio: React.FC<CompanyProfileStudioProps> = ({
               )}
             </div>
 
-            <div className="lg:col-span-7 space-y-6">
+            <div className="lg:col-span-7 space-y-4">
               {/* Active Members */}
               <div className="rounded-xl border border-zinc-200/80 bg-white shadow-2xs divide-y divide-zinc-100">
                 <div className="px-5 py-3.5 bg-zinc-50 flex items-center justify-between">
@@ -1670,7 +1670,7 @@ export const CompanyProfileStudio: React.FC<CompanyProfileStudioProps> = ({
                               value={m.role}
                               onChange={(e) => void handleChangeMemberRole(m, e.target.value as CompanyWorkspaceRole)}
                               aria-label={`Change role for ${m.email}`}
-                              className="rounded-lg border border-zinc-200 bg-white px-2.5 py-1 text-xs font-medium text-zinc-800 hover:border-zinc-300 focus:border-blue-700 focus:ring-2 focus:ring-blue-700/15 focus:outline-none transition-colors cursor-pointer"
+                              className="rounded-lg border border-zinc-200 bg-white px-2.5 py-1 text-xs font-medium text-zinc-800 hover:border-zinc-300 focus:border-zinc-950 focus:ring-2 focus:ring-zinc-950/10 focus:outline-none transition-colors cursor-pointer"
                             >
                               <option value="hr_manager">HR Manager</option>
                               <option value="hiring_manager">Hiring Manager</option>
@@ -1734,7 +1734,7 @@ export const CompanyProfileStudio: React.FC<CompanyProfileStudioProps> = ({
                             value={inv.role}
                             onChange={(e) => void handleChangeInviteRole(inv, e.target.value as CompanyWorkspaceRole)}
                             aria-label={`Change invite role for ${inv.email}`}
-                            className="rounded-lg border border-zinc-200 bg-white px-2.5 py-1 text-xs font-medium text-zinc-800 hover:border-zinc-300 focus:border-blue-700 focus:ring-2 focus:ring-blue-700/15 focus:outline-none transition-colors cursor-pointer"
+                            className="rounded-lg border border-zinc-200 bg-white px-2.5 py-1 text-xs font-medium text-zinc-800 hover:border-zinc-300 focus:border-zinc-950 focus:ring-2 focus:ring-zinc-950/10 focus:outline-none transition-colors cursor-pointer"
                           >
                             <option value="hr_manager">HR Manager</option>
                             <option value="hiring_manager">Hiring Manager</option>

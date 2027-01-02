@@ -591,9 +591,9 @@ export const PublicJobApplyPage: React.FC<PublicJobApplyPageProps> = ({ jobId, o
   };
 
   return (
-    <div className="min-h-screen bg-[#F7F8FA] text-zinc-900 overflow-x-clip">
+    <div className="min-h-screen bg-[#FAFAFA] text-zinc-900 overflow-x-clip">
       <header className="sticky top-0 z-20 bg-white/95 backdrop-blur-md border-b border-zinc-200/80">
-        <div className="max-w-[1200px] mx-auto px-4 sm:px-6 lg:px-8 h-14 sm:h-16 flex items-center justify-between gap-4 sm:gap-8">
+        <div className="max-w-[1200px] mx-auto px-4 sm:px-6 lg:px-8 h-14 sm:h-14 flex items-center justify-between gap-4 sm:gap-8">
           <a
             href="/"
             onClick={(e) => {
@@ -602,7 +602,7 @@ export const PublicJobApplyPage: React.FC<PublicJobApplyPageProps> = ({ jobId, o
             }}
             className="flex items-center gap-2.5 font-display text-[15px] font-bold tracking-tight text-zinc-950 whitespace-nowrap shrink-0 min-h-[44px]"
           >
-            <span className="inline-flex h-7 w-7 items-center justify-center rounded-lg bg-blue-700 shadow-xs text-xs font-bold text-white">
+            <span className="inline-flex h-7 w-7 items-center justify-center rounded-lg bg-zinc-950 shadow-xs text-xs font-bold text-white">
               H
             </span>
             <span>HireMe</span>
@@ -632,7 +632,7 @@ export const PublicJobApplyPage: React.FC<PublicJobApplyPageProps> = ({ jobId, o
       <main className="max-w-[1200px] mx-auto px-4 sm:px-6 lg:px-8 pt-6 pb-14 sm:pt-10 sm:pb-20 lg:pt-14 lg:pb-24">
         {loading ? (
           <div className="grid grid-cols-1 lg:grid-cols-[minmax(0,1.08fr)_minmax(0,1fr)] gap-10 lg:gap-14 xl:gap-16 items-start">
-            <div className="space-y-6 py-1" aria-busy="true" aria-label={applyCopy.loadingRole}>
+            <div className="space-y-4 py-1" aria-busy="true" aria-label={applyCopy.loadingRole}>
               <div className="space-y-3">
                 <div className="h-3.5 w-28 rounded bg-zinc-200/80 animate-pulse" />
                 <div className="h-9 w-4/5 rounded-md bg-zinc-200/80 animate-pulse" />
@@ -649,7 +649,7 @@ export const PublicJobApplyPage: React.FC<PublicJobApplyPageProps> = ({ jobId, o
                 <div className="h-4 w-4/5 rounded bg-zinc-200/60 animate-pulse" />
               </div>
             </div>
-            <div className="saas-surface rounded-xl p-6 sm:p-8 lg:p-9 space-y-5">
+            <div className="saas-surface rounded-xl p-4 sm:p-5 lg:p-9 space-y-3.5">
               <div className="h-6 w-48 rounded bg-zinc-200/80 animate-pulse" />
               <div className="h-32 w-full rounded-xl bg-zinc-100 animate-pulse" />
               <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
@@ -879,7 +879,7 @@ export const PublicJobApplyPage: React.FC<PublicJobApplyPageProps> = ({ jobId, o
                 )}
               </div>
 
-              <form onSubmit={handleSubmitApplication} className="mt-7 pt-7 border-t border-zinc-200/80 space-y-5">
+              <form onSubmit={handleSubmitApplication} className="mt-7 pt-7 border-t border-zinc-200/80 space-y-3.5">
                 <div className="grid grid-cols-1 sm:grid-cols-2 gap-4 sm:gap-5">
                   <div>
                     <label htmlFor="apply-full-name" className="block text-xs font-medium text-zinc-700 mb-2">
@@ -1248,7 +1248,7 @@ export const PublicJobApplyPage: React.FC<PublicJobApplyPageProps> = ({ jobId, o
                   <button
                     type="submit"
                     disabled={submitting || extracting || (Boolean(turnstileSiteKey) && !turnstileToken)}
-                    className="w-full sm:w-auto min-h-[46px] px-6 py-3 rounded-lg text-white text-sm font-semibold whitespace-nowrap shrink-0 disabled:opacity-50 transition-opacity hover:opacity-90"
+                    className="w-full sm:w-auto min-h-[46px] px-4 py-2 rounded-lg text-white text-sm font-semibold whitespace-nowrap shrink-0 disabled:opacity-50 transition-opacity hover:opacity-90"
                     style={{
                       backgroundColor:
                         job.postingDetails?.pageConfig?.brandColor &&

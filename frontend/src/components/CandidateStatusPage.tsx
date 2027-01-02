@@ -102,7 +102,7 @@ export const CandidateStatusPage: React.FC<CandidateStatusPageProps> = ({
     : 'Just updated';
 
   return (
-    <div className="min-h-screen bg-[#F7F8FA] text-zinc-900">
+    <div className="min-h-screen bg-[#FAFAFA] text-zinc-900">
       <header className="sticky top-0 z-20 bg-white/90 backdrop-blur-md border-b border-zinc-200/80">
         <div className="max-w-3xl mx-auto px-4 sm:px-6 h-14 flex items-center justify-between gap-4">
           <a
@@ -113,7 +113,7 @@ export const CandidateStatusPage: React.FC<CandidateStatusPageProps> = ({
             }}
             className="flex items-center gap-2 font-display text-[15px] font-bold tracking-tight text-zinc-950 whitespace-nowrap"
           >
-            <span className="inline-flex h-6 w-6 items-center justify-center rounded-lg bg-blue-700 shadow-xs text-xs font-bold text-white">
+            <span className="inline-flex h-6 w-6 items-center justify-center rounded-lg bg-zinc-950 shadow-xs text-xs font-bold text-white">
               H
             </span>
             <span>HireMe</span>

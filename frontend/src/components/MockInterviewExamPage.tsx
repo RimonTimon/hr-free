@@ -848,7 +848,7 @@ export const MockInterviewExamPage: React.FC<MockInterviewExamPageProps> = ({
 
   if (loading) {
     return (
-      <div className="min-h-screen bg-[#F7F8FA] flex items-center justify-center p-6">
+      <div className="min-h-screen bg-[#FAFAFA] flex items-center justify-center p-6">
         <div className="text-center">
           <Loader2 className="w-5 h-5 animate-spin text-zinc-950 mx-auto mb-2.5" />
           <p className="text-xs text-zinc-500">Loading assessment...</p>
@@ -859,7 +859,7 @@ export const MockInterviewExamPage: React.FC<MockInterviewExamPageProps> = ({
 
   if (error || !session) {
     return (
-      <div className="min-h-screen bg-[#F7F8FA] flex items-center justify-center p-6">
+      <div className="min-h-screen bg-[#FAFAFA] flex items-center justify-center p-6">
         <div className="max-w-md w-full saas-surface rounded-xl p-8 text-center">
           <h1 className="font-display text-lg font-bold tracking-tight text-zinc-950">
             Session Unavailable
@@ -881,7 +881,7 @@ export const MockInterviewExamPage: React.FC<MockInterviewExamPageProps> = ({
 
   if (isExpired && !submittedDone) {
     return (
-      <div className="min-h-screen bg-[#F7F8FA] flex items-center justify-center p-6">
+      <div className="min-h-screen bg-[#FAFAFA] flex items-center justify-center p-6">
         <div className="max-w-md w-full saas-surface rounded-xl p-8 text-center">
           <ShieldAlert className="w-8 h-8 text-zinc-900 mx-auto mb-3" />
           <h1 className="font-display text-lg font-bold tracking-tight text-zinc-950">
@@ -904,11 +904,11 @@ export const MockInterviewExamPage: React.FC<MockInterviewExamPageProps> = ({
   }
 
   return (
-    <div className="min-h-screen bg-[#F7F8FA] text-zinc-900 flex flex-col">
+    <div className="min-h-screen bg-[#FAFAFA] text-zinc-900 flex flex-col">
       <header className="sticky top-0 z-20 bg-white/90 backdrop-blur-md border-b border-zinc-200/80">
-        <div className="max-w-4xl mx-auto px-4 sm:px-6 h-14 flex items-center justify-between gap-6">
+        <div className="max-w-4xl mx-auto px-4 sm:px-6 h-14 flex items-center justify-between gap-4">
           <div className="flex items-center gap-2 font-display text-[15px] font-bold tracking-tight text-zinc-950 whitespace-nowrap shrink-0">
-            <span className="inline-flex h-6 w-6 items-center justify-center rounded-lg bg-blue-700 shadow-xs text-xs font-bold text-white">
+            <span className="inline-flex h-6 w-6 items-center justify-center rounded-lg bg-zinc-950 shadow-xs text-xs font-bold text-white">
               H
             </span>
             <span>HireMe</span>
@@ -1102,7 +1102,7 @@ export const MockInterviewExamPage: React.FC<MockInterviewExamPageProps> = ({
                 </div>
               </div>
 
-              <div className="p-5 sm:p-6 space-y-4 max-h-[54vh] min-h-[320px] overflow-y-auto bg-zinc-50/70">
+              <div className="p-4 space-y-4 max-h-[54vh] min-h-[320px] overflow-y-auto bg-zinc-50/70">
                 {chatMessages.map((msg) => {
                   const turnLabel =
                     msg.turnType === 'pivot'

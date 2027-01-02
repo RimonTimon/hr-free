@@ -406,14 +406,14 @@ export const CompanyOnboardingPage: React.FC<CompanyOnboardingPageProps> = ({
   };
 
   return (
-    <div className="min-h-screen bg-[#F7F8FA] text-zinc-900 flex flex-col">
-      <header className="h-14 border-b border-zinc-200/80 bg-white/90 backdrop-blur-md px-4 sm:px-6 lg:px-8 flex items-center justify-between gap-6">
+    <div className="min-h-screen bg-[#FAFAFA] text-zinc-900 flex flex-col">
+      <header className="h-14 border-b border-zinc-200/80 bg-white/90 backdrop-blur-md px-4 sm:px-6 lg:px-8 flex items-center justify-between gap-4">
         <button
           type="button"
           onClick={() => onNavigate('/')}
           className="font-display text-sm font-bold tracking-tight text-zinc-950 flex items-center gap-2 whitespace-nowrap shrink-0"
         >
-          <span className="inline-flex h-6 w-6 items-center justify-center rounded-lg bg-blue-700 shadow-xs text-xs font-bold text-white">
+          <span className="inline-flex h-6 w-6 items-center justify-center rounded-lg bg-zinc-950 shadow-xs text-xs font-bold text-white">
             H
           </span>
           <span>HireMe</span>
@@ -436,7 +436,7 @@ export const CompanyOnboardingPage: React.FC<CompanyOnboardingPageProps> = ({
       </header>
 
       <main className="flex-1 flex items-center justify-center p-4 sm:p-8">
-        <div className="w-full max-w-2xl grid grid-cols-1 gap-6">
+        <div className="w-full max-w-2xl grid grid-cols-1 gap-4">
           <div>
             <h1 className="font-display text-2xl sm:text-3xl font-bold tracking-tight text-zinc-950">
               {existingProfile ? 'Update Company Profile' : 'Set Up Your Hiring Workspace'}
@@ -446,7 +446,7 @@ export const CompanyOnboardingPage: React.FC<CompanyOnboardingPageProps> = ({
             </p>
           </div>
 
-          <form onSubmit={handleSubmit} className="saas-surface rounded-xl p-6 sm:p-8 space-y-5">
+          <form onSubmit={handleSubmit} className="saas-surface rounded-xl p-4 sm:p-5 space-y-3.5">
             {/* Hidden honeypot for automated bots */}
             <div className="hidden" aria-hidden="true">
               <label htmlFor="websiteConfirm">Leave blank</label>

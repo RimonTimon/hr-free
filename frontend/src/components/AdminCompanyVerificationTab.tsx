@@ -435,7 +435,7 @@ export const AdminCompanyVerificationTab: React.FC<AdminCompanyVerificationTabPr
   const selectedLive = selected ? computeCompanyCompletion(selected) : null;
 
   return (
-    <div className="space-y-6">
+    <div className="space-y-4">
       {/* Search & Status Filter Toolbar */}
       <div className="bg-white border border-zinc-200 rounded-xl p-4 sm:p-5 space-y-4">
         <div className="flex flex-col md:flex-row md:items-center justify-between gap-3">
@@ -479,7 +479,7 @@ export const AdminCompanyVerificationTab: React.FC<AdminCompanyVerificationTabPr
         </div>
       </div>
 
-      <div className="grid grid-cols-1 xl:grid-cols-12 gap-6 items-start">
+      <div className="grid grid-cols-1 xl:grid-cols-12 gap-4 items-start">
         {/* Queue List */}
         <div className="xl:col-span-5 bg-white border border-zinc-200 rounded-xl overflow-hidden">
           <div className="px-5 py-3.5 border-b border-zinc-100 flex items-center justify-between">
@@ -562,7 +562,7 @@ export const AdminCompanyVerificationTab: React.FC<AdminCompanyVerificationTabPr
         </div>
 
         {/* Detail Review Pane */}
-        <div className="xl:col-span-7 bg-white border border-zinc-200 rounded-xl p-5 sm:p-6">
+        <div className="xl:col-span-7 bg-white border border-zinc-200 rounded-xl p-4">
           {!selected || !selectedLive ? (
             <div className="py-16 text-center max-w-sm mx-auto space-y-2">
               <ShieldCheck className="w-8 h-8 text-zinc-300 mx-auto" />
@@ -572,7 +572,7 @@ export const AdminCompanyVerificationTab: React.FC<AdminCompanyVerificationTabPr
               </p>
             </div>
           ) : (
-            <div className="space-y-6">
+            <div className="space-y-4">
               {/* Header */}
               <div className="flex flex-wrap items-start justify-between gap-4 border-b border-zinc-100 pb-5">
                 <div className="space-y-1.5 min-w-0">

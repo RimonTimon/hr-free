@@ -247,10 +247,10 @@ export const LandingPage: React.FC<LandingPageProps> = ({
       };
 
   return (
-    <div className="min-h-screen bg-[#F7F8FA] text-zinc-900 flex flex-col">
+    <div className="min-h-screen bg-[#FAFAFA] text-zinc-900 flex flex-col">
       {/* Strict 3-Zone Top Navigation Contract */}
-      <header className="sticky top-0 z-30 bg-[#F7F8FA]/90 backdrop-blur-md border-b border-zinc-200/80">
-        <div className="max-w-6xl mx-auto px-4 sm:px-6 lg:px-8 h-16 flex items-center justify-between gap-8">
+      <header className="sticky top-0 z-30 bg-[#FAFAFA]/90 backdrop-blur-md border-b border-zinc-200/80">
+        <div className="max-w-6xl mx-auto px-4 sm:px-6 lg:px-8 h-14 flex items-center justify-between gap-8">
           <a
             href="/"
             onClick={(e) => {
@@ -259,7 +259,7 @@ export const LandingPage: React.FC<LandingPageProps> = ({
             }}
             className="flex items-center gap-2.5 font-display text-[17px] font-bold tracking-tight text-zinc-950 whitespace-nowrap shrink-0"
           >
-            <span className="inline-flex h-7 w-7 items-center justify-center rounded-lg bg-blue-700 text-xs font-bold text-white shadow-xs">
+            <span className="inline-flex h-7 w-7 items-center justify-center rounded-lg bg-zinc-950 text-xs font-bold text-white shadow-xs">
               H
             </span>
             <span>HireMe</span>
@@ -302,7 +302,7 @@ export const LandingPage: React.FC<LandingPageProps> = ({
             aria-hidden="true"
             className="pointer-events-none absolute inset-0 saas-hero-grid [mask-image:radial-gradient(ellipse_75%_65%_at_50%_0%,#000_60%,transparent_100%)]"
           />
-          <div className="relative max-w-6xl mx-auto px-4 sm:px-6 lg:px-8 pt-12 pb-16 lg:pt-20 lg:pb-24">
+          <div className="relative max-w-6xl mx-auto px-4 sm:px-6 lg:px-8 pt-8 pb-10 lg:pt-12 lg:pb-14">
           <div className="grid grid-cols-1 lg:grid-cols-12 gap-10 lg:gap-12 items-center">
             <motion.div
               className="lg:col-span-6 flex flex-col justify-center"
@@ -371,9 +371,9 @@ export const LandingPage: React.FC<LandingPageProps> = ({
               transition={{ duration: 0.55, delay: 0.08, ease: [0.16, 1, 0.3, 1] }}
             >
               <div className="w-full saas-surface rounded-xl overflow-hidden flex flex-col justify-between shadow-[0_14px_40px_-24px_rgba(15,23,42,0.22)]">
-                <div className="px-5 py-3.5 border-b border-zinc-200/80 bg-slate-50/90 flex flex-wrap items-center justify-between gap-3">
+                <div className="px-5 py-3.5 border-b border-zinc-200/80 bg-zinc-50/90 flex flex-wrap items-center justify-between gap-3">
                   <div className="min-w-0 flex items-center gap-2">
-                    <Sparkles className="w-3.5 h-3.5 text-blue-700 shrink-0" />
+                    <Sparkles className="w-3.5 h-3.5 text-zinc-950 shrink-0" />
                     <p className="text-xs font-semibold text-zinc-900 truncate">{copyText.previewRole}</p>
                   </div>
 
@@ -502,7 +502,7 @@ export const LandingPage: React.FC<LandingPageProps> = ({
 
                 <div className="px-5 py-3 border-t border-zinc-200/80 bg-zinc-50/90 flex items-center justify-between text-xs text-zinc-600">
                   <span className="inline-flex items-center gap-1.5 min-w-0">
-                    <CheckCircle2 className="w-3.5 h-3.5 text-blue-700 shrink-0" />
+                    <CheckCircle2 className="w-3.5 h-3.5 text-zinc-950 shrink-0" />
                     <span className="truncate">{copyText.previewFooter[previewMode]}</span>
                   </span>
                 </div>
@@ -513,7 +513,7 @@ export const LandingPage: React.FC<LandingPageProps> = ({
         </section>
 
         {/* Interactive 5-Stage Automated Pipeline */}
-        <section id="workflow" className="bg-white border-y border-zinc-200/80 py-16 lg:py-20">
+        <section id="workflow" className="bg-white border-y border-zinc-200/80 py-9 lg:py-12">
           <motion.div {...revealMotion} className="max-w-6xl mx-auto px-4 sm:px-6 lg:px-8">
             <div className="max-w-2xl">
               <h2 className="font-display text-2xl sm:text-[32px] font-bold tracking-tight text-zinc-950">
@@ -524,7 +524,7 @@ export const LandingPage: React.FC<LandingPageProps> = ({
               </p>
             </div>
 
-            <div className="mt-10 grid grid-cols-1 lg:grid-cols-12 gap-6 items-start">
+            <div className="mt-10 grid grid-cols-1 lg:grid-cols-12 gap-4 items-start">
               <div className="lg:col-span-5 space-y-2">
                 {copyText.pipelineSteps.map((step, idx) => {
                   const isActive = idx === activePipelineIdx;
@@ -535,21 +535,21 @@ export const LandingPage: React.FC<LandingPageProps> = ({
                       onClick={() => setActivePipelineIdx(idx)}
                       className={`w-full text-left px-4 py-3.5 rounded-xl border transition-all flex items-center justify-between gap-3 ${
                         isActive
-                          ? 'bg-blue-50/80 border-blue-700/40 text-zinc-950 shadow-xs'
-                          : 'bg-white border-zinc-200/80 text-zinc-600 hover:bg-slate-50 hover:text-zinc-950'
+                          ? 'bg-zinc-100 border-zinc-950/30 text-zinc-950 shadow-xs'
+                          : 'bg-white border-zinc-200/80 text-zinc-600 hover:bg-zinc-50 hover:text-zinc-950'
                       }`}
                     >
                       <div className="flex items-center gap-3 min-w-0">
                         <span
                           className={`font-mono text-xs font-bold tabular-nums px-2 py-0.5 rounded-md ${
-                            isActive ? 'bg-blue-700 text-white' : 'bg-zinc-100 text-zinc-500'
+                            isActive ? 'bg-zinc-950 text-white' : 'bg-zinc-100 text-zinc-500'
                           }`}
                         >
                           {step.num}
                         </span>
                         <span className="text-sm font-semibold truncate">{step.title}</span>
                       </div>
-                      <span className={`text-xs font-medium shrink-0 ${isActive ? 'text-blue-800' : 'text-zinc-500'}`}>
+                      <span className={`text-xs font-medium shrink-0 ${isActive ? 'text-zinc-950' : 'text-zinc-500'}`}>
                         {step.short}
                       </span>
                     </button>
@@ -557,7 +557,7 @@ export const LandingPage: React.FC<LandingPageProps> = ({
                 })}
               </div>
 
-              <div className="lg:col-span-7 saas-surface rounded-xl p-6 sm:p-8 min-h-[270px] flex flex-col justify-between bg-[#F7F8FA]">
+              <div className="lg:col-span-7 saas-surface rounded-xl p-4 sm:p-5 min-h-[270px] flex flex-col justify-between bg-[#FAFAFA]">
                 <AnimatePresence mode="wait">
                   <motion.div
                     key={activeStep.num}
@@ -565,7 +565,7 @@ export const LandingPage: React.FC<LandingPageProps> = ({
                     animate={{ opacity: 1, x: 0 }}
                     exit={shouldReduceMotion ? undefined : { opacity: 0, x: -8 }}
                     transition={{ duration: 0.22 }}
-                    className="space-y-6"
+                    className="space-y-4"
                   >
                     <div className="flex items-center justify-between gap-4 border-b border-zinc-200/80 pb-4">
                       <div>
@@ -575,7 +575,7 @@ export const LandingPage: React.FC<LandingPageProps> = ({
                       <span className="text-xs font-semibold text-zinc-500">{activeStep.short}</span>
                     </div>
 
-                    <div className="grid grid-cols-1 sm:grid-cols-2 gap-6">
+                    <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
                       <div>
                         <p className="text-xs font-semibold text-zinc-500 mb-2 flex items-center gap-1.5">
                           <Users className="w-3.5 h-3.5 text-zinc-700" />
@@ -606,7 +606,7 @@ export const LandingPage: React.FC<LandingPageProps> = ({
         </section>
 
         {/* Asymmetric Bento: Manual Drag vs Automated Pipeline + Proctoring + Privacy */}
-        <section id="screening" className="max-w-6xl mx-auto px-4 sm:px-6 lg:px-8 py-16 lg:py-20 space-y-6">
+        <section id="screening" className="max-w-6xl mx-auto px-4 sm:px-6 lg:px-8 py-9 lg:py-12 space-y-4">
           <motion.div {...revealMotion} className="saas-surface rounded-xl overflow-hidden">
             <div className="px-6 py-6 sm:px-8 border-b border-zinc-200/80">
               <h2 className="font-display text-xl sm:text-2xl font-bold text-zinc-950">
@@ -618,7 +618,7 @@ export const LandingPage: React.FC<LandingPageProps> = ({
               {copyText.comparisonRows.map((row) => (
                 <div
                   key={row.area}
-                  className="px-6 py-4 sm:px-8 grid grid-cols-1 md:grid-cols-12 gap-3 md:gap-6 items-start hover:bg-zinc-50/70 transition-colors"
+                  className="px-4 py-3 sm:px-8 grid grid-cols-1 md:grid-cols-12 gap-3 md:gap-4 items-start hover:bg-zinc-50/70 transition-colors"
                 >
                   <div className="md:col-span-3">
                     <p className="text-sm font-semibold text-zinc-950">{row.area}</p>
@@ -635,14 +635,14 @@ export const LandingPage: React.FC<LandingPageProps> = ({
             </div>
           </motion.div>
 
-          <div className="grid grid-cols-1 md:grid-cols-12 gap-6">
+          <div className="grid grid-cols-1 md:grid-cols-12 gap-4">
             <motion.div
               {...revealMotion}
               id="proctoring"
-              className="md:col-span-6 saas-surface saas-card-interactive rounded-xl p-6 sm:p-8 flex flex-col justify-between"
+              className="md:col-span-6 saas-surface saas-card-interactive rounded-xl p-4 sm:p-5 flex flex-col justify-between"
             >
               <div>
-                <div className="inline-flex h-9 w-9 items-center justify-center rounded-lg bg-blue-700 text-white mb-4 shadow-xs">
+                <div className="inline-flex h-9 w-9 items-center justify-center rounded-lg bg-zinc-950 text-white mb-4 shadow-xs">
                   <ShieldCheck className="w-5 h-5" />
                 </div>
                 <h3 className="font-display text-lg sm:text-xl font-bold text-zinc-950">
@@ -653,7 +653,7 @@ export const LandingPage: React.FC<LandingPageProps> = ({
               <ul className="mt-6 pt-5 border-t border-zinc-200/80 space-y-2.5">
                 {copyText.proctoringPoints.map((pt) => (
                   <li key={pt} className="flex items-start gap-2.5 text-[13px] text-zinc-800">
-                    <CheckCircle2 className="w-4 h-4 text-blue-700 shrink-0 mt-0.5" />
+                    <CheckCircle2 className="w-4 h-4 text-zinc-950 shrink-0 mt-0.5" />
                     <span>{pt}</span>
                   </li>
                 ))}
@@ -663,10 +663,10 @@ export const LandingPage: React.FC<LandingPageProps> = ({
             <motion.div
               {...revealMotion}
               id="privacy"
-              className="md:col-span-6 saas-surface saas-card-interactive rounded-xl p-6 sm:p-8 flex flex-col justify-between"
+              className="md:col-span-6 saas-surface saas-card-interactive rounded-xl p-4 sm:p-5 flex flex-col justify-between"
             >
               <div>
-                <div className="inline-flex h-9 w-9 items-center justify-center rounded-lg bg-blue-50 text-blue-700 border border-blue-200/80 mb-4">
+                <div className="inline-flex h-9 w-9 items-center justify-center rounded-lg bg-zinc-100 text-zinc-950 border border-zinc-200 mb-4">
                   <Lock className="w-5 h-5" />
                 </div>
                 <h3 className="font-display text-lg sm:text-xl font-bold text-zinc-950">
@@ -677,7 +677,7 @@ export const LandingPage: React.FC<LandingPageProps> = ({
               <ul className="mt-6 pt-5 border-t border-zinc-200/80 space-y-2.5">
                 {copyText.privacyPoints.map((pt) => (
                   <li key={pt} className="flex items-start gap-2.5 text-[13px] text-zinc-800">
-                    <Clock className="w-4 h-4 text-blue-700 shrink-0 mt-0.5" />
+                    <Clock className="w-4 h-4 text-zinc-950 shrink-0 mt-0.5" />
                     <span>{pt}</span>
                   </li>
                 ))}
@@ -690,7 +690,7 @@ export const LandingPage: React.FC<LandingPageProps> = ({
         <section className="max-w-6xl mx-auto px-4 sm:px-6 lg:px-8 pb-16 lg:pb-20">
           <motion.div
             {...revealMotion}
-            className="rounded-xl bg-gradient-to-br from-slate-950 via-slate-900 to-blue-950 text-white px-6 py-10 sm:px-10 sm:py-12 flex flex-col sm:flex-row sm:items-center justify-between gap-6 shadow-[0_18px_40px_-24px_rgba(15,23,42,0.5)]"
+            className="rounded-xl bg-zinc-950 text-white px-5 py-7 sm:px-8 sm:py-8 flex flex-col sm:flex-row sm:items-center justify-between gap-4 shadow-[0_18px_40px_-24px_rgba(15,23,42,0.5)]"
           >
             <div className="max-w-lg">
               <h2 className="font-display text-2xl sm:text-[28px] font-bold tracking-tight text-white">
@@ -714,7 +714,7 @@ export const LandingPage: React.FC<LandingPageProps> = ({
       <footer className="bg-white border-t border-zinc-200/80 py-7">
         <div className="max-w-6xl mx-auto px-4 sm:px-6 lg:px-8 flex flex-col sm:flex-row items-center justify-between gap-4 text-xs text-zinc-500">
           <p>© {new Date().getFullYear()} HireMe.</p>
-          <div className="flex items-center gap-6">
+          <div className="flex items-center gap-4">
             <a href="#workflow" className="hover:text-zinc-950 transition-colors whitespace-nowrap">
               {copyText.navWorkflow}
             </a>
